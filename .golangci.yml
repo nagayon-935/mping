@@ -1,0 +1,68 @@
+# golangci-lint v2 configuration (curated; keep small).
+# Deliberately no performance micro-optimization linters (prealloc, gocritic
+# perf checks, ...): this project does not tune performance without measurement.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck # includes the former gosimple / stylecheck checks
+    - unused
+    - errcheck
+    - ineffassign
+    - misspell
+    - unconvert
+  settings:
+    errcheck:
+      # Well-known best-effort calls whose error carries no actionable
+      # information here (terminal output, cleanup of temp files/sockets).
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (*net.TCPListener).Close
+        - (*net.UnixListener).Close
+        - (*net/http.Server).Close
+        - (*net/http/httptest.Server).Close
+        - os.Remove
+        - os.RemoveAll
+    staticcheck:
+      # staticcheck defaults, minus the purely stylistic quickfix hints that
+      # would only churn existing code (De Morgan, tagged switch, embedded
+      # field selectors).
+      checks:
+        - all
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        - -QF1001
+        - -QF1003
+        - -QF1008
+    misspell:
+      ignore-rules:
+        - nmae # intentional typo in hostsfile parser test
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Tests routinely ignore Close/cleanup errors.
+      - path: _test\.go
+        linters:
+          - errcheck
+      # TODO: drop once the in-flight watcher change handles the deferred
+      # close error (func-valued field, cannot be matched by exclude-functions).
+      - path: internal/watcher/watcher\.go
+        linters:
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt
