@@ -58,11 +58,6 @@ linters:
       - path: _test\.go
         linters:
           - errcheck
-      # TODO: drop once the in-flight watcher change handles the deferred
-      # close error (func-valued field, cannot be matched by exclude-functions).
-      - path: internal/watcher/watcher\.go
-        linters:
-          - errcheck
 
 formatters:
   enable:
