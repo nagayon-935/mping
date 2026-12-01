@@ -105,7 +105,7 @@ func TestPortChecker_TCPCheckBindsSourceAddress(t *testing.T) {
 func TestPortChecker_UDPCheckBindsSourceAddress(t *testing.T) {
 	bound := NewPortChecker(nil, nil, time.Second, 200*time.Millisecond, BindConfig{Source: unassignableSource})
 
-	status, _ := checkUDP(context.Background(), bound.udpDialer, "127.0.0.1:54321", 200*time.Millisecond)
+	status, _ := checkUDP(context.Background(), bound.udpDialer, "127.0.0.1:54321", nil, 200*time.Millisecond)
 	if status != "Error" {
 		t.Errorf("checkUDP with Source=%s: got %q, want Error — the source address was ignored", unassignableSource, status)
 	}

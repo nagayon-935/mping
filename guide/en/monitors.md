@@ -61,7 +61,7 @@
 * Performs TCP/UDP reachability checks in real time at the ping interval.
 * Multiple ports can be specified comma-separated (e.g. `-p 443/tcp,53/udp`).
 * Omitting the protocol defaults to TCP (e.g. `-p 443` → `443/tcp`).
-* UDP sends an empty datagram. A reply is `Open`, an ICMP Port Unreachable or similar receive error is `Closed`, and no reply is `Open|Filtered`. This does not validate an application protocol such as DNS.
+* UDP sends a minimal protocol request to well-known ports — DNS (53, 5353), NTP (123), STUN (3478), and a QUIC version probe (443, 853) — and an empty datagram to every other port. A reply is `Open`, an ICMP Port Unreachable or similar receive error is `Closed`, and no reply is `Open|Filtered`. Any reply counts as `Open`; the answer's content is not validated. SNMP (161) gets an empty datagram, because a request would have to carry a community string.
 * Columns:
   * **Target** — Hostname
   * **Port** — Port number and protocol (e.g. `443/tcp`)
