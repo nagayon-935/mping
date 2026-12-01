@@ -14,10 +14,13 @@ import (
 // whether the run registers its watches (calls onReady); before runs ahead of
 // onReady, e.g. to edit a file during the outage. stop ends the script: the
 // run cancels the supervisor's ctx and returns once it is done, like a
-// healthy watcher being shut down.
+// healthy watcher being shut down. after runs once the watcher is up and
+// receives the run's onChange, so it can model a change the watcher either
+// delivered (calls onChange) or still held in its debounce window (does not).
 type fakeWatchRun struct {
 	before func()
 	ready  bool
+	after  func(onChange func())
 	err    error
 	stop   bool
 }
@@ -44,7 +47,7 @@ func newWatchHarness(t *testing.T, runs ...fakeWatchRun) *watchHarness {
 	watchRetryInitial, watchRetryMax = time.Second, 8*time.Second
 	watchHealthyAfter = time.Hour
 
-	watchPaths = func(ctx context.Context, _ func() []string, _ func(), onReady func()) error {
+	watchPaths = func(ctx context.Context, _ func() []string, onChange, onReady func()) error {
 		if h.calls >= len(h.runs) {
 			h.cancel() // script exhausted: stop the supervisor
 			<-ctx.Done()
@@ -57,6 +60,9 @@ func newWatchHarness(t *testing.T, runs ...fakeWatchRun) *watchHarness {
 		}
 		if run.ready && onReady != nil {
 			onReady()
+		}
+		if run.after != nil {
+			run.after(onChange)
 		}
 		if run.stop {
 			h.cancel()
@@ -263,5 +269,57 @@ func TestSuperviseWatcher_CancelDuringBackoffStopsWithoutRetry(t *testing.T) {
 	// Assert
 	if h.calls != 1 {
 		t.Errorf("watchPaths calls = %d, want 1", h.calls)
+	}
+}
+
+func writeHostsFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestSuperviseWatcher_ReloadsChangeLostInDebounceWindow(t *testing.T) {
+	// Arrange: the file changes while the watcher holds the event in its
+	// debounce window, then the watcher fails (queue overflow typically
+	// follows exactly such a burst) before calling onChange.
+	path := filepath.Join(t.TempDir(), "hosts.yaml")
+	writeHostsFile(t, path, "hosts: [a]\n")
+	h := newWatchHarness(t,
+		fakeWatchRun{ready: true, after: func(func()) {
+			writeHostsFile(t, path, "hosts: [a, b]\n")
+		}, err: errors.New("fsnotify: queue overflow")},
+		fakeWatchRun{ready: true, stop: true},
+	)
+	reloads := 0
+
+	// Act
+	h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 1 {
+		t.Errorf("reloads = %d, want 1 (the change was never delivered)", reloads)
+	}
+}
+
+func TestSuperviseWatcher_DeliveredChangeIsNotReloadedAgainOnRecovery(t *testing.T) {
+	// Arrange: the watcher delivers the change, then fails.
+	path := filepath.Join(t.TempDir(), "hosts.yaml")
+	writeHostsFile(t, path, "hosts: [a]\n")
+	h := newWatchHarness(t,
+		fakeWatchRun{ready: true, after: func(onChange func()) {
+			writeHostsFile(t, path, "hosts: [a, b]\n")
+			onChange()
+		}, err: errors.New("boom")},
+		fakeWatchRun{ready: true, stop: true},
+	)
+	reloads := 0
+
+	// Act
+	h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 1 {
+		t.Errorf("reloads = %d, want 1 (delivered once, nothing new at recovery)", reloads)
 	}
 }

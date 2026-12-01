@@ -29,40 +29,47 @@ var (
 // Without this, one fsnotify error would leave auto-reload silently disabled
 // for the rest of the run.
 //
-// A change made while no watcher was running would otherwise be lost, so the
-// watched files' size/mtime are recorded when the watcher fails and compared
-// once a restarted watcher is registered; any difference triggers a reload.
+// A change the watcher never delivered would otherwise be lost: one made
+// while no watcher was running, or one still held in the debounce window when
+// the watcher failed (queue overflow typically follows exactly such a burst).
+// So the watched files' size/mtime are recorded each time a watcher comes up
+// and just before each delivered change is applied; once a restarted watcher
+// is registered, any difference from that record triggers a reload.
 func superviseWatcher(ctx context.Context, paths func() []string, onFileChange func(), logCh chan<- string) {
 	delay := watchRetryInitial
-	var outage watchFingerprint // non-nil while recovering from a failure
+	var applied watchFingerprint // files as of the last state handed to a reload
+	recovering := false
+	// Stat before reloading: the reload then reads this state or a newer
+	// one, so a later comparison can only over-report a change, never miss it.
+	reload := func() {
+		applied = fingerprintPaths(paths())
+		onFileChange()
+	}
 	for {
 		var readyAt time.Time
 		onReady := func() {
 			readyAt = time.Now()
-			if outage == nil {
+			if !recovering {
+				applied = fingerprintPaths(paths())
 				return
 			}
+			recovering = false
 			postLog(logCh, logLine("green", "Watcher restarted — auto-reload re-enabled"))
-			if changed := !outage.equal(fingerprintPaths(paths())); changed {
-				onFileChange()
+			if !applied.equal(fingerprintPaths(paths())) {
+				reload()
 			}
-			outage = nil
 		}
-		err := watchPaths(ctx, paths, onFileChange, onReady)
+		err := watchPaths(ctx, paths, reload, onReady)
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil {
 			err = errors.New("watcher stopped unexpectedly")
 		}
-		if !readyAt.IsZero() {
-			if time.Since(readyAt) >= watchHealthyAfter {
-				delay = watchRetryInitial
-			}
-			// Record the files as of this failure. A failed restart (never
-			// ready) keeps the earlier record so the whole outage is covered.
-			outage = fingerprintPaths(paths())
+		if !readyAt.IsZero() && time.Since(readyAt) >= watchHealthyAfter {
+			delay = watchRetryInitial
 		}
+		recovering = true
 		postLog(logCh, logLine("red", fmt.Sprintf("Watcher error: %v — auto-reload paused, retrying in %s", err, delay)))
 		if !watchSleep(ctx, delay) {
 			return
