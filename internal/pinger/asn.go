@@ -95,7 +95,7 @@ func (p *Pinger) getASNInfoContext(ctx context.Context, ipStr string) ASNInfo {
 	} else {
 		var sb strings.Builder
 		for i := 15; i >= 0; i-- {
-			sb.WriteString(fmt.Sprintf("%x.%x.", ip[i]&0xf, ip[i]>>4))
+			fmt.Fprintf(&sb, "%x.%x.", ip[i]&0xf, ip[i]>>4)
 		}
 		sb.WriteString("origin6.asn.cymru.com")
 		originQuery = sb.String()

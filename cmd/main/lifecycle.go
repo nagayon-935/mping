@@ -14,7 +14,6 @@ import (
 	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/stats"
 	ui "github.com/nagayon-935/mping/internal/ui"
-	"github.com/nagayon-935/mping/internal/watcher"
 	"github.com/spf13/pflag"
 )
 
@@ -206,9 +205,10 @@ func buildPingerOptions(cfg config, resNetwork string, customResolver *net.Resol
 // startWatcher launches the YAML file watcher goroutine when hostsFile is
 // set, watching the hosts file and every include file it names. The include
 // set is re-read after each change, so an edit that adds a not-yet-existing
-// include (and is rejected) still reloads once that file is created. When
-// hostsFile isn't set, it returns a no-op cancel and a pre-closed done
-// channel so callers can treat both cases uniformly.
+// include (and is rejected) still reloads once that file is created. A failed
+// watcher is restarted with backoff (see superviseWatcher). When hostsFile
+// isn't set, it returns a no-op cancel and a pre-closed done channel so
+// callers can treat both cases uniformly.
 func startWatcher(hostsFile string, onFileChange func(), logCh chan<- string) (cancel func(), done chan struct{}) {
 	if hostsFile == "" {
 		done = make(chan struct{})
@@ -220,9 +220,7 @@ func startWatcher(hostsFile string, onFileChange func(), logCh chan<- string) (c
 	go func() {
 		defer close(innerDone)
 		paths := func() []string { return hostsfile.WatchPaths(hostsFile) }
-		if err := watcher.WatchPaths(watchCtx, paths, onFileChange); err != nil {
-			postLog(logCh, logLine("red", fmt.Sprintf("Watcher error: %v — auto-reload disabled, restart mping to re-enable", err)))
-		}
+		superviseWatcher(watchCtx, paths, onFileChange, logCh)
 	}()
 	return cancelFn, innerDone
 }

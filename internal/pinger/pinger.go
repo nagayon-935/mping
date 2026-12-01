@@ -363,9 +363,9 @@ func (p *Pinger) WaitWorkers() {
 func (p *Pinger) Close() {
 	p.Stop() // reuse the idempotent done-channel guard
 	if p.connV4 != nil {
-		p.connV4.Close()
+		_ = p.connV4.Close()
 	}
 	if p.connV6 != nil {
-		p.connV6.Close()
+		_ = p.connV6.Close()
 	}
 }

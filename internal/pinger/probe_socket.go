@@ -94,7 +94,7 @@ func (p *Pinger) listenICMPSource(v6 bool, source string) (net.PacketConn, error
 		return nil, err
 	}
 	if err := configureICMPBuffers(c); err != nil {
-		c.Close()
+		_ = c.Close()
 		return nil, err
 	}
 	return c, nil

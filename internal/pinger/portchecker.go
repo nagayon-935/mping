@@ -153,7 +153,7 @@ func (pc *PortChecker) check(ctx context.Context, t *stats.TargetStats, spec Por
 	case "tcp":
 		status, rtt = checkTCP(ctx, pc.tcpDialer, addr)
 	case "udp":
-		status, rtt = checkUDP(ctx, pc.udpDialer, addr, pc.timeout)
+		status, rtt = checkUDP(ctx, pc.udpDialer, addr, udpProbePayload(spec.Port), pc.timeout)
 	}
 	if ctx.Err() != nil {
 		return // shutdown is not a failed health check
@@ -179,7 +179,10 @@ func checkTCP(ctx context.Context, dialer *net.Dialer, addr string) (string, tim
 	return "Open", rtt
 }
 
-func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, timeout time.Duration) (string, time.Duration) {
+// checkUDP sends payload (see udpProbePayload) to addr and classifies the
+// outcome: any reply is Open, an ICMP port unreachable is Closed, and silence
+// until timeout is Open|Filtered.
+func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []byte, timeout time.Duration) (string, time.Duration) {
 	conn, err := dialer.DialContext(ctx, "udp", addr)
 	if err != nil {
 		return "Error", 0
@@ -192,12 +195,15 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, timeout time
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return "Error", 0
 	}
-	if _, err := conn.Write([]byte{}); err != nil {
+	if _, err := conn.Write(payload); err != nil {
 		return "Error", 0
 	}
 
-	buf := make([]byte, 1)
-	_, err = conn.Read(buf)
+	// Room for a whole datagram: Windows fails a read shorter than the
+	// datagram (WSAEMSGSIZE), which would misreport a reply as Closed.
+	bufp := udpReplyBufs.Get().(*[]byte)
+	_, err = conn.Read(*bufp)
+	udpReplyBufs.Put(bufp)
 	rtt := time.Since(start)
 	if err != nil {
 		if isTimeout(err) {
@@ -209,6 +215,14 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, timeout time
 	}
 	return "Open", rtt
 }
+
+// udpReplyBufs holds maximum-size datagram buffers for checkUDP, which only
+// needs to know that a reply arrived; pooling keeps one 64 KiB allocation per
+// check from piling up with many targets and ports.
+var udpReplyBufs = sync.Pool{New: func() any {
+	b := make([]byte, 64*1024)
+	return &b
+}}
 
 func isTimeout(err error) bool {
 	var netErr net.Error

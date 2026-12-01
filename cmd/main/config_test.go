@@ -380,7 +380,7 @@ func TestOverlayThresholdsDoc_EveryFieldHasEffect(t *testing.T) {
 // unrecognised field.
 func setSentinel(fieldName string, v reflect.Value) bool {
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		elem := reflect.New(v.Type().Elem())
 		if !setSentinel(fieldName, elem.Elem()) {
 			return false

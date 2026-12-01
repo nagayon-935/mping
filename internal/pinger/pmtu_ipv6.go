@@ -64,7 +64,7 @@ var openIPv6PMTUSocket = func(ctx context.Context, p *Pinger, dst *net.IPAddr) (
 		return nil, fmt.Errorf("open IPv6 PMTU socket: unexpected connection type %T", conn)
 	}
 	if err := configureICMPBuffers(c); err != nil {
-		c.Close()
+		_ = c.Close()
 		return nil, err
 	}
 	applyICMPv6Filter(ipv6.NewPacketConn(c))

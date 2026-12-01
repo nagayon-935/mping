@@ -14,7 +14,7 @@ func capabilities() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read capabilities: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var held []string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {

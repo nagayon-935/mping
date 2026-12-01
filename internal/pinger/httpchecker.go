@@ -144,7 +144,7 @@ func (hc *HTTPChecker) check(r *stats.HTTPCheckResult) {
 		r.SetResult(0, rtt, err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	drainBody(resp.Body)
 	r.SetResult(resp.StatusCode, rtt, nil)
 }

@@ -264,7 +264,7 @@ func TestCheckUDP_Outcomes(t *testing.T) {
 				srv.WriteTo([]byte{1}, from)
 			}
 		}()
-		status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", time.Second, BindConfig{}), srv.LocalAddr().String(), time.Second)
+		status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", time.Second, BindConfig{}), srv.LocalAddr().String(), nil, time.Second)
 		if status != "Open" || rtt <= 0 {
 			t.Fatalf("checkUDP = (%q, %v), want Open with a positive rtt", status, rtt)
 		}
@@ -272,7 +272,7 @@ func TestCheckUDP_Outcomes(t *testing.T) {
 
 	t.Run("silence until the timeout means Open|Filtered", func(t *testing.T) {
 		srv := udpListener(t) // bound but never answers
-		status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", 50*time.Millisecond, BindConfig{}), srv.LocalAddr().String(), 50*time.Millisecond)
+		status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", 50*time.Millisecond, BindConfig{}), srv.LocalAddr().String(), nil, 50*time.Millisecond)
 		if status != "Open|Filtered" || rtt < 40*time.Millisecond {
 			t.Fatalf("checkUDP = (%q, %v), want Open|Filtered after ~50ms", status, rtt)
 		}
@@ -282,7 +282,7 @@ func TestCheckUDP_Outcomes(t *testing.T) {
 		srv := udpListener(t)
 		addr := srv.LocalAddr().String()
 		srv.Close() // nothing listens any more: loopback answers with port unreachable
-		status, _ := checkUDP(context.Background(), NewBoundDialer("udp", time.Second, BindConfig{}), addr, time.Second)
+		status, _ := checkUDP(context.Background(), NewBoundDialer("udp", time.Second, BindConfig{}), addr, nil, time.Second)
 		if status != "Closed" {
 			t.Fatalf("checkUDP = %q, want Closed", status)
 		}
@@ -302,7 +302,7 @@ func TestCheckUDP_Outcomes(t *testing.T) {
 		}()
 		done := make(chan struct{})
 		go func() {
-			checkUDP(ctx, NewBoundDialer("udp", time.Minute, BindConfig{}), srv.LocalAddr().String(), time.Minute)
+			checkUDP(ctx, NewBoundDialer("udp", time.Minute, BindConfig{}), srv.LocalAddr().String(), nil, time.Minute)
 			close(done)
 		}()
 		select {
@@ -316,7 +316,7 @@ func TestCheckUDP_Outcomes(t *testing.T) {
 func TestCheckUDP_DialError(t *testing.T) {
 	// An out-of-range port makes net.DialTimeout fail deterministically,
 	// exercising the "Error" return path.
-	status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", 50*time.Millisecond, BindConfig{}), "127.0.0.1:99999", 50*time.Millisecond)
+	status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", 50*time.Millisecond, BindConfig{}), "127.0.0.1:99999", nil, 50*time.Millisecond)
 	if status != "Error" {
 		t.Errorf("checkUDP with invalid port = %q, want Error", status)
 	}

@@ -61,11 +61,20 @@ var newEventSource = func() (*eventSource, error) {
 // named one that doesn't exist yet) is skipped and retried on the next
 // refresh instead, so a bad edit can't disable reloading altogether.
 func WatchPaths(ctx context.Context, paths func() []string, onChange func()) error {
+	return WatchPathsReady(ctx, paths, onChange, nil)
+}
+
+// WatchPathsReady is WatchPaths with an onReady callback, called once (on the
+// watching goroutine, before any onChange) after the initial directories are
+// registered: any change made after onReady starts is seen. A caller that
+// restarts a failed watcher uses it to know the restart took, and to check
+// for changes made while no watcher was running. onReady may be nil.
+func WatchPathsReady(ctx context.Context, paths func() []string, onChange, onReady func()) error {
 	w, err := newEventSource()
 	if err != nil {
 		return fmt.Errorf("create watcher: %w", err)
 	}
-	defer w.close()
+	defer func() { _ = w.close() }() // nothing to do on a failed close at shutdown
 
 	// Watch each parent directory.  This catches:
 	//   • direct writes      → Write event on the file
@@ -81,6 +90,9 @@ func WatchPaths(ctx context.Context, paths func() []string, onChange func()) err
 	}
 	if watchingHook != nil {
 		watchingHook()
+	}
+	if onReady != nil {
+		onReady()
 	}
 
 	var timer *time.Timer

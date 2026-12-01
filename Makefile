@@ -1,10 +1,10 @@
 BINARY := mping
 BUILD_CMD := go build -o $(BINARY) ./cmd/main/
 
-# Analyzer versions for `make lint`. CI pins neither (it tracks the actions'
-# latest), so these default to latest to stay in step with it; override them
-# to reproduce a specific CI run, e.g. make lint STATICCHECK_VERSION=2025.1.1
-STATICCHECK_VERSION ?= latest
+# Analyzer settings for `make lint`. golangci-lint is taken from PATH (CI pins
+# v2.15.0); govulncheck tracks latest like the CI action. Override to reproduce
+# a specific run, e.g. make lint GOVULNCHECK_VERSION=v1.1.4
+GOLANGCI_LINT ?= golangci-lint
 GOVULNCHECK_VERSION ?= latest
 
 .PHONY: build install clean test integration coverage lint
@@ -28,31 +28,17 @@ coverage:
 	go test -coverprofile=coverage.out ./...
 	go tool cover -html=coverage.out
 
-# lint runs the same five checks the CI workflow does, in the same order.
-# gofmt is checked rather than applied — CI fails on unformatted files, so
-# this has to fail the same way.
+# lint mirrors the CI lint job: golangci-lint (config in .golangci.yml, which
+# also checks gofmt) for the host platform and for Windows, then govulncheck.
+# Needs golangci-lint v2 on PATH (the version CI pins is in ci.yml), e.g.
+#   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 #
-# Two things stop this from being an exact stand-in for the CI job, both in
-# the direction of failing locally where CI passes:
-#
-#   - CI selects its Go toolchain from go.mod. Match that version locally
-#     when reproducing govulncheck results; standard-library advisories
-#     depend on the toolchain used to build the code.
-#   - gofmt is pointed at the module's own package directories instead of
-#     `.`, because plain `gofmt -l .` descends into dot-directories that the
-#     other checks skip (`./...` ignores them). Locally that means
-#     .claude/worktrees/, which is git-ignored and absent from CI's clean
-#     checkout, so scratch work in a worktree would otherwise fail the build.
+# CI selects its Go toolchain from go.mod. Match that version locally when
+# reproducing govulncheck results; standard-library advisories depend on the
+# toolchain used to build the code.
 lint:
-	@fmt_out="$$(gofmt -l $$(go list -f '{{.Dir}}' ./...))"; \
-	if [ -n "$$fmt_out" ]; then \
-		echo "The following files are not gofmt'ed:"; \
-		echo "$$fmt_out"; \
-		exit 1; \
-	fi
-	go vet ./...
-	GOOS=windows GOARCH=amd64 go vet ./...
-	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
+	$(GOLANGCI_LINT) run ./...
+	GOOS=windows GOARCH=amd64 $(GOLANGCI_LINT) run ./...
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 clean:

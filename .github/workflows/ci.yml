@@ -109,16 +109,20 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Releases ship a Windows binary that no job runs; vetting the Windows
-      # build at least keeps it compiling.
-      - name: Vet (Windows)
-        run: GOOS=windows GOARCH=amd64 go vet ./...
-
-      - name: staticcheck
-        uses: dominikh/staticcheck-action@v1
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
         with:
-          version: "latest"
-          install-go: false
+          version: v2.15.0
+
+      # Releases ship a Windows binary that no job runs; linting the Windows
+      # build at least keeps it compiling and type-checked.
+      - name: golangci-lint (Windows)
+        uses: golangci/golangci-lint-action@v9
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        with:
+          version: v2.15.0
 
       - name: govulncheck
         uses: golang/govulncheck-action@v1
