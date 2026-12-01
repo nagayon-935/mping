@@ -45,7 +45,7 @@ func (p *Pinger) DiscoverPathMTU(ctx context.Context, dest string, start, minPay
 	if err != nil {
 		return PathMTUResult{}, err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	defer closeOnCancel(ctx, func() { _ = c.Close() })()
 	return p.discoverIPv6PathMTU(ctx, c, dst, logf)
 }
@@ -176,7 +176,7 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 	if err != nil {
 		return false, "", err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	bindToInterfaceFn(c, p.Interface, false)
 	defer closeOnCancel(ctx, func() { _ = c.Close() })()
 

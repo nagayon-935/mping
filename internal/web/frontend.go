@@ -85,7 +85,7 @@ func (f *snapshotFetcher) get(fresh bool) ([]byte, string, error) {
 		f.body, f.tag, f.err = nil, "", err
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusNotModified:
 		f.err = nil

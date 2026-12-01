@@ -66,9 +66,9 @@ type HopSocket struct {
 // Close releases the socket.
 func (s *HopSocket) Close() {
 	if s.isV4 && s.sendV4 != nil {
-		s.sendV4.Close()
+		_ = s.sendV4.Close()
 	} else if !s.isV4 && s.sendV6 != nil {
-		s.sendV6.Close()
+		_ = s.sendV6.Close()
 	}
 }
 

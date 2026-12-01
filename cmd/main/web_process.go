@@ -84,7 +84,7 @@ func startSplitWebUI(opts web.Options) (webServer, error) {
 	}
 	frontend, err := startWebFrontend(socket, opts.Port, id)
 	if err != nil {
-		backend.Close()
+		_ = backend.Close()
 		os.RemoveAll(dir)
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (p *webProcess) URL() string { return p.url }
 // Close asks the process to stop and waits for it, killing it if it does
 // not exit in time.
 func (p *webProcess) Close() error {
-	p.stdin.Close()
+	_ = p.stdin.Close()
 	select {
 	case <-p.done:
 		return nil
@@ -227,7 +227,7 @@ func spawnWebProcess(socket string, port int, id identity) (webFrontend, error) 
 	}()
 
 	fail := func(err error) (webFrontend, error) {
-		stdin.Close()
+		_ = stdin.Close()
 		_ = cmd.Process.Kill()
 		<-p.done
 		if detail := strings.TrimSpace(p.stderr.String()); detail != "" {

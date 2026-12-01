@@ -16,13 +16,14 @@ linters:
   settings:
     errcheck:
       # Well-known best-effort calls whose error carries no actionable
-      # information here (terminal output, cleanup of temp files/sockets).
+      # information here (terminal output, closing sockets, temp cleanup).
+      # File and generic io.Closer Close calls are deliberately NOT listed:
+      # closing a written file can report a failed write, so each such call
+      # must handle the error or discard it explicitly with `_ =`.
       exclude-functions:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
-        - (io.Closer).Close
-        - (*os.File).Close
         - (net.Conn).Close
         - (net.Listener).Close
         - (*net.TCPListener).Close
@@ -50,8 +51,8 @@ linters:
       ignore-rules:
         - nmae # intentional typo in hostsfile parser test
   exclusions:
-    presets:
-      - std-error-handling
+    # No std-error-handling preset: it silences every unchecked .Close (and
+    # Flush) by pattern, defeating the narrowed exclude-functions above.
     rules:
       # Tests routinely ignore Close/cleanup errors.
       - path: _test\.go

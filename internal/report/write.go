@@ -36,15 +36,15 @@ func Write(path, format string, r Report) error {
 	}
 	defer os.Remove(tmp.Name())
 	if _, err = tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("write report: %w", err)
 	}
 	if err = setReportOwner(tmp, owner); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err = tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("sync report: %w", err)
 	}
 	if err = tmp.Close(); err != nil {
