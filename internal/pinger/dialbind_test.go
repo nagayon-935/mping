@@ -177,6 +177,10 @@ func TestNewBoundDialer_NoInterfaceLeavesControlNil(t *testing.T) {
 // implementation, deriving the address family from the network the dialer is
 // actually connecting over.
 func TestNewBoundDialer_ControlDispatchesToBindSeam(t *testing.T) {
+	// Exercise the native branch through the seam even on fallback platforms.
+	orig := interfaceBindingSupported
+	interfaceBindingSupported = true
+	t.Cleanup(func() { interfaceBindingSupported = orig })
 	tests := []struct {
 		network    string
 		wantIsIPv6 bool

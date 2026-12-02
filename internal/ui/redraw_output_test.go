@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -70,9 +71,18 @@ func newTerminalTUI(t *testing.T, count, width, height int) (*tui, *countingTty)
 	if err != nil {
 		t.Fatalf("terminfo screen: %v", err)
 	}
-	app := tview.NewApplication()
-	app.SetScreen(newDiffScreen(screen)) // initializes the screen
+	if runtime.GOOS == "windows" {
+		// The fake TTY accepts UTF-8; tcell reports UTF-16 for the Windows console.
+		tcell.SetEncodingFallback(tcell.EncodingFallbackUTF8)
+		defer tcell.SetEncodingFallback(tcell.EncodingFallbackFail)
+	}
+	diff := newDiffScreen(screen)
+	if err := diff.Init(); err != nil {
+		t.Fatalf("init terminfo screen: %v", err)
+	}
 	t.Cleanup(screen.Fini)
+	app := tview.NewApplication()
+	app.SetScreen(diff)
 
 	orig := newApplication
 	newApplication = func() *tview.Application { return app }

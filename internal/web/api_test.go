@@ -299,11 +299,8 @@ func TestBulkEventsMergesTargetsNewestFirstWithHosts(t *testing.T) {
 	p, a := providerWithTarget("a.example") // SetIP records a "dns" event on a
 	b := stats.NewTargetStats("b.example")
 	p.targets = append(p.targets, b)
-	// The sleeps give each event a distinct timestamp to sort by.
 	a.RecordEvent("route", "a first")
-	time.Sleep(2 * time.Millisecond)
 	b.RecordEvent("port", "b second")
-	time.Sleep(2 * time.Millisecond)
 	a.RecordEvent("ping", "a third")
 	src.Set(p)
 	srv := newTestServer(t, src, defaultTestConfig())

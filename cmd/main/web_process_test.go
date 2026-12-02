@@ -112,8 +112,15 @@ func TestWebUIReportsAWebProcessThatCannotListen(t *testing.T) {
 	defer taken.Close()
 	port := taken.Addr().(*net.TCPAddr).Port
 
+	// The child reports its listen error as text, which Winsock localizes.
+	conflict, listenErr := net.Listen("tcp4", taken.Addr().String())
+	if listenErr == nil {
+		conflict.Close()
+		t.Fatal("a second listen on the occupied address succeeded")
+	}
 	_, err = startSplitWebUI(web.Options{Port: port, Source: web.NewSource()})
-	if err == nil || !strings.Contains(err.Error(), "address already in use") {
+	want := fmt.Sprintf("web: listen on %s: %v", taken.Addr(), listenErr)
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("startSplitWebUI on a taken port = %v, want the listen error", err)
 	}
 }
@@ -126,8 +133,8 @@ func TestWebProcessEnvDropsTheControlToken(t *testing.T) {
 }
 
 func TestWebProcessIdentityNeverIsRoot(t *testing.T) {
-	if os.Getuid() != 0 {
-		if id := webProcessIdentity(); id.uid != os.Getuid() || id.gid != os.Getgid() {
+	if uid := os.Getuid(); uid != 0 {
+		if id := webProcessIdentity(); id.uid != uid || id.gid != os.Getgid() || id.keep != (uid < 0) {
 			t.Fatalf("identity = %+v, want the invoking user", id)
 		}
 		return

@@ -108,6 +108,7 @@ func TestOpenIPv6PMTUSocket_DoesNotReenterPrivilegedSection(t *testing.T) {
 	s := stubPrivilegedIPv6Dial(t, func(*privilegedDialStub) (net.Conn, error) { return nil, errors.New("stop") })
 	p := NewPingerWithOptions(nil, Options{})
 	p.Interface = "en0"
+	p.SourceV6 = "2001:db8::2"
 
 	// Act
 	_, _ = openIPv6PMTUSocket(context.Background(), p, testIPv6Dst)

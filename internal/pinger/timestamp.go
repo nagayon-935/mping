@@ -49,7 +49,13 @@ func extractSendTimestamp(data []byte, received time.Time, timeout time.Duration
 	if !isPlausibleRTT(rtt, timeout) {
 		return 0, false
 	}
-	return rtt, true
+	return replyRTT(rtt), true
+}
+
+// replyRTT preserves an observed reply when send and receive share a clock
+// tick. Zero is reserved for missing RTT samples and probe failures.
+func replyRTT(rtt time.Duration) time.Duration {
+	return max(rtt, time.Nanosecond)
 }
 
 // isPlausibleRTT sanity-checks an RTT computed from a payload-embedded

@@ -161,8 +161,8 @@ func TestSendProbe_EmbedsTimestampInPayload(t *testing.T) {
 	if !ok {
 		t.Fatal("expected the wire payload to carry an extractable timestamp")
 	}
-	if rtt < 0 || rtt > time.Second {
-		t.Fatalf("rtt from wire payload = %v, want a small non-negative value", rtt)
+	if rtt != time.Nanosecond {
+		t.Fatalf("same-tick RTT from wire payload = %v, want 1ns", rtt)
 	}
 }
 

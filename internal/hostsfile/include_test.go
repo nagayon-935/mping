@@ -68,7 +68,7 @@ func TestReadIncludeFile_Errors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
-			if !strings.Contains(err.Error(), path) {
+			if !strings.Contains(err.Error(), fmt.Sprintf("%q", path)) {
 				t.Fatalf("error %q should name the include file", err)
 			}
 		})
@@ -129,6 +129,7 @@ func TestReadIncludeFile_MissingFile(t *testing.T) {
 func TestParse_IncludeTildePathIsRelativeToHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	writeTestFile(t, home, "list.csv", netBoxCSV("192.0.2.1/24,Active,", "192.0.2.2/24,Active,edge"))
 	path := writeTestFile(t, t.TempDir(), "hosts.yaml", "include: ~/list.csv\n")
 

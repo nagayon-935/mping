@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,7 +196,12 @@ func handleBulkEvents(src *Source) http.HandlerFunc {
 				all = append(all, TargetEvent{Event: e, Host: host})
 			}
 		}
-		slices.SortStableFunc(all, func(a, b TargetEvent) int { return b.At.Compare(a.At) })
+		slices.SortStableFunc(all, func(a, b TargetEvent) int {
+			if order := b.At.Compare(a.At); order != 0 {
+				return order
+			}
+			return cmp.Compare(b.Sequence, a.Sequence)
+		})
 		if len(all) > limit {
 			all = all[:limit]
 		}
