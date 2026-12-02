@@ -6,7 +6,30 @@
 
 ### Pre-built binary (recommended)
 
-Download the archive for your platform from the [Releases](https://github.com/nagayon-935/mping/releases) page and run the bundled `install.sh`. To use mping on Windows, run the Linux build inside WSL.
+The quickest way to install the latest release to `/usr/local/bin/mping` on Linux or macOS is with `curl`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh
+```
+
+The script detects your OS and architecture (`linux`/`darwin`, `amd64`/`arm64`), downloads the latest release archive from GitHub Releases, installs `mping` to `/usr/local/bin/mping`, and configures the required privileges (`setcap` on Linux, `setuid` + code signing on macOS).
+
+Optional settings with the one-liner:
+
+```bash
+# Install a specific version
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo MPING_VERSION=v0.7.7 sh
+
+# Install to a custom directory
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo INSTALL_DIR=/opt/mping/bin sh
+
+# Allow setuid on Linux when setcap is unavailable
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh -s -- --allow-setuid
+```
+
+#### Manual archive download
+
+You can also download the archive for your platform from the [Releases](https://github.com/nagayon-935/mping/releases) page and run the bundled `install.sh`. To use mping on Windows, run the Linux build inside WSL.
 
 These guides describe the current source tree. Release binaries can differ by version; build from this source tree to use the functionality described here. The `v0.7.2` download commands below illustrate archive naming, so replace that version with the release you intend to install.
 

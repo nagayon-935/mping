@@ -1,8 +1,10 @@
 #!/bin/sh
-set -e
+set -eu
 
+REPO="${MPING_REPO:-nagayon-935/mping}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 BINARY="mping"
+VERSION="${MPING_VERSION:-}"
 allow_setuid=${MPING_ALLOW_SETUID:-0}
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 1 ] || [ "$1" != --allow-setuid ]; then
@@ -13,12 +15,7 @@ if [ "$#" -gt 0 ]; then
 fi
 
 if [ "$(id -u)" -ne 0 ]; then
-  echo "Please run as root (e.g., sudo ./install.sh)"
-  exit 1
-fi
-
-if [ ! -f "./$BINARY" ]; then
-  echo "Error: $BINARY not found in current directory"
+  echo "Please run as root (e.g., sudo ./install.sh)" >&2
   exit 1
 fi
 
@@ -34,8 +31,77 @@ if [ "$OS" = Linux ]; then
   fi
 fi
 
+SRC_BINARY=""
+TMP_DIR=""
+cleanup() {
+  if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+if [ -f "./$BINARY" ] && [ -z "$VERSION" ]; then
+  SRC_BINARY="./$BINARY"
+else
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "Error: curl is required to download $BINARY" >&2
+    exit 1
+  fi
+  if ! command -v tar >/dev/null 2>&1; then
+    echo "Error: tar is required to extract $BINARY" >&2
+    exit 1
+  fi
+
+  case "$OS" in
+    Linux)  GOOS="linux" ;;
+    Darwin) GOOS="darwin" ;;
+    *)
+      echo "Error: Unsupported OS '$OS'" >&2
+      exit 1
+      ;;
+  esac
+
+  ARCH="$(uname -m)"
+  case "$ARCH" in
+    x86_64|amd64)  GOARCH="amd64" ;;
+    aarch64|arm64) GOARCH="arm64" ;;
+    *)
+      echo "Error: Unsupported architecture '$ARCH'" >&2
+      exit 1
+      ;;
+  esac
+
+  if [ -z "$VERSION" ]; then
+    echo "Fetching latest release version..."
+    LATEST_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")"
+    VERSION="${LATEST_URL##*/}"
+    case "$VERSION" in
+      v*) ;;
+      *)
+        echo "Error: Failed to determine latest version (got '$VERSION')" >&2
+        exit 1
+        ;;
+    esac
+  fi
+
+  ARCHIVE="mping-${VERSION}-${GOOS}-${GOARCH}.tar.gz"
+  URL="https://github.com/$REPO/releases/download/${VERSION}/${ARCHIVE}"
+
+  TMP_DIR="$(mktemp -d)"
+  echo "Downloading $URL..."
+  curl -fsSL "$URL" -o "$TMP_DIR/$ARCHIVE"
+  tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR"
+
+  if [ ! -f "$TMP_DIR/$BINARY" ]; then
+    echo "Error: $BINARY not found in downloaded archive" >&2
+    exit 1
+  fi
+  SRC_BINARY="$TMP_DIR/$BINARY"
+fi
+
 echo "Installing $BINARY to $INSTALL_DIR..."
-cp "./$BINARY" "$INSTALL_DIR/$BINARY"
+[ -d "$INSTALL_DIR" ] || mkdir -p "$INSTALL_DIR"
+cp "$SRC_BINARY" "$INSTALL_DIR/$BINARY"
 chmod 755 "$INSTALL_DIR/$BINARY"
 
 case "$OS" in

@@ -49,3 +49,80 @@ missing 0 yes setuid
 present 0 no setcap
 present 1 yes setcap
 CASES
+
+# Exercise remote download path when ./mping is absent (latest and pinned version).
+rm -f mping
+cp setcap bin/setcap
+cat >bin/uname <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+  -m) echo x86_64 ;;
+  *)  echo Linux ;;
+esac
+EOF
+cat >bin/mktemp <<'EOF'
+#!/bin/sh
+dir="$PWD/tmp_dl"
+/bin/mkdir -p "$dir"
+echo "$dir"
+EOF
+cat >bin/rm <<'EOF'
+#!/bin/sh
+/bin/rm "$@"
+EOF
+cat >bin/curl <<'EOF'
+#!/bin/sh
+echo "curl $*" >>calls
+prev=""
+out=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then
+    out="$arg"
+    prev=""
+    continue
+  fi
+  case "$arg" in
+    -o) prev="-o" ;;
+    *releases/latest)
+      echo "https://github.com/nagayon-935/mping/releases/tag/v0.7.7"
+      exit 0
+      ;;
+  esac
+done
+if [ -n "$out" ]; then
+  printf 'fake-archive' >"$out"
+fi
+EOF
+cat >bin/tar <<'EOF'
+#!/bin/sh
+echo "tar $*" >>calls
+prev=""
+dest=""
+for arg in "$@"; do
+  if [ "$prev" = "-C" ]; then
+    dest="$arg"
+    prev=""
+    continue
+  fi
+  [ "$arg" = "-C" ] && prev="-C"
+done
+printf 'fake-binary' >"$dest/mping"
+EOF
+chmod +x bin/uname bin/mktemp bin/rm bin/curl bin/tar
+
+# 1) Latest release auto-detection
+: >calls
+PATH="$scratch/bin" INSTALL_DIR=dest /bin/sh "$installer" >output 2>&1
+grep -F 'https://github.com/nagayon-935/mping/releases/latest' calls >/dev/null
+grep -F 'https://github.com/nagayon-935/mping/releases/download/v0.7.7/mping-v0.7.7-linux-amd64.tar.gz' calls >/dev/null
+grep -Fx 'setcap cap_net_raw+ep dest/mping' calls >/dev/null
+
+# 2) Explicit MPING_VERSION skips /releases/latest lookup
+: >calls
+PATH="$scratch/bin" INSTALL_DIR=dest MPING_VERSION=v0.7.5 /bin/sh "$installer" >output 2>&1
+if grep -F 'releases/latest' calls >/dev/null; then
+  echo "expected MPING_VERSION to skip latest lookup" >&2
+  exit 1
+fi
+grep -F 'https://github.com/nagayon-935/mping/releases/download/v0.7.5/mping-v0.7.5-linux-amd64.tar.gz' calls >/dev/null
+grep -Fx 'setcap cap_net_raw+ep dest/mping' calls >/dev/null

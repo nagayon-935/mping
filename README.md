@@ -57,7 +57,13 @@ Press **q** to quit and **Enter** on a row for host details. See [Usage and opti
 
 ## Installation
 
-Download the archive for your platform from the [Releases](https://github.com/nagayon-935/mping/releases) page, extract it and run `sudo ./install.sh`; or build from source:
+Install the latest pre-built binary to `/usr/local/bin/mping` (Linux / macOS):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh
+```
+
+Or download an archive manually from the [Releases](https://github.com/nagayon-935/mping/releases) page, extract it and run `sudo ./install.sh`; or build from source:
 
 ```bash
 git clone https://github.com/nagayon-935/mping.git
@@ -65,7 +71,7 @@ cd mping
 make install      # build + sudo ./install.sh
 ```
 
-After installation, run mping **without** `sudo`. Per-platform commands, `INSTALL_DIR`, and `go build` are in [Installation](./guide/en/installation.md).
+After installation, run mping **without** `sudo`. Per-platform commands, `INSTALL_DIR`, `MPING_VERSION`, and `go build` are in [Installation](./guide/en/installation.md).
 
 ## Web UI
 

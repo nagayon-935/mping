@@ -57,7 +57,13 @@ mping -f hosts.yaml -M --web
 
 ## インストール
 
-[Releases](https://github.com/nagayon-935/mping/releases) からプラットフォームに合うアーカイブをダウンロードして展開し、`sudo ./install.sh` を実行します。ソースからビルドする場合:
+最新版のビルド済みバイナリを `/usr/local/bin/mping` にインストールする場合 (Linux / macOS):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh
+```
+
+手動でインストールする場合は、[Releases](https://github.com/nagayon-935/mping/releases) からプラットフォームに合うアーカイブをダウンロードして展開し、`sudo ./install.sh` を実行します。ソースからビルドする場合:
 
 ```bash
 git clone https://github.com/nagayon-935/mping.git
@@ -65,7 +71,7 @@ cd mping
 make install      # ビルド + sudo ./install.sh
 ```
 
-インストール後は `sudo` **なし**で実行できます。プラットフォーム別のコマンド、`INSTALL_DIR`、`go build` は [インストール](./guide/ja/installation.md) を参照してください。
+インストール後は `sudo` **なし**で実行できます。プラットフォーム別のコマンド、`INSTALL_DIR`、`MPING_VERSION`、`go build` は [インストール](./guide/ja/installation.md) を参照してください。
 
 ## Web UI
 

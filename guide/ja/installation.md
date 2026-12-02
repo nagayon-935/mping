@@ -6,6 +6,29 @@
 
 ### リリース済みバイナリ (推奨)
 
+Linux / macOS で最新版を `/usr/local/bin/mping` にインストールする最も簡単な方法は `curl` を使う方法です:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh
+```
+
+OS とアーキテクチャ (`linux`/`darwin`, `amd64`/`arm64`) を自動判定し、GitHub Releases から最新版のアーカイブを取得して `/usr/local/bin/mping` に配置したうえで、必要な権限（Linux は `setcap`、macOS は `setuid` + コード署名）を設定します。
+
+オプション指定の例:
+
+```bash
+# 特定バージョンをインストール
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo MPING_VERSION=v0.7.7 sh
+
+# インストール先ディレクトリを変更
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo INSTALL_DIR=/opt/mping/bin sh
+
+# Linux で setcap が無い環境で setuid を明示的に許可
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh -s -- --allow-setuid
+```
+
+#### 手動でアーカイブをダウンロードする場合
+
 [Releases](https://github.com/nagayon-935/mping/releases) ページから対応プラットフォームのアーカイブをダウンロードして展開し、同梱の `install.sh` を実行します。Windows で動作させたい場合は、WSL 上で Linux 版を実行してください。
 
 このガイドは現在のソースツリーの機能を説明しています。リリース済みバイナリはバージョンによって機能が異なるため、記載内容と同じ実装を使う場合は、このソースツリーからビルドしてください。以下の `v0.7.2` はアーカイブ名の例なので、インストールするリリースのバージョンに置き換えてください。
