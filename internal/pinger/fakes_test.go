@@ -272,8 +272,7 @@ type rawRead struct {
 	payload []byte
 }
 
-// fakeRawConn implements pmtuRawConn: the header-included socket
-// canSendPayload probes through.
+// fakeRawConn implements pmtuRawConn for canSendPayload tests.
 type fakeRawConn struct {
 	// writeErr fails WriteTo; reads is drained one packet per ReadFrom call,
 	// and once empty ReadFrom times out.

@@ -58,22 +58,15 @@ var canSendPayloadFn = func(ctx context.Context, p *Pinger, dst *net.IPAddr, pay
 	return p.canSendPayload(ctx, dst, payloadLen, id)
 }
 
-// pmtuRawConn is the subset of *ipv4.RawConn that canSendPayload uses.
+// pmtuRawConn sends DF probes and reads their ICMP replies.
 type pmtuRawConn interface {
 	WriteTo(h *ipv4.Header, p []byte, cm *ipv4.ControlMessage) error
 	SetReadDeadline(t time.Time) error
 	ReadFrom(b []byte) (*ipv4.Header, []byte, *ipv4.ControlMessage, error)
 }
 
-// newRawConnFn wraps canSendPayload's socket for header-included writes; a
-// variable so tests can substitute a fake, since a real one needs a raw socket.
-var newRawConnFn = func(c net.PacketConn) (pmtuRawConn, error) {
-	rc, err := ipv4.NewRawConn(c)
-	if err != nil {
-		return nil, err
-	}
-	return rc, nil
-}
+// newRawConnFn wraps the probe socket and can be replaced in tests.
+var newRawConnFn = newPMTURawConn
 
 // Use the already selected destination throughout the IPv4 search. In
 // particular, never perform a second DNS lookup after deciding the family.
@@ -213,11 +206,12 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 	return waitIPv4PMTUReply(rc, id)
 }
 
-// openIPv4PMTUSocket selects the source and opens a socket for header-included
-// DF probes. The caller owns interface binding, cancellation, and closing.
+// openIPv4PMTUSocket selects the source and opens a socket for DF probes.
+// The caller owns interface binding, cancellation, and closing.
 func (p *Pinger) openIPv4PMTUSocket() (net.PacketConn, string, error) {
-	// Header-included IPv4 probes bind both the requested interface and its
-	// IPv4 source on every OS, measuring the same path as regular ping.
+	// IPv4 probes bind both the requested interface and its IPv4 source
+	// (interface binding is a no-op where unsupported), measuring the same
+	// path as regular ping.
 	source := p.Source
 	if source == "" && p.Interface != "" {
 		var err error
@@ -276,7 +270,7 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
 }
 
 func isMTUTooLarge(err error) bool {
-	if errors.Is(err, syscall.EMSGSIZE) {
+	if errors.Is(err, syscall.EMSGSIZE) || isWinsockMTUTooLarge(err) {
 		return true
 	}
 	msg := err.Error()

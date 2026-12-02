@@ -184,8 +184,8 @@ var bindRawConnToInterfaceHeldFn = bindRawConnToInterface
 
 // rawConnOf extracts the syscall.RawConn behind a net.PacketConn, reporting
 // ok=false for conns that don't expose one (notably the fakes used in this
-// package's seam-based unit tests). Callers treat !ok as "skip the bind",
-// matching bindToInterface's non-fatal contract.
+// package's seam-based unit tests). bindToInterface treats !ok as "skip the
+// bind"; PMTU probing on Windows treats it as an error.
 func rawConnOf(c net.PacketConn) (syscall.RawConn, bool) {
 	sc, ok := c.(interface {
 		SyscallConn() (syscall.RawConn, error)

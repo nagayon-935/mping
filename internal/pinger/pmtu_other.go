@@ -15,5 +15,5 @@ func ipv6SocketPathMTU(c syscall.Conn) (int, error) {
 	return 0, fmt.Errorf("IPv6 PMTU query is unsupported on this OS")
 }
 
-// setSocketDontFragment is a no-op on unsupported platforms.
+// setSocketDontFragment is a no-op here. Windows sets DF in newPMTURawConn.
 func setSocketDontFragment(_ net.PacketConn) {}

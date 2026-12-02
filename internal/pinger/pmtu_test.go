@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -230,6 +231,7 @@ func TestIsMTUTooLarge(t *testing.T) {
 	}{
 		{"EMSGSIZE errno", syscall.EMSGSIZE, true},
 		{"wrapped EMSGSIZE", fmt.Errorf("write: %w", syscall.EMSGSIZE), true},
+		{"Winsock EMSGSIZE", syscall.Errno(10040), runtime.GOOS == "windows"},
 		{"message text", errors.New("sendmsg: message too long"), true},
 		{"errno name text", errors.New("write ip: EMSGSIZE"), true},
 		{"other errno", syscall.EINVAL, false},
