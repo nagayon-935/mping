@@ -30,8 +30,6 @@ func defaultOpenBrowser(targetURL string) {
 		switch runtime.GOOS {
 		case "darwin":
 			cmd = exec.Command("open", targetURL)
-		case "windows":
-			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
 		default:
 			if os.Geteuid() == 0 {
 				if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {

@@ -3,7 +3,6 @@ package pinger
 import (
 	"errors"
 	"net"
-	"runtime"
 	"testing"
 	"time"
 
@@ -16,9 +15,6 @@ import (
 // blocks unrelated ICMPv6 control traffic (NS/NA/RA/MLD) that shares the
 // same raw protocol number.
 func TestICMPv6FilterFromConfig_AcceptsReceiverV6Types(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("x/net/ipv6 ICMP filter operations are stubs on Windows")
-	}
 	filt := icmpv6FilterFromConfig(receiverV6Config)
 
 	mustAccept := []ipv6.ICMPType{
@@ -60,9 +56,6 @@ func TestICMPv6FilterFromConfig_AcceptsReceiverV6Types(t *testing.T) {
 // have passed but this synthetic config omits. If the filter were a
 // hardcoded copy of receiverV6Config's types, this table would fail.
 func TestICMPv6FilterFromConfig_DerivesFromCfg(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("x/net/ipv6 ICMP filter operations are stubs on Windows")
-	}
 	tests := []struct {
 		name       string
 		cfg        receiverConfig

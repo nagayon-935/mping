@@ -29,7 +29,7 @@ coverage:
 	go tool cover -html=coverage.out
 
 # lint mirrors the CI lint job: golangci-lint (config in .golangci.yml, which
-# also checks gofmt) for the host platform and for Windows, then govulncheck.
+# also checks gofmt), then govulncheck.
 # Needs golangci-lint v2 on PATH (the version CI pins is in ci.yml), e.g.
 #   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 #
@@ -38,7 +38,6 @@ coverage:
 # toolchain used to build the code.
 lint:
 	$(GOLANGCI_LINT) run ./...
-	GOOS=windows GOARCH=amd64 $(GOLANGCI_LINT) run ./...
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 clean:

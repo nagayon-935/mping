@@ -1,9 +1,6 @@
 package report
 
-import (
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestPathFormat(t *testing.T) {
 	for _, tt := range []struct {
@@ -18,7 +15,6 @@ func TestPathFormat(t *testing.T) {
 		{"result.txt", "", "", false},
 		{" ", "", "", false},
 		{"/tmp/", "", "", false},
-		{"folder" + string(filepath.Separator), "", "", false},
 		{"..", "", "", false},
 	} {
 		path, format, err := PathFormat(tt.input)
