@@ -330,7 +330,7 @@ func receiveViaTraceChan(ctx context.Context, traceCh chan traceMsg, accept func
 				return HopReply{Responded: false}, nil
 			}
 			if r, matched := accept(tm.parsed, tm.src); matched {
-				r.RTT = time.Since(sent)
+				r.RTT = replyRTT(time.Since(sent))
 				return r, nil
 			}
 		case <-timer.C:
@@ -375,7 +375,7 @@ func receiveViaSocket(ctx context.Context, sock *HopSocket, accept func(*icmp.Me
 			continue
 		}
 		if r, matched := accept(parsed, src); matched {
-			r.RTT = time.Since(sent)
+			r.RTT = replyRTT(time.Since(sent))
 			return r, nil
 		}
 	}

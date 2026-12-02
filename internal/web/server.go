@@ -237,6 +237,10 @@ func staticHandler(fsys fs.FS) http.Handler {
 		if tag, ok := etags[name]; ok {
 			w.Header().Set("ETag", tag)
 		}
+		if path.Ext(name) == ".js" {
+			// Avoid the Windows registry's machine-dependent JavaScript type.
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
 		files.ServeHTTP(w, r)
 	})
 }

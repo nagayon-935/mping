@@ -99,11 +99,12 @@ type identity struct {
 }
 
 // webProcessIdentity is the user who started mping (the caller under sudo),
-// or nobody when that is root itself: the web process never runs as root.
+// or nobody when that is root itself. On Windows the child inherits the
+// parent's security token.
 func webProcessIdentity() identity {
 	uid, gid := os.Getuid(), os.Getgid()
 	if uid < 0 {
-		return identity{keep: true}
+		return identity{uid: uid, gid: gid, keep: true}
 	}
 	if uid == 0 {
 		if su, sg := os.Getenv("SUDO_UID"), os.Getenv("SUDO_GID"); su != "" && sg != "" {

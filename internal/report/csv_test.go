@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -170,6 +171,9 @@ func TestSetReportOwner(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && tt.euid == 0 && !tt.closed {
+				t.Skip("Windows does not support file chown")
+			}
 			orig := geteuid
 			t.Cleanup(func() { geteuid = orig })
 			geteuid = func() int { return tt.euid }

@@ -301,7 +301,12 @@ func (t *TargetStats) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.probeEpoch++
-	t.windowStartedAt = time.Now()
+	// Each reset must identify a new window, even within the same clock tick.
+	now := time.Now()
+	if !now.After(t.windowStartedAt) || !now.Round(0).After(t.windowStartedAt.Round(0)) {
+		now = t.windowStartedAt.Add(time.Nanosecond)
+	}
+	t.windowStartedAt = now
 	t.recordEventLocked("reset", "Statistics reset")
 	t.sent = 0
 	t.cancelled = 0

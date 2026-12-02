@@ -2,6 +2,7 @@ package pinger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -322,6 +323,25 @@ func TestCheckUDP_DialError(t *testing.T) {
 	}
 	if rtt != 0 {
 		t.Errorf("checkUDP error path rtt = %v, want 0", rtt)
+	}
+}
+
+func TestCheckUDP_EnablePortUnreachableError(t *testing.T) {
+	srv := udpListener(t)
+	orig := enableUDPPortUnreachableFn
+	t.Cleanup(func() { enableUDPPortUnreachableFn = orig })
+	called := false
+	enableUDPPortUnreachableFn = func(*net.UDPConn) error {
+		called = true
+		return errors.New("UDP socket setup failed")
+	}
+
+	status, rtt := checkUDP(context.Background(), NewBoundDialer("udp", time.Second, BindConfig{}), srv.LocalAddr().String(), nil, time.Second)
+	if !called {
+		t.Fatal("checkUDP did not reach UDP socket setup")
+	}
+	if status != "Error" || rtt != 0 {
+		t.Fatalf("checkUDP = (%q, %v), want (Error, 0)", status, rtt)
 	}
 }
 

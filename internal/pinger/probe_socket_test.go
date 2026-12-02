@@ -43,6 +43,7 @@ func TestStart_DualStack_DispatchesBindToInterfaceForBothFamilies(t *testing.T) 
 		},
 	})
 	p.Interface = "eth0"
+	p.SourceV4, p.SourceV6 = "192.0.2.1", "2001:db8::1"
 	if err := p.Start(10*time.Millisecond, 10*time.Millisecond); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -157,6 +158,7 @@ func TestOpenHopSocket_V4_DispatchesBindToInterface(t *testing.T) {
 		},
 	})
 	p.Interface = "eth0"
+	p.SourceV4 = "192.0.2.1"
 	sock, err := p.OpenHopSocket("8.8.8.8")
 	if err != nil {
 		t.Fatalf("OpenHopSocket: %v", err)
@@ -185,6 +187,7 @@ func TestOpenHopSocket_V6_DispatchesBindToInterface(t *testing.T) {
 		},
 	})
 	p.Interface = "eth0"
+	p.SourceV6 = "2001:db8::1"
 	sock, err := p.OpenHopSocket("2001:4860:4860::8888")
 	if err != nil {
 		t.Fatalf("OpenHopSocket: %v", err)

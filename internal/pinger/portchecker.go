@@ -176,8 +176,10 @@ func checkTCP(ctx context.Context, dialer *net.Dialer, addr string) (string, tim
 		return "Closed", rtt
 	}
 	conn.Close()
-	return "Open", rtt
+	return "Open", replyRTT(rtt)
 }
+
+var enableUDPPortUnreachableFn = enableUDPPortUnreachable
 
 // checkUDP sends payload (see udpProbePayload) to addr and classifies the
 // outcome: any reply is Open, an ICMP port unreachable is Closed, and silence
@@ -188,6 +190,9 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 		return "Error", 0
 	}
 	defer conn.Close()
+	if err := enableUDPPortUnreachableFn(conn.(*net.UDPConn)); err != nil {
+		return "Error", 0
+	}
 
 	defer closeOnCancel(ctx, func() { _ = conn.Close() })()
 
@@ -213,7 +218,7 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 		// ICMP port unreachable received — port is closed
 		return "Closed", rtt
 	}
-	return "Open", rtt
+	return "Open", replyRTT(rtt)
 }
 
 // udpReplyBufs holds maximum-size datagram buffers for checkUDP, which only

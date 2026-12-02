@@ -281,7 +281,7 @@ func (p *Pinger) settleReply(rep reply, unacked map[int]pendingProbe, hist *rece
 			if rtt <= 0 {
 				rtt = time.Since(pend.start)
 			}
-			pend.stats.OnSuccess(rtt, rep.TTL)
+			pend.stats.OnSuccess(replyRTT(rtt), rep.TTL)
 		}
 		// Remember how this wire seq was resolved so a further reply
 		// for it (a genuine network-level duplicate) can be

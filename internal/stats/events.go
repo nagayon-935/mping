@@ -1,11 +1,17 @@
 package stats
 
-import "time"
+import (
+	"sync/atomic"
+	"time"
+)
 
 const maxTargetEvents = 128
 
+var eventSequence atomic.Uint64
+
 // Event belongs to one immutable target identity, independent of UI rendering.
 type Event struct {
+	Sequence uint64    `json:"-"` // breaks timestamp ties across targets
 	Count    int       `json:"count,omitempty"`
 	LastAt   time.Time `json:"last_at,omitzero"`
 	At       time.Time `json:"at"`
@@ -35,6 +41,7 @@ func (t *TargetStats) recordEventLocked(kind, message string) {
 			break
 		}
 	}
+	e.Sequence = eventSequence.Add(1)
 	t.events = append(t.events, e)
 	if len(t.events) > maxTargetEvents {
 		t.events = append([]Event(nil), t.events[len(t.events)-maxTargetEvents:]...)
