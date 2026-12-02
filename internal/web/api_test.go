@@ -294,6 +294,20 @@ func TestBulkHistoryReturnsEveryTargetsTrailingSeries(t *testing.T) {
 	}
 }
 
+func TestCompareTargetEventsNewestFirst(t *testing.T) {
+	at := time.Unix(100, 0)
+	earlierSequence := TargetEvent{Event: stats.Event{At: at, Sequence: 1}}
+	laterSequence := TargetEvent{Event: stats.Event{At: at, Sequence: 2}}
+	newerTimestamp := TargetEvent{Event: stats.Event{At: at.Add(time.Second), Sequence: 1}}
+
+	if got := compareTargetEventsNewestFirst(laterSequence, earlierSequence); got >= 0 {
+		t.Errorf("comparing equal timestamps = %d, want higher sequence first", got)
+	}
+	if got := compareTargetEventsNewestFirst(newerTimestamp, laterSequence); got >= 0 {
+		t.Errorf("comparing different timestamps = %d, want newer timestamp first", got)
+	}
+}
+
 func TestBulkEventsMergesTargetsNewestFirstWithHosts(t *testing.T) {
 	src := NewSource()
 	p, a := providerWithTarget("a.example") // SetIP records a "dns" event on a

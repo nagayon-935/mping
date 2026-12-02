@@ -5,6 +5,18 @@ import (
 	"time"
 )
 
+func TestResetAdvancesFutureWindowStart(t *testing.T) {
+	target := NewTargetStats("localhost")
+	previous := time.Now().Add(time.Hour)
+	target.windowStartedAt = previous
+
+	target.Reset()
+
+	if got := target.GetView().WindowStartedAt; !got.After(previous) {
+		t.Fatalf("window start after Reset = %v, want later than %v", got, previous)
+	}
+}
+
 func TestResetClearsJitterHistory(t *testing.T) {
 	target := NewTargetStats("localhost")
 	target.OnSuccess(time.Millisecond, 64)

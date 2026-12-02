@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -238,7 +237,7 @@ func staticHandler(fsys fs.FS) http.Handler {
 		if tag, ok := etags[name]; ok {
 			w.Header().Set("ETag", tag)
 		}
-		if runtime.GOOS == "windows" && path.Ext(name) == ".js" {
+		if path.Ext(name) == ".js" {
 			// Avoid the Windows registry's machine-dependent JavaScript type.
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		}

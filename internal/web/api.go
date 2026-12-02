@@ -196,17 +196,19 @@ func handleBulkEvents(src *Source) http.HandlerFunc {
 				all = append(all, TargetEvent{Event: e, Host: host})
 			}
 		}
-		slices.SortStableFunc(all, func(a, b TargetEvent) int {
-			if order := b.At.Compare(a.At); order != 0 {
-				return order
-			}
-			return cmp.Compare(b.Sequence, a.Sequence)
-		})
+		slices.SortStableFunc(all, compareTargetEventsNewestFirst)
 		if len(all) > limit {
 			all = all[:limit]
 		}
 		writeJSON(w, BulkEventsResponse{Events: all})
 	}
+}
+
+func compareTargetEventsNewestFirst(a, b TargetEvent) int {
+	if order := b.At.Compare(a.At); order != 0 {
+		return order
+	}
+	return cmp.Compare(b.Sequence, a.Sequence)
 }
 
 func handleEvents(src *Source) http.HandlerFunc {
