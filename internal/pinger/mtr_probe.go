@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 
@@ -12,6 +13,11 @@ import (
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
+
+// ipv6WriteToSupportsHopLimit reports whether ipv6.PacketConn.WriteTo honors
+// ControlMessage.HopLimit. golang.org/x/net/ipv6 ignores the control message
+// on Windows. A variable so tests can exercise both paths on any OS.
+var ipv6WriteToSupportsHopLimit = runtime.GOOS != "windows"
 
 // HopReply is the result of a single TTL-limited probe.
 type HopReply struct {
@@ -50,16 +56,17 @@ type HopSocket struct {
 	dest    string
 	dstAddr *net.IPAddr
 
-	// sendMu serializes IPv4 SetTTL+WriteTo pairs. Unlike IPv6 (which sets
-	// HopLimit per packet via an ipv6.ControlMessage), IPv4's TTL can only be
-	// set as connection-wide socket state (ipv4.ControlMessage.TTL is
-	// receiving-only in golang.org/x/net/ipv4) — so when one HopSocket is
-	// shared across concurrent probes (mtr.fanOut fires one goroutine
-	// per hop), an unsynchronized SetTTL(ttl) followed by WriteTo can race
-	// against another goroutine's SetTTL, sending the packet with the wrong
-	// TTL. Without this lock, MTR hop discovery observes the same near-hop
-	// answering for every TTL and falsely reports the destination reached
-	// after 2-3 hops.
+	// sendMu serializes IPv4 SetTTL+WriteTo pairs, and IPv6
+	// SetHopLimit+WriteTo pairs where ipv6WriteToSupportsHopLimit is false.
+	// Elsewhere IPv6 sets HopLimit per packet via an ipv6.ControlMessage, but
+	// IPv4's TTL can only be set as connection-wide socket state
+	// (ipv4.ControlMessage.TTL is receiving-only in golang.org/x/net/ipv4) —
+	// so when one HopSocket is shared across concurrent probes (mtr.fanOut
+	// fires one goroutine per hop), an unsynchronized SetTTL(ttl) followed by
+	// WriteTo can race against another goroutine's SetTTL, sending the packet
+	// with the wrong TTL. Without this lock, MTR hop discovery observes the
+	// same near-hop answering for every TTL and falsely reports the
+	// destination reached after 2-3 hops.
 	sendMu sync.Mutex
 }
 
@@ -260,10 +267,21 @@ func (p *Pinger) probeHopAddr(ctx context.Context, sock *HopSocket, dstAddr *net
 		if err != nil {
 			return HopReply{}, fmt.Errorf("send probe ttl=%d: %w", ttl, err)
 		}
-	} else {
+	} else if ipv6WriteToSupportsHopLimit {
 		sent = time.Now()
 		cm := &ipv6.ControlMessage{HopLimit: ttl}
 		if _, err := sock.sendV6.WriteTo(b, cm, dstAddr); err != nil {
+			return HopReply{}, fmt.Errorf("send probe ttl=%d: %w", ttl, err)
+		}
+	} else {
+		sock.sendMu.Lock()
+		err := sock.sendV6.SetHopLimit(ttl)
+		if err == nil {
+			sent = time.Now()
+			_, err = sock.sendV6.WriteTo(b, nil, dstAddr)
+		}
+		sock.sendMu.Unlock()
+		if err != nil {
 			return HopReply{}, fmt.Errorf("send probe ttl=%d: %w", ttl, err)
 		}
 	}

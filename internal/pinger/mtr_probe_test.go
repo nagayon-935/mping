@@ -382,6 +382,119 @@ func TestProbeHopAddr_ConcurrentIPv4SendsDoNotRaceOnTTL(t *testing.T) {
 	}
 }
 
+func TestProbeHopAddr_ConcurrentIPv6SendsDoNotRaceOnHopLimit(t *testing.T) {
+	previous := ipv6WriteToSupportsHopLimit
+	t.Cleanup(func() { ipv6WriteToSupportsHopLimit = previous })
+	ipv6WriteToSupportsHopLimit = false
+
+	conn := &fakeHopConnV6{hopLimitDelay: 2 * time.Millisecond}
+	sock := &HopSocket{sendV6: conn}
+	p := &Pinger{}
+	dstAddr := &net.IPAddr{IP: net.IPv6loopback}
+
+	const n = 10
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for ttl := 1; ttl <= n; ttl++ {
+		wg.Add(1)
+		go func(ttl int) {
+			defer wg.Done()
+			<-start
+			if _, err := p.probeHopAddr(context.Background(), sock, dstAddr, ttl, ttl, time.Second); err != nil {
+				t.Errorf("probe ttl=%d: %v", ttl, err)
+			}
+		}(ttl)
+	}
+	close(start)
+	wg.Wait()
+
+	if len(conn.writes) != n {
+		t.Fatalf("WriteTo called %d times, want %d", len(conn.writes), n)
+	}
+	seen := make(map[int]bool, n)
+	for _, write := range conn.writes {
+		msg, err := icmp.ParseMessage(protoICMPv6, write.payload)
+		if err != nil {
+			t.Fatalf("parse probe: %v", err)
+		}
+		echo, ok := msg.Body.(*icmp.Echo)
+		if !ok {
+			t.Fatalf("probe body = %T, want *icmp.Echo", msg.Body)
+		}
+		ttl := echo.Seq
+		if ttl < 1 || ttl > n || seen[ttl] {
+			t.Fatalf("unexpected or duplicate probe ttl=%d", ttl)
+		}
+		seen[ttl] = true
+		if write.cm != nil || write.hopLimit != ttl {
+			t.Errorf("probe ttl=%d: WriteTo saw hop limit %d and control message %v, want hop limit %d and nil control message", ttl, write.hopLimit, write.cm, ttl)
+		}
+	}
+}
+
+func TestProbeHopAddr_IPv6SetHopLimitError(t *testing.T) {
+	previous := ipv6WriteToSupportsHopLimit
+	t.Cleanup(func() { ipv6WriteToSupportsHopLimit = previous })
+	ipv6WriteToSupportsHopLimit = false
+
+	setErr := errors.New("set hop limit failed")
+	conn := &fakeHopConnV6{setHopLimitErr: setErr}
+	sock := &HopSocket{sendV6: conn}
+	p := &Pinger{}
+	dstAddr := &net.IPAddr{IP: net.IPv6loopback}
+
+	if _, err := p.probeHopAddr(context.Background(), sock, dstAddr, 1, 1, time.Second); !errors.Is(err, setErr) {
+		t.Fatalf("err = %v, want wrapped %v", err, setErr)
+	}
+	if len(conn.writes) != 0 {
+		t.Fatalf("WriteTo called %d times after SetHopLimit failed", len(conn.writes))
+	}
+	if !sock.sendMu.TryLock() {
+		t.Fatal("sendMu still locked after SetHopLimit failed")
+	}
+	sock.sendMu.Unlock()
+
+	conn.setHopLimitErr = nil
+	if _, err := p.probeHopAddr(context.Background(), sock, dstAddr, 2, 2, time.Second); err != nil {
+		t.Fatalf("probe after SetHopLimit failure: %v", err)
+	}
+	if len(conn.writes) != 1 || conn.writes[0].hopLimit != 2 || conn.writes[0].cm != nil {
+		t.Fatalf("writes = %+v, want one write with socket hop limit 2 and nil control message", conn.writes)
+	}
+}
+
+func TestProbeHopAddr_IPv6PerPacketHopLimit(t *testing.T) {
+	previous := ipv6WriteToSupportsHopLimit
+	t.Cleanup(func() { ipv6WriteToSupportsHopLimit = previous })
+	ipv6WriteToSupportsHopLimit = true
+
+	sock := &HopSocket{}
+	conn := &fakeHopConnV6{onWrite: func([]byte, net.Addr) error {
+		if !sock.sendMu.TryLock() {
+			return errors.New("sendMu held during WriteTo")
+		}
+		sock.sendMu.Unlock()
+		return nil
+	}}
+	sock.sendV6 = conn
+	p := &Pinger{}
+	dstAddr := &net.IPAddr{IP: net.IPv6loopback}
+	const ttl = 7
+
+	if _, err := p.probeHopAddr(context.Background(), sock, dstAddr, ttl, 1, time.Second); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if conn.setHopLimitCalls != 0 {
+		t.Errorf("SetHopLimit called %d times, want 0", conn.setHopLimitCalls)
+	}
+	if len(conn.writes) != 1 {
+		t.Fatalf("WriteTo called %d times, want 1", len(conn.writes))
+	}
+	if cm := conn.writes[0].cm; cm == nil || cm.HopLimit != ttl {
+		t.Errorf("control message = %v, want HopLimit %d", cm, ttl)
+	}
+}
+
 // TestHopReplyDuringWriteIsDelivered: the shared receiver can dispatch a
 // reply before WriteTo even returns, so the trace channel must be registered
 // first or a fast response would be lost.

@@ -227,19 +227,49 @@ func (f *fakeHopConn) ReadFrom(b []byte) (int, *ipv4.ControlMessage, net.Addr, e
 	return copy(b, r.data), r.cm, r.addr, r.err
 }
 
+type hopWriteV6 struct {
+	payload  []byte
+	hopLimit int
+	cm       *ipv6.ControlMessage
+}
+
 // fakeHopConnV6 implements hopSendConnV6; see fakeHopConn.
 type fakeHopConnV6 struct {
+	mu sync.Mutex
+
 	readQueue   []readResultV6
 	deadlineErr error
 	onWrite     func(b []byte, dst net.Addr) error
 	closed      bool
+
+	hopLimitDelay    time.Duration
+	setHopLimitErr   error
+	setHopLimitCalls int
+	hopLimit         int
+	writes           []hopWriteV6
 }
 
-func (f *fakeHopConnV6) SetHopLimit(int) error { return nil }
+func (f *fakeHopConnV6) SetHopLimit(hopLimit int) error {
+	f.mu.Lock()
+	f.setHopLimitCalls++
+	err, delay := f.setHopLimitErr, f.hopLimitDelay
+	if err == nil {
+		f.hopLimit = hopLimit
+	}
+	f.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	return err
+}
 
-func (f *fakeHopConnV6) WriteTo(b []byte, _ *ipv6.ControlMessage, dst net.Addr) (int, error) {
-	if f.onWrite != nil {
-		if err := f.onWrite(b, dst); err != nil {
+func (f *fakeHopConnV6) WriteTo(b []byte, cm *ipv6.ControlMessage, dst net.Addr) (int, error) {
+	f.mu.Lock()
+	f.writes = append(f.writes, hopWriteV6{payload: append([]byte(nil), b...), hopLimit: f.hopLimit, cm: cm})
+	hook := f.onWrite
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(b, dst); err != nil {
 			return 0, err
 		}
 	}
@@ -249,6 +279,8 @@ func (f *fakeHopConnV6) WriteTo(b []byte, _ *ipv6.ControlMessage, dst net.Addr) 
 func (f *fakeHopConnV6) SetReadDeadline(time.Time) error { return f.deadlineErr }
 
 func (f *fakeHopConnV6) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.closed = true
 	return nil
 }
@@ -258,6 +290,8 @@ func (f *fakeHopConnV6) SetICMPFilter(*ipv6.ICMPFilter) error {
 }
 
 func (f *fakeHopConnV6) ReadFrom(b []byte) (int, *ipv6.ControlMessage, net.Addr, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if len(f.readQueue) == 0 {
 		return 0, nil, nil, timeoutOpError()
 	}
