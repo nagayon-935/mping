@@ -6,7 +6,7 @@
 
 ### Pre-built binary (recommended)
 
-For Linux/macOS, download the archive for your platform from the [Releases](https://github.com/nagayon-935/mping/releases) page and run the bundled `install.sh`. Windows archives contain `mping.exe`; run it from an Administrator shell.
+Download the archive for your platform from the [Releases](https://github.com/nagayon-935/mping/releases) page and run the bundled `install.sh`. To use mping on Windows, run the Linux build inside WSL.
 
 These guides describe the current source tree. Release binaries can differ by version; build from this source tree to use the functionality described here. The `v0.7.2` download commands below illustrate archive naming, so replace that version with the release you intend to install.
 

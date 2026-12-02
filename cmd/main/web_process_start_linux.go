@@ -14,7 +14,7 @@ import (
 // with. The flag is per thread and inherited by a child forked from it, so
 // it is set on a locked thread that is retired afterwards: it cannot be
 // cleared again. As on other Unix systems, the process also gets a process
-// group of its own (see web_process_start_unix.go).
+// group of its own (see web_process_start_other.go).
 func startUnprivileged(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	errc := make(chan error, 1)

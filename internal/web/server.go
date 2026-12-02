@@ -238,7 +238,7 @@ func staticHandler(fsys fs.FS) http.Handler {
 			w.Header().Set("ETag", tag)
 		}
 		if path.Ext(name) == ".js" {
-			// Avoid the Windows registry's machine-dependent JavaScript type.
+			// Do not depend on the host's MIME database for the JavaScript type.
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		}
 		files.ServeHTTP(w, r)

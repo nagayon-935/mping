@@ -64,7 +64,7 @@ func PathFormat(path string) (string, string, error) {
 	if path == "" {
 		return "", "", fmt.Errorf("enter a file path")
 	}
-	if os.IsPathSeparator(path[len(path)-1]) || filepath.Base(path) == "." || filepath.Base(path) == ".." {
+	if strings.HasSuffix(path, string(filepath.Separator)) || filepath.Base(path) == "." || filepath.Base(path) == ".." {
 		return "", "", fmt.Errorf("enter a file name ending in .json or .csv")
 	}
 	switch strings.ToLower(filepath.Ext(path)) {

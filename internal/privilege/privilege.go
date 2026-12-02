@@ -42,7 +42,7 @@ func Privileged(fn func() error) error {
 
 // AsRealUser runs fn with the effective UID/GID set to the real ones when
 // the process runs setuid/setgid, restoring them afterwards. When the IDs
-// already match (ordinary run, sudo, setcap, Windows) it just runs fn.
+// already match (ordinary run, sudo, setcap) it just runs fn.
 // If privileges can't be dropped, fn is not run. A failure to restore them
 // is returned joined with fn's own error.
 // AsRealUser and Privileged must not be nested within each other: doing so

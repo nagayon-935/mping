@@ -40,7 +40,7 @@ var bindRawConnToSourceFn = func(raw syscall.RawConn, source string, v6 bool) er
 		return err
 	}
 	var bindErr error
-	if err := raw.Control(func(fd uintptr) { bindErr = bindSocketSource(fd, addr) }); err != nil {
+	if err := raw.Control(func(fd uintptr) { bindErr = syscall.Bind(int(fd), addr) }); err != nil {
 		return err
 	}
 	return bindErr

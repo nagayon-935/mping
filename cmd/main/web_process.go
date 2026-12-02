@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,21 +90,13 @@ func startSplitWebUI(opts web.Options) (webServer, error) {
 	return &webUI{backend: backend, dir: dir, frontend: frontend, token: token}, nil
 }
 
-// identity is who the web process runs as; keep leaves it as started (no
-// user IDs on this platform).
-type identity struct {
-	uid, gid int
-	keep     bool
-}
+// identity is who the web process runs as.
+type identity struct{ uid, gid int }
 
 // webProcessIdentity is the user who started mping (the caller under sudo),
-// or nobody when that is root itself. On Windows the child inherits the
-// parent's security token.
+// or nobody when that is root itself: the web process never runs as root.
 func webProcessIdentity() identity {
 	uid, gid := os.Getuid(), os.Getgid()
-	if uid < 0 {
-		return identity{uid: uid, gid: gid, keep: true}
-	}
 	if uid == 0 {
 		if su, sg := os.Getenv("SUDO_UID"), os.Getenv("SUDO_GID"); su != "" && sg != "" {
 			if u, err := strconv.ParseUint(su, 10, 32); err == nil && u != 0 {
@@ -133,7 +124,7 @@ func webProcessIdentity() identity {
 func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err error) {
 	base := os.TempDir()
 	// A socket path longer than sun_path (104 bytes on macOS) cannot bind.
-	if len(base) > 60 && runtime.GOOS != "windows" {
+	if len(base) > 60 {
 		base = "/tmp"
 	}
 	if dir, err = os.MkdirTemp(base, "mping-web-"); err != nil {
@@ -144,7 +135,7 @@ func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err erro
 		os.RemoveAll(dir)
 		return "", "", nil, fmt.Errorf("web: %w", err)
 	}
-	if !id.keep && os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		for _, path := range []string{dir, socket} {
 			if err = os.Chown(path, id.uid, id.gid); err != nil {
 				ln.Close()
@@ -196,10 +187,8 @@ func spawnWebProcess(socket string, port int, id identity) (webFrontend, error) 
 	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
-	args := []string{webProcessCommand, "--socket", socket, "--port", strconv.Itoa(port)}
-	if !id.keep {
-		args = append(args, "--uid", strconv.Itoa(id.uid), "--gid", strconv.Itoa(id.gid))
-	}
+	args := []string{webProcessCommand, "--socket", socket, "--port", strconv.Itoa(port),
+		"--uid", strconv.Itoa(id.uid), "--gid", strconv.Itoa(id.gid)}
 	cmd := exec.Command(exe, args...)
 	cmd.Env = webProcessEnv(os.Environ())
 	stdin, err := cmd.StdinPipe()

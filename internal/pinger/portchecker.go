@@ -179,8 +179,6 @@ func checkTCP(ctx context.Context, dialer *net.Dialer, addr string) (string, tim
 	return "Open", replyRTT(rtt)
 }
 
-var enableUDPPortUnreachableFn = enableUDPPortUnreachable
-
 // checkUDP sends payload (see udpProbePayload) to addr and classifies the
 // outcome: any reply is Open, an ICMP port unreachable is Closed, and silence
 // until timeout is Open|Filtered.
@@ -190,9 +188,6 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 		return "Error", 0
 	}
 	defer conn.Close()
-	if err := enableUDPPortUnreachableFn(conn.(*net.UDPConn)); err != nil {
-		return "Error", 0
-	}
 
 	defer closeOnCancel(ctx, func() { _ = conn.Close() })()
 
@@ -204,11 +199,8 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 		return "Error", 0
 	}
 
-	// Room for a whole datagram: Windows fails a read shorter than the
-	// datagram (WSAEMSGSIZE), which would misreport a reply as Closed.
-	bufp := udpReplyBufs.Get().(*[]byte)
-	_, err = conn.Read(*bufp)
-	udpReplyBufs.Put(bufp)
+	// One byte is enough: only the arrival of a reply matters.
+	_, err = conn.Read(make([]byte, 1))
 	rtt := time.Since(start)
 	if err != nil {
 		if isTimeout(err) {
@@ -220,14 +212,6 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 	}
 	return "Open", replyRTT(rtt)
 }
-
-// udpReplyBufs holds maximum-size datagram buffers for checkUDP, which only
-// needs to know that a reply arrived; pooling keeps one 64 KiB allocation per
-// check from piling up with many targets and ports.
-var udpReplyBufs = sync.Pool{New: func() any {
-	b := make([]byte, 64*1024)
-	return &b
-}}
 
 func isTimeout(err error) bool {
 	var netErr net.Error

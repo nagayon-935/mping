@@ -99,7 +99,7 @@ func checkQUICVersionProbe(t *testing.T, p []byte) {
 
 func TestCheckUDP_SendsPayloadAndAcceptsLargeReply(t *testing.T) {
 	// Arrange: the server answers only the expected probe, with a reply far
-	// larger than one byte (Windows fails short reads of a datagram).
+	// larger than the read buffer.
 	srv := udpListener(t)
 	payload := udpProbePayload(53)
 	go func() {

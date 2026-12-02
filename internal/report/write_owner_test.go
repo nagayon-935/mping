@@ -1,5 +1,3 @@
-//go:build unix
-
 package report
 
 import (
@@ -9,7 +7,6 @@ import (
 	"testing"
 )
 
-// File mode bits and Stat_t ownership are POSIX concepts; Windows has neither.
 func TestReportFileIsPrivateAndOwnedByInvoker(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.csv")
 	if err := Write(path, "csv", Report{SchemaVersion: 1}); err != nil {

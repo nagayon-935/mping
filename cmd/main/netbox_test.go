@@ -158,7 +158,6 @@ func TestNetBoxCSV_IncludeInYAML(t *testing.T) {
 func TestNetBoxCSV_IncludeTildePath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	writeTestFile(t, home, "netbox.csv", sampleNetBoxCSV)
 	yamlPath := writeTestFile(t, t.TempDir(), "hosts.yaml", "include: ~/netbox.csv\n")
 

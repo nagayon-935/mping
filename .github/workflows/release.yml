@@ -10,11 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        goos: [linux, darwin, windows]
+        goos: [linux, darwin]
         goarch: [amd64, arm64]
-        exclude:
-          - goos: windows
-            goarch: arm64
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -31,36 +28,23 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          BIN_NAME=mping
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            BIN_NAME=mping.exe
-          fi
-          go build -v -o "$BIN_NAME" ./cmd/main
+          go build -v -o mping ./cmd/main
 
       - name: Archive
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          BIN_NAME=mping
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            BIN_NAME=mping.exe
-          fi
           VERSION=${GITHUB_REF_NAME}
           ARCHIVE_NAME="mping-${VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}"
 
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            zip "${ARCHIVE_NAME}.zip" "$BIN_NAME"
-          else
-            tar -czvf "${ARCHIVE_NAME}.tar.gz" "$BIN_NAME" install.sh
-          fi
+          tar -czvf "${ARCHIVE_NAME}.tar.gz" mping install.sh
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mping-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
-            *.zip
             *.tar.gz
 
   release:
@@ -79,8 +63,6 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            *.zip
-            *.tar.gz
+          files: "*.tar.gz"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
