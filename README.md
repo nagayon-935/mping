@@ -49,7 +49,7 @@ Press **q** to quit and **Enter** on a row for host details. See [Usage and opti
 | Linux | amd64, arm64 | Recommended: grant `CAP_NET_RAW` via `setcap` |
 | macOS | amd64, arm64 (Apple Silicon) | Uses `setuid` |
 
-> **Windows** — Native Windows is not supported. To use mping on Windows, please run the Linux build inside WSL (Windows Subsystem for Linux).
+> **Windows** — On Windows, we recommend running mping inside WSL (Windows Subsystem for Linux). Install and use it there just as on Linux.
 
 > **Privileges required** — mping uses raw ICMP sockets to obtain accurate TTL values. On Linux the preferred approach is granting `CAP_NET_RAW` with `setcap`; `install.sh` handles this automatically. If `setcap` is missing, install `libcap2-bin` or `libcap` and rerun the installer, or explicitly allow setuid with `sudo ./install.sh --allow-setuid`. On macOS a `setuid` bit is set instead. With a `setuid` install, the measurement process retains elevated privileges for socket operations and temporarily drops them when accessing user files (`-f`, `include:`, saved reports), so those files are accessed with the invoking user's permissions. The Web UI's browser-facing part permanently drops privileges in a separate process (see [Web UI](./guide/en/web-ui.md)).
 

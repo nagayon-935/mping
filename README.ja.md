@@ -49,7 +49,7 @@ mping -f hosts.yaml -M --web
 | Linux | amd64, arm64 | `setcap` による `CAP_NET_RAW` 付与を推奨 |
 | macOS | amd64, arm64 (Apple Silicon) | `setuid` を使用 |
 
-> **Windows について** — Windows ネイティブでの動作には対応していません。Windows で動作させたい場合は、WSL (Windows Subsystem for Linux) 上での実行をお願いします。
+> **Windows について** — Windows では、WSL (Windows Subsystem for Linux) 上での実行を推奨します。WSL 上では Linux と同じ手順でインストール・実行できます。
 
 > **権限について** — mping は正確な TTL を取得するために Raw ICMP ソケットを使用します。Linux では `setcap cap_net_raw+ep` での権限付与を推奨します (`install.sh` が自動で処理します)。`setcap` が無い場合は `libcap2-bin` または `libcap` をインストールして再実行してください。setuid を明示的に許可するには `sudo ./install.sh --allow-setuid` を実行します。macOS では `setuid` を使用します。setuid 起動の計測プロセスはソケット操作に必要な権限を保持し、ユーザーファイル（`-f`・`include:`・保存するレポート）へのアクセス時に一時的に権限を下げます。そのため、これらのファイルは起動したユーザーの権限でアクセスします。Web UI のブラウザ向けの部分は、権限を恒久的に捨てた別プロセスで動きます（[Web UI](./guide/ja/web-ui.md) 参照）。
 
