@@ -14,7 +14,7 @@ import (
 // Watcher restart policy. Variables so tests can script the watcher and skip
 // the real waits.
 var (
-	watchPaths        = watcher.WatchPathsReady
+	watchPaths        = watcher.WatchPaths
 	watchSleep        = sleepCtx
 	watchRetryInitial = time.Second
 	watchRetryMax     = 30 * time.Second

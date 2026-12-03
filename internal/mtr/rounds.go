@@ -131,7 +131,7 @@ func discover(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.
 	mtr.EnsureLen(hopCount)
 	for i, reply := range replies[:hopCount] {
 		if reply.Responded && reply.SrcIP != "" && reply.UnreachableReason == "" {
-			mtr.SetIPAnnotated(i+1, reply.SrcIP, ann.cached(reply.SrcIP))
+			mtr.SetIP(i+1, reply.SrcIP, ann.cached(reply.SrcIP))
 			ann.note(reply.SrcIP)
 		}
 	}
@@ -144,7 +144,7 @@ func discover(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.
 func probe(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.MTRStats, dest string, hopCount int, cfg Config, sem chan struct{}, ann *hopAnnotator) error {
 	_, _, err := routeRound(ctx, prober, sock, dest, cfg, sem, hopCount, func(ttl int, reply pinger.HopReply) {
 		if reply.Responded && reply.UnreachableReason == "" {
-			mtr.RecordReplyAnnotated(ttl, reply.SrcIP, ann.cached(reply.SrcIP), reply.RTT)
+			mtr.RecordReply(ttl, reply.SrcIP, ann.cached(reply.SrcIP), reply.RTT)
 			ann.note(reply.SrcIP)
 		} else {
 			mtr.RecordLoss(ttl)

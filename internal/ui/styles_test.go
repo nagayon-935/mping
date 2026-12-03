@@ -67,9 +67,10 @@ func TestHTTPStatusColorTag(t *testing.T) {
 	}
 }
 
-func TestMakeDoubleBorderDrawFunc(t *testing.T) {
-	borderColor := tcell.ColorWhite
-	drawFunc := makeDoubleBorderDrawFunc(" Test Title ", &borderColor)
+func TestDrawDoubleBorder(t *testing.T) {
+	drawFunc := func(screen tcell.Screen, x, y, w, h int) (int, int, int, int) {
+		return drawDoubleBorder(screen, x, y, w, h, " Test Title ", tcell.ColorWhite)
+	}
 
 	screen := tcell.NewSimulationScreen("")
 	if err := screen.Init(); err != nil {
@@ -95,13 +96,5 @@ func TestMakeDoubleBorderDrawFunc(t *testing.T) {
 		if fg, _, _ := style.Decompose(); r != c.want || fg != tcell.ColorWhite {
 			t.Errorf("corner (%d,%d) = %q in %v, want %q in white", c.x, c.y, r, fg, c.want)
 		}
-	}
-
-	// The border color is read on every draw, so changing it takes effect.
-	borderColor = tcell.ColorRed
-	drawFunc(screen, 0, 0, 40, 10)
-	_, _, style, _ := screen.GetContent(0, 0)
-	if fg, _, _ := style.Decompose(); fg != tcell.ColorRed {
-		t.Errorf("border color after change = %v, want red", fg)
 	}
 }

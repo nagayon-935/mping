@@ -104,10 +104,10 @@ func TestWatch_Debounce(t *testing.T) {
 func TestWatchPaths_CancelExits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hosts.yaml")
 	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
-		return WatchPathsReady(ctx, func() []string { return []string{path} }, func() {}, onReady)
+		return WatchPaths(ctx, func() []string { return []string{path} }, func() {}, onReady)
 	})
 
-	stop() // fails the test if WatchPathsReady errors or does not return
+	stop() // fails the test if WatchPaths errors or does not return
 }
 
 // TestWatchPaths_CancelDuringDebounceDropsPendingChange verifies that
@@ -174,7 +174,7 @@ func TestWatch_SetupFailures(t *testing.T) {
 	}
 }
 
-// fakeEventSource makes WatchPathsReady read from channels the test drives instead
+// fakeEventSource makes WatchPaths read from channels the test drives instead
 // of a real fsnotify watcher. Its add accepts every directory.
 func fakeEventSource(t *testing.T) (events chan fsnotify.Event, errs chan error) {
 	t.Helper()
@@ -211,7 +211,7 @@ func TestWatchPaths_EventSourceEndsTheWatch(t *testing.T) {
 			events, errs := fakeEventSource(t)
 			done := make(chan error, 1)
 			go func() {
-				done <- WatchPathsReady(t.Context(), func() []string { return []string{"hosts.yaml"} }, func() {}, nil)
+				done <- WatchPaths(t.Context(), func() []string { return []string{"hosts.yaml"} }, func() {}, nil)
 			}()
 
 			tt.end(events, errs)
@@ -219,10 +219,10 @@ func TestWatchPaths_EventSourceEndsTheWatch(t *testing.T) {
 			select {
 			case err := <-done:
 				if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil) != (err == nil) {
-					t.Fatalf("WatchPathsReady = %v, want %v", err, tt.wantErr)
+					t.Fatalf("WatchPaths = %v, want %v", err, tt.wantErr)
 				}
 			case <-time.After(5 * time.Second):
-				t.Fatal("WatchPathsReady did not return")
+				t.Fatal("WatchPaths did not return")
 			}
 		})
 	}
@@ -233,9 +233,9 @@ func TestWatchPaths_CreateWatcherFailure(t *testing.T) {
 	t.Cleanup(func() { newEventSource = orig })
 	newEventSource = func() (*eventSource, error) { return nil, errors.New("too many open files") }
 
-	err := WatchPathsReady(t.Context(), func() []string { return nil }, func() {}, nil)
+	err := WatchPaths(t.Context(), func() []string { return nil }, func() {}, nil)
 
 	if err == nil || !strings.Contains(err.Error(), "create watcher: too many open files") {
-		t.Fatalf("WatchPathsReady = %v, want the watcher creation error", err)
+		t.Fatalf("WatchPaths = %v, want the watcher creation error", err)
 	}
 }

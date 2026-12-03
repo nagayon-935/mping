@@ -6,7 +6,8 @@ import (
 )
 
 // PortCheckResult holds the result of a single TCP/UDP port check. Its fields
-// are guarded by mu; read them through GetView.
+// are guarded by mu; read them through the owning
+// TargetStats.GetView (PortResults).
 type PortCheckResult struct {
 	port        int
 	protocol    string // "tcp" or "udp"

@@ -16,7 +16,7 @@ const debounceDelay = 200 * time.Millisecond
 // each post-change path refresh so tests can wait on it instead of sleeping.
 var refreshedHook func()
 
-// eventSource is the part of an fsnotify.Watcher that WatchPathsReady uses.
+// eventSource is the part of an fsnotify.Watcher that WatchPaths uses.
 type eventSource struct {
 	add    func(name string) error
 	close  func() error
@@ -24,7 +24,7 @@ type eventSource struct {
 	errors <-chan error
 }
 
-// newEventSource creates WatchPathsReady's event source; a variable so tests
+// newEventSource creates WatchPaths's event source; a variable so tests
 // can inject runtime errors and closed channels, which a real watcher does not
 // produce on demand.
 var newEventSource = func() (*eventSource, error) {
@@ -35,7 +35,7 @@ var newEventSource = func() (*eventSource, error) {
 	return &eventSource{add: w.Add, close: w.Close, events: w.Events, errors: w.Errors}, nil
 }
 
-// WatchPathsReady monitors every file paths returns for content changes (Write
+// WatchPaths monitors every file paths returns for content changes (Write
 // or Create events) and calls onChange once per debounced burst of changes to
 // any of them. A listed file need not exist yet: creating it counts as a
 // change. Duplicate paths are watched once. paths is called at startup and
@@ -56,14 +56,14 @@ var newEventSource = func() (*eventSource, error) {
 // know the restart took, and to check for changes made while no watcher was
 // running.
 //
-// WatchPathsReady blocks until ctx is cancelled, then returns nil.
+// WatchPaths blocks until ctx is cancelled, then returns nil.
 // A non-nil error is returned for setup failures (e.g. fsnotify init, an
 // unreadable directory at startup) or for runtime fsnotify errors (e.g.
 // ENOSPC, EBADF) that would leave auto-reload silently broken if ignored.
 // A directory that can't be watched during a later refresh (e.g. a newly
 // named one that doesn't exist yet) is skipped and retried on the next
 // refresh instead, so a bad edit can't disable reloading altogether.
-func WatchPathsReady(ctx context.Context, paths func() []string, onChange, onReady func()) error {
+func WatchPaths(ctx context.Context, paths func() []string, onChange, onReady func()) error {
 	w, err := newEventSource()
 	if err != nil {
 		return fmt.Errorf("create watcher: %w", err)

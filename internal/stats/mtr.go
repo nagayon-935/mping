@@ -12,7 +12,7 @@ import (
 type hopStats struct {
 	TTL     int    // hop number (1-based)
 	IP      string // live display IP (updated by both discovery and probe replies)
-	routeIP string // IP from last explicit discovery (SetIPAnnotated only); used for flap detection
+	routeIP string // IP from last explicit discovery (SetIP only); used for flap detection
 	ASN     string // cached ASN annotation
 	Country string // two-letter country code (from Cymru)
 	Org     string // organization name (from Cymru)
@@ -128,15 +128,10 @@ func (m *MTRStats) TruncateLen(n int) {
 	}
 }
 
-// RecordReply records a successful probe response for the hop at ttl.
-// ttl is 1-based.
-func (m *MTRStats) RecordReply(ttl int, ip, asn, country, org string, rtt time.Duration) {
-	m.RecordReplyAnnotated(ttl, ip, HopAnnotation{ASN: asn, Country: country, Org: org}, rtt)
-}
-
-// RecordReplyAnnotated is RecordReply that also sets the PTR, so a hop that
-// switches responder gets the new router's annotations in the same update.
-func (m *MTRStats) RecordReplyAnnotated(ttl int, ip string, a HopAnnotation, rtt time.Duration) {
+// RecordReply records a successful probe response for the hop at ttl
+// (1-based), applying a's annotations (PTR included) in the same update so a
+// hop that switches responder gets the new router's annotations at once.
+func (m *MTRStats) RecordReply(ttl int, ip string, a HopAnnotation, rtt time.Duration) {
 	defer bumpGeneration()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -174,10 +169,10 @@ func (m *MTRStats) RecordLoss(ttl int) {
 	h.Sent++
 }
 
-// SetIPAnnotated updates the responder identity for the hop at ttl without a sample.
-// Used during discovery when no RTT measurement was taken (see RecordReplyAnnotated).
+// SetIP updates the responder identity for the hop at ttl without a sample.
+// Used during discovery when no RTT measurement was taken (see RecordReply).
 // ttl is 1-based.
-func (m *MTRStats) SetIPAnnotated(ttl int, ip string, a HopAnnotation) {
+func (m *MTRStats) SetIP(ttl int, ip string, a HopAnnotation) {
 	m.mu.Lock()
 	h := m.hopAt(ttl)
 	changed := false
@@ -282,7 +277,7 @@ func (m *MTRStats) View() []HopView {
 }
 
 // RouteSnapshot returns the ordered discovery-time hop IPs for later comparison.
-// Uses routeIP (set only by SetIPAnnotated/discovery) rather than the live IP field
+// Uses routeIP (set only by SetIP/discovery) rather than the live IP field
 // (which can be updated by probe replies), so probe-reply IP updates do not
 // mask route changes between successive discoveries.
 func (m *MTRStats) RouteSnapshot() []string {

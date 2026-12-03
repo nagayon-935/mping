@@ -18,8 +18,8 @@ func TestRunRoutePaneFollowsLiveMode(t *testing.T) {
 	target := stats.NewTargetStats("example.com")
 	target.SetIP("127.0.0.1")
 	target.MTR().EnsureLen(2)
-	target.MTR().RecordReply(1, "10.0.0.1", "", "", "", 5*time.Millisecond)
-	target.MTR().RecordReply(2, "1.1.1.1", "", "", "", 9*time.Millisecond)
+	target.MTR().RecordReply(1, "10.0.0.1", stats.HopAnnotation{}, 5*time.Millisecond)
+	target.MTR().RecordReply(2, "1.1.1.1", stats.HopAnnotation{}, 9*time.Millisecond)
 	var mode atomic.Int32
 	mode.Store(int32(RoutePath))
 	h := startTUI(t, RunOptions{

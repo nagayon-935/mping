@@ -263,7 +263,7 @@ func setRouteHops(target *stats.TargetStats, ips ...string) {
 	m := target.MTR()
 	m.EnsureLen(len(ips))
 	for i, ip := range ips {
-		m.SetIPAnnotated(i+1, ip, stats.HopAnnotation{})
+		m.SetIP(i+1, ip, stats.HopAnnotation{})
 	}
 }
 

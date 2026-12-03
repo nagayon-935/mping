@@ -10,14 +10,14 @@ import (
 	"time"
 )
 
-// watch is WatchPathsReady with a single fixed path.
+// watch is WatchPaths with a single fixed path.
 func watch(ctx context.Context, path string, onChange, onReady func()) error {
 	return watchFiles(ctx, []string{path}, onChange, onReady)
 }
 
-// watchFiles is WatchPathsReady with a fixed path set.
+// watchFiles is WatchPaths with a fixed path set.
 func watchFiles(ctx context.Context, paths []string, onChange, onReady func()) error {
-	return WatchPathsReady(ctx, func() []string { return paths }, onChange, onReady)
+	return WatchPaths(ctx, func() []string { return paths }, onChange, onReady)
 }
 
 // startWatch runs fn in a goroutine and returns once the watcher has
@@ -115,7 +115,7 @@ func waitRefresh(t *testing.T, ch <-chan struct{}) {
 }
 
 // pathSets returns a paths func that serves sets[i] on its i-th call and
-// keeps serving the last set afterwards. WatchPathsReady calls it once at startup
+// keeps serving the last set afterwards. WatchPaths calls it once at startup
 // and once after every onChange, so sets[0] is the initial watch set and
 // sets[1] the one in force after the first change.
 func pathSets(sets ...[]string) func() []string {

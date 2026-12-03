@@ -108,7 +108,7 @@ func TestLiveEditsKeepStatisticsAndStoppedState(t *testing.T) {
 	a.IncSent()
 	a.OnSuccess(5*time.Millisecond, 64)
 	a.MTR().EnsureLen(1)
-	a.MTR().RecordReply(1, "1.1.1.1", "", "", "", time.Millisecond)
+	a.MTR().RecordReply(1, "1.1.1.1", stats.HopAnnotation{}, time.Millisecond)
 	port := stats.NewPortCheckResult(443, "tcp")
 	port.SetResult("Open", time.Millisecond)
 	a.SetPortResults([]*stats.PortCheckResult{port})

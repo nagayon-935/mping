@@ -121,7 +121,7 @@ func newSimulation(includeUntrusted, longValues bool) *simulation {
 	}
 	m := sim.targets[2].ts.MTR()
 	m.EnsureLen(4)
-	m.SetIPAnnotated(1, "192.0.2.254", stats.HopAnnotation{})
+	m.SetIP(1, "192.0.2.254", stats.HopAnnotation{})
 	m.SetPTR(1, "192.0.2.254", "gw1.lab.example")
 	firstPort := 443
 	if longValues {
@@ -168,7 +168,7 @@ func (s *simulation) step(n int) {
 			m.RecordLoss(ttl + 1)
 			continue
 		}
-		m.RecordReply(ttl+1, ip, "AS64500", "JP", "Example Networks", time.Duration((5+ttl*20)*int(time.Millisecond)))
+		m.RecordReply(ttl+1, ip, stats.HopAnnotation{ASN: "AS64500", Country: "JP", Org: "Example Networks"}, time.Duration((5+ttl*20)*int(time.Millisecond)))
 	}
 	if n%40 == 0 && len(s.targets) > 3 {
 		s.targets[3].ts.RecordEvent("route", "simulated route change")

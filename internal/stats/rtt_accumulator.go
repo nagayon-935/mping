@@ -127,7 +127,7 @@ func (a *rttAccumulator) windowMax(n int) time.Duration {
 
 // updateJitter applies one RFC 1889 §A.8 smoothing step and returns the new
 // jitter value in nanoseconds. Shared by TargetStats.onSuccessLocked and
-// MTRStats.RecordReplyAnnotated; each caller keeps its own "is this the first sample"
+// MTRStats.RecordReply; each caller keeps its own "is this the first sample"
 // gate since the two types increment their receive counters at different
 // points relative to this call.
 func updateJitter(jitter int64, rtt, lastRTT time.Duration) int64 {

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestWatchPathsReady_CallsOnReadyOnceBeforeChangesAreSeen(t *testing.T) {
+func TestWatchPaths_CallsOnReadyOnceBeforeChangesAreSeen(t *testing.T) {
 	// Arrange
 	path := filepath.Join(t.TempDir(), "hosts.yaml")
 	ready := make(chan struct{}, 2)
@@ -17,7 +17,7 @@ func TestWatchPathsReady_CallsOnReadyOnceBeforeChangesAreSeen(t *testing.T) {
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- WatchPathsReady(ctx, func() []string { return []string{path} },
+		errCh <- WatchPaths(ctx, func() []string { return []string{path} },
 			func() { changed <- struct{}{} },
 			func() { ready <- struct{}{} })
 	}()
@@ -40,20 +40,20 @@ func TestWatchPathsReady_CallsOnReadyOnceBeforeChangesAreSeen(t *testing.T) {
 	}
 	cancel()
 	if err := <-errCh; err != nil {
-		t.Fatalf("WatchPathsReady returned %v", err)
+		t.Fatalf("WatchPaths returned %v", err)
 	}
 	if len(ready) != 0 {
 		t.Error("onReady called more than once")
 	}
 }
 
-func TestWatchPathsReady_SetupFailureSkipsOnReady(t *testing.T) {
+func TestWatchPaths_SetupFailureSkipsOnReady(t *testing.T) {
 	// Arrange: a missing parent directory fails the initial registration.
 	missing := filepath.Join(t.TempDir(), "absent", "hosts.yaml")
 	called := false
 
 	// Act
-	err := WatchPathsReady(context.Background(), func() []string { return []string{missing} },
+	err := WatchPaths(context.Background(), func() []string { return []string{missing} },
 		func() {}, func() { called = true })
 
 	// Assert
