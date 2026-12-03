@@ -29,12 +29,21 @@ export function finiteValues(series) {
   return out;
 }
 
+/** Finite RTT samples, sorted ascending. */
+function sortedFinite(series) {
+  return finiteValues(series).sort((a, b) => a - b);
+}
+
+/** Nearest-rank percentile (p in 0..1) of an already-sorted array; 0 when empty. */
+function nearestRank(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const rank = Math.ceil(Math.min(Math.max(p, 0), 1) * sorted.length);
+  return sorted[Math.max(0, rank - 1)];
+}
+
 /** Nearest-rank percentile (p in 0..1) of the finite samples; 0 when there are none. */
 export function percentile(series, p) {
-  const values = finiteValues(series).sort((a, b) => a - b);
-  if (values.length === 0) return 0;
-  const rank = Math.ceil(Math.min(Math.max(p, 0), 1) * values.length);
-  return values[Math.max(0, rank - 1)];
+  return nearestRank(sortedFinite(series), p);
 }
 
 /**
@@ -43,10 +52,9 @@ export function percentile(series, p) {
  * @returns {{max: number, ticks: number[], p95: number, peak: number, clipped: boolean}}
  */
 export function robustAxis(series, { minimum = ROBUST_MIN_MS } = {}) {
-  const values = finiteValues(series);
-  values.sort((a, b) => a - b);
-  const p95 = values[Math.ceil(values.length * 0.95) - 1] ?? 0;
-  const peak = values.at(-1) ?? 0;
+  const sorted = sortedFinite(series);
+  const p95 = nearestRank(sorted, 0.95);
+  const peak = sorted.at(-1) ?? 0;
   const axis = rttAxis(Math.max(p95, minimum));
   return { ...axis, p95, peak, clipped: peak > axis.max };
 }

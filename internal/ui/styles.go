@@ -98,12 +98,3 @@ func drawDoubleBorder(screen tcell.Screen, x, y, width, height int, title string
 	tview.Print(screen, title, x+1, y, width-2, tview.AlignCenter, borderColor)
 	return x + 1, y + 1, width - 2, height - 2
 }
-
-// makeDoubleBorderDrawFunc creates a SetDrawFunc callback that draws a
-// double-line (╔═╗║╚═╝) border with a centered title.
-// borderColor is a pointer so the caller can change the color dynamically.
-func makeDoubleBorderDrawFunc(title string, borderColor *tcell.Color) func(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
-	return func(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
-		return drawDoubleBorder(screen, x, y, width, height, title, *borderColor)
-	}
-}

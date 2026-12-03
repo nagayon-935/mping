@@ -107,7 +107,7 @@ type fitFixture struct {
 	table    *tview.Flex
 	trace    *monitorPane
 	mtr      *monitorPane
-	graph    *GraphView
+	graph    *graphView
 	log      *tview.TextView
 	vs       *viewState
 }
@@ -124,7 +124,7 @@ func newFitFixture(t *testing.T, mtrLines int) *fitFixture {
 	mtr := newMonitorPane(true, " MTR Monitor ", func(int) string { return strings.Repeat("hop\n", mtrLines) })
 	trace.refresh()
 	mtr.refresh()
-	graph := NewGraphView(targets, time.Second)
+	graph := newGraphView(targets, time.Second)
 	log := newLogView()
 	layout := tview.NewFlex().SetDirection(tview.FlexRow)
 	c := newPaneControls(tview.NewApplication(), layout, tview.NewTextView(), tview.NewPages(), table, tablePane,
@@ -226,7 +226,7 @@ func TestPaneControlsFitSpareRowsFillPingMonitorThenGraph(t *testing.T) {
 func TestPaneControlsFitReservesPingMonitorRows(t *testing.T) {
 	table := tview.NewTable()
 	tablePane := tview.NewFlex().AddItem(table, 0, 1, true)
-	graph := NewGraphView([]*stats.TargetStats{stats.NewTargetStats("a")}, time.Second)
+	graph := newGraphView([]*stats.TargetStats{stats.NewTargetStats("a")}, time.Second)
 	log := tview.NewTextView()
 	layout := tview.NewFlex().SetDirection(tview.FlexRow)
 	c := newPaneControls(tview.NewApplication(), layout, tview.NewTextView(), tview.NewPages(), table, tablePane,
@@ -253,7 +253,7 @@ func TestPaneControlsFitLogStaysSmallWhileGraphOpen(t *testing.T) {
 	targets := []*stats.TargetStats{stats.NewTargetStats("a"), stats.NewTargetStats("b")}
 	table := tview.NewTable()
 	tablePane := tview.NewFlex().AddItem(table, 0, 1, true)
-	graph := NewGraphView(targets, time.Second)
+	graph := newGraphView(targets, time.Second)
 	log := newLogView()
 	vs := newViewState(log)
 	for i := range 40 {
@@ -291,7 +291,7 @@ func TestPaneControlsFitEveryHostRowBeforeGraphs(t *testing.T) {
 	}
 	table := tview.NewTable()
 	tablePane := tview.NewFlex().AddItem(table, 0, 1, true)
-	graph := NewGraphView(targets, time.Second)
+	graph := newGraphView(targets, time.Second)
 	log := newLogView()
 	layout := tview.NewFlex().SetDirection(tview.FlexRow)
 	c := newPaneControls(tview.NewApplication(), layout, tview.NewTextView(), tview.NewPages(), table, tablePane,

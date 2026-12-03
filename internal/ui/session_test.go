@@ -66,7 +66,7 @@ func TestInputOperationsKeepStopRestartResetOrder(t *testing.T) {
 	rows := 1
 	handler := newInputHandler(inputHandlerDeps{
 		app: app, table: table, addHostInput: tview.NewInputField(), deleteHostInput: tview.NewInputField(),
-		vs: vs, rowCount: &rows, targets: []*stats.TargetStats{target}, session: s,
+		vs: vs, rowCount: &rows, targets: func() []*stats.TargetStats { return []*stats.TargetStats{target} }, session: s,
 		onStop:    func() { close(entered); <-release; operations = append(operations, "stop") },
 		onRestart: func() error { operations = append(operations, "restart"); return nil },
 		onReset:   func() { operations = append(operations, "reset"); target.Reset(); close(reset) },

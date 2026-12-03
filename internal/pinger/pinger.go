@@ -272,14 +272,6 @@ func (p *Pinger) BindConfig() BindConfig {
 	}
 }
 
-// SetBindConfig configures the source address and interface used for probes and DNS resolution.
-func (p *Pinger) SetBindConfig(bc BindConfig) {
-	p.Source = bc.Source
-	p.Interface = bc.Interface
-	p.SourceV4 = bc.SourceV4
-	p.SourceV6 = bc.SourceV6
-}
-
 // applyLastErrSource substitutes the bound source IP into raw-socket write
 // errors, which the kernel reports against 0.0.0.0 regardless of the actual
 // bind address. Only fires when Source was explicitly set (-S/-I); when the

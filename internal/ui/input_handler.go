@@ -23,7 +23,7 @@ type inputHandlerDeps struct {
 	deleteHostInput *tview.InputField
 	footer          *tview.TextView
 	pages           *tview.Pages
-	targets         []*stats.TargetStats
+	targets         func() []*stats.TargetStats
 
 	rowCount *int
 	vs       *viewState
@@ -257,8 +257,12 @@ func (h *inputHandler) reset() {
 	// callbacks are also supplied when their monitors are enabled. Keep even
 	// the counter reset on the same FIFO worker as stop and restart.
 	running := h.state == monitorRunning || h.state == monitorRestarting
+	var targets []*stats.TargetStats
+	if h.targets != nil {
+		targets = h.targets()
+	}
 	h.submit(func() {
-		for _, t := range h.targets {
+		for _, t := range targets {
 			t.Reset()
 		}
 		if !running {

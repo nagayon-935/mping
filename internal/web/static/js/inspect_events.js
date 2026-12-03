@@ -1,6 +1,7 @@
 // "Recent events" in Summary: the selected host's latest events (the same
 // records the Log page lists for every host), refreshed while Summary is open.
 import { el, fetchJSON, statusChip } from "./dom.js";
+import { createVisibilityPoller, loadErrorMsg, SESSION_ENDED_MSG } from "./poller.js";
 import { healthTransition } from "./health_text.js";
 import { formatEventMessage, formatTime } from "./time.js";
 
@@ -32,7 +33,7 @@ export function createRecentEvents({ isStopped }) {
     status, list);
   let targetId = null;
   let rendered = "";
-  let pending = false;
+  let inFlightId = null;
 
   const draw = (events) => {
     const key = JSON.stringify(events);
@@ -50,34 +51,34 @@ export function createRecentEvents({ isStopped }) {
     }));
   };
 
-  const refresh = async () => {
-    const id = targetId;
-    if (id == null) return;
-    if (isStopped()) {
+  // A host selected while the tab was hidden loads as soon as it is shown.
+  const refresh = createVisibilityPoller({
+    intervalMs: REFRESH_MS,
+    isActive: () => targetId != null,
+    isStopped: () => isStopped(),
+    onStopped: () => {
       if (rendered === "") {
         status.hidden = false;
-        status.textContent = "Session ended — events are not available.";
+        status.textContent = SESSION_ENDED_MSG;
       }
-      return;
-    }
-    if (pending || document.hidden) return;
-    pending = true;
-    try {
+    },
+    load: async () => {
+      const id = inFlightId = targetId;
       const body = await fetchJSON(`api/v1/targets/${encodeURIComponent(id)}/events`);
       if (id === targetId) draw(body.events);
-    } catch (err) {
-      if (id === targetId && rendered === "") {
+    },
+    onError: (err) => {
+      if (inFlightId === targetId && rendered === "") {
         status.hidden = false;
-        status.textContent = `Couldn't load events: ${err.message}`;
+        status.textContent = loadErrorMsg(err);
       }
-    } finally {
-      pending = false;
+    },
+    onFinally: () => {
+      const id = inFlightId;
+      inFlightId = null;
       if (targetId != null && targetId !== id) refresh();
-    }
-  };
-  setInterval(refresh, REFRESH_MS);
-  // A host selected while the tab was hidden loads as soon as it is shown.
-  document.addEventListener("visibilitychange", refresh);
+    },
+  });
 
   return {
     node,

@@ -65,7 +65,7 @@ type paneControls struct {
 // newPaneControls wires the fold/maximize controls and the content-fitted
 // layout. tableRows reports the Ping Monitor table's logical row count
 // (header included).
-func newPaneControls(app *tview.Application, layout *tview.Flex, header *tview.TextView, footer *tview.Pages, table *tview.Table, tablePane *tview.Flex, tableRows func() int, monitors []*monitorPane, graph *GraphView, log *tview.TextView) *paneControls {
+func newPaneControls(app *tview.Application, layout *tview.Flex, header *tview.TextView, footer *tview.Pages, table *tview.Table, tablePane *tview.Flex, tableRows func() int, monitors []*monitorPane, graph *graphView, log *tview.TextView) *paneControls {
 	c := &paneControls{app: app, layout: layout, header: header, footer: footer, table: table, tablePane: tablePane}
 	add := func(title string, content, focus tview.Primitive, weight int, unfocusedColor tcell.Color, border func(tcell.Color), desired func(width int) int) *paneControl {
 		stub := tview.NewTextView().SetText(stubText(title)).SetWrap(false)

@@ -40,9 +40,8 @@ const (
 // groupTableRow maps a logical table row to its content source.
 type groupTableRow struct {
 	kind      groupTableRowKind
-	targetIdx int    // index into Targets; -1 for header/spacer/subheader rows
-	groupIdx  int    // index into Groups; -1 for ungrouped targets and spacer rows
-	groupName string // non-empty for header rows
+	targetIdx int // index into Targets; -1 for header/spacer/subheader rows
+	groupIdx  int // index into Groups; -1 for ungrouped targets and spacer rows
 }
 
 // buildGroupRows returns the ordered list of table rows for the groups
@@ -80,7 +79,7 @@ func buildGroupRows(
 			rows = append(rows, groupTableRow{kind: groupRowSpacer, targetIdx: -1, groupIdx: -1})
 		}
 		rows = append(rows, groupTableRow{
-			kind: groupRowHeader, targetIdx: -1, groupIdx: gi, groupName: g.Name,
+			kind: groupRowHeader, targetIdx: -1, groupIdx: gi,
 		})
 		rows = append(rows, groupTableRow{kind: groupRowSubHeader, targetIdx: -1, groupIdx: gi})
 		for _, idx := range g.Indices {

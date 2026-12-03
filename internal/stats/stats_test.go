@@ -577,7 +577,7 @@ func TestTargetStatsIdentity(t *testing.T) {
 func TestGetPingViewWindowSkipsMonitorDetails(t *testing.T) {
 	target := NewTargetStats("example.com")
 	target.SetIP("192.0.2.1")
-	target.MTR().SetIP(1, "192.0.2.254", "", "", "")
+	target.MTR().SetIP(1, "192.0.2.254", HopAnnotation{})
 	target.SetPortResults([]*PortCheckResult{NewPortCheckResult(443, "tcp")})
 	target.IncSent()
 	target.OnSuccess(42*time.Millisecond, 64)
@@ -645,4 +645,8 @@ func TestTargetStats_SetIPChangeClearsStaleMetadataAndSkipsNoOpBumps(t *testing.
 		t.Fatalf("stale metadata retained after IP change: ASN=%q Country=%q Org=%q PTR=%q PMTU=%d",
 			v.ASN, v.Country, v.Org, v.PTR, v.PMTU)
 	}
+}
+
+func (r *PortCheckResult) GetView() PortCheckView {
+	return r.getViewWindow(historySize)
 }

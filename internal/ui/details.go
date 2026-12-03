@@ -14,14 +14,14 @@ type hostDetails struct {
 	targetID uint64
 	open     bool
 	text     *tview.TextView
-	graph    *GraphView
+	graph    *graphView
 	pane     *tview.Flex
 	footer   *tview.TextView
 	opts     RunOptions
 }
 
 func newHostDetails(opts RunOptions) *hostDetails {
-	d := &hostDetails{opts: opts, text: tview.NewTextView().SetDynamicColors(true).SetScrollable(true).SetWrap(true), graph: NewGraphView(nil, opts.Interval)}
+	d := &hostDetails{opts: opts, text: tview.NewTextView().SetDynamicColors(true).SetScrollable(true).SetWrap(true), graph: newGraphView(nil, opts.Interval)}
 	d.text.SetBorder(true).SetTitle(" Host Details ").SetBackgroundColor(tcell.ColorBlack)
 	d.graph.includePorts = true
 	d.graph.SetBorder(true).SetTitle(" Target RTT ").SetBackgroundColor(tcell.ColorBlack)

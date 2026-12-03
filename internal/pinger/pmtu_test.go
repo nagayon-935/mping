@@ -317,8 +317,8 @@ func TestDiscoverIPv4MaxPayload_NoBaselineReplyRejectsResult(t *testing.T) {
 
 			_, _, err := p.discoverIPv4MaxPayload(context.Background(), &net.IPAddr{IP: net.ParseIP("192.0.2.1")}, 1472, 56, nil)
 
-			if !errors.Is(err, ErrPMTUNoReply) {
-				t.Fatalf("baseline error = %v, want ErrPMTUNoReply", err)
+			if !errors.Is(err, errPMTUNoReply) {
+				t.Fatalf("baseline error = %v, want errPMTUNoReply", err)
 			}
 			if hop != "" && !strings.Contains(err.Error(), hop) {
 				t.Fatalf("error %v omits bottleneck %s", err, hop)

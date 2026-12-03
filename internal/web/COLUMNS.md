@@ -57,10 +57,13 @@ The monitor shows current RTT and a one-minute sparkline; average/minimum/peak
 live in Summary. The larger RTT history chart is in Summary only, with a
 numeric RTT at the cursor.
 
-On desktop (1100px and up), a two-row grid fills the space below the header.
-The monitor fills the workspace; after selection, Summary takes the right
-column at full height (7:5 widths). With a route option, the route pane takes
-the lower row under the monitor.
+On desktop (1100px and up), a two-column grid (7:5 widths) fills the space
+below the header. The monitor takes the left column and the detail area always
+fills the right column at full height — Activity when no host is selected, or
+Summary after selection. With a route option, the route pane takes the lower row
+under the monitor. When only a few hosts are configured (`is-stacked`), the
+monitor shrinks to its rows at full width across the top and the detail area
+moves below it (full width, or beside the route pane when enabled).
 Every desktop pane takes its grid cell's height and scrolls internally. Narrower
 windows stack the panes. On phones the top bar wraps and wide tables scroll
 within their panes. AS is omitted unless
@@ -68,9 +71,10 @@ enabled, including in
 the selected target's details; PTR annotations and PMTU details follow their
 respective options as well.
 
-Target rows are 48px tall, with one-line host/PTR and one reserved explanation
-line so changing health cannot move the following rows. HTTP/MTR/port rows
-are 44px. Exceptionally long group headings are ellipsized. Abnormal overview
+Target rows are 53px tall, with one-line host/PTR and one reserved explanation
+line so changing health cannot move the following rows. Group heading rows are
+36px, and HTTP/MTR/port rows are 44px. Exceptionally long group headings are
+ellipsized. Abnormal overview
 values use a small tinted badge rather than coloring the whole cell.
 
 ## Summary and global pages
@@ -92,8 +96,9 @@ scroll positions. Log and HTTP preserve selected text and scroll during updates.
 
 Both route views show all filtered hosts without requiring selection. Desktop
 route panes fill their grid cell; stacked panes reserve 420px.
-MTR has one two-axis scroll viewport with 36px sticky column headings and 64px
-sticky target headings showing host, address and hop count. Target identity stays
+MTR has one two-axis scroll viewport with 36px vertically sticky column headings
+and target heading rows showing host, address and hop count whose labels stick
+horizontally (`left: 10px`). Target identity stays
 visible when the numeric columns are scrolled horizontally. Numeric widths
 remain fixed. AS appears only when enabled. Selecting or clearing a host does not
 change MTR membership or scroll positions. Probes use TTL/Hop Limit-limited ICMP

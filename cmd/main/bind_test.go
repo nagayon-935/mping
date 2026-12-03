@@ -81,7 +81,7 @@ func TestSetupHTTPChecker_NoURLs(t *testing.T) {
 // periodic check fires during the test.
 func newBindTestSupervisor() *supervisor {
 	return newSupervisor(supervisorConfig{
-		makePinger: func(size int) pingerController { return &fakePinger{} },
+		makePinger: fixedPinger(&fakePinger{}),
 		targets:    []*stats.TargetStats{stats.NewTargetStats("example.com")},
 		interval:   time.Hour,
 		timeout:    100 * time.Millisecond,

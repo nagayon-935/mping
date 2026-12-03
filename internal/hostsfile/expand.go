@@ -127,16 +127,12 @@ func expandCIDR(s string) ([]string, error) {
 	}
 	prefix = prefix.Masked()
 	hostBits := prefix.Addr().BitLen() - prefix.Bits()
-	if hostBits > 10 { // 2^11 > maxPatternExpansion even after excluding two
+	if hostBits > 30 || 1<<hostBits > maxPatternExpansion {
 		return nil, errExpansionTooLarge
 	}
 	addr, n := prefix.Addr(), 1<<hostBits
 	if prefix.Addr().Is4() && prefix.Bits() <= 30 {
 		addr, n = addr.Next(), n-2
-	}
-	// Defensive: the hostBits limit above already bounds n.
-	if n > maxPatternExpansion {
-		return nil, errExpansionTooLarge
 	}
 	out := make([]string, 0, n)
 	for range n {

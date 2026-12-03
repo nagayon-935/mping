@@ -21,7 +21,7 @@ func TestLiveReloadSwitchesRouteModeWithoutRestarting(t *testing.T) {
 	specs := []targetSpec{{Host: "192.0.2.1"}}
 	targets := buildTargetsForIteration(specs, cfg)
 	s := newSupervisor(supervisorConfig{config: cfg, specs: specs, targets: targets,
-		makePinger: func(int) pingerController { return &fakePinger{} }, interval: time.Second, timeout: time.Second})
+		makePinger: fixedPinger(&fakePinger{}), interval: time.Second, timeout: time.Second})
 	s.Start()
 	defer s.Shutdown()
 	if err := s.startPinger(); err != nil {

@@ -165,9 +165,9 @@ func parseNetBoxCSV(path, kind string, data []byte) ([]Entry, error) {
 			iface:    csvCol(rec, cols.ifaceIdx),
 		})
 	}
-	out := resolveNetBoxNames(rows, nil)
-	for i := range out {
-		out[i].netBox = &rows[i]
+	out := make([]Entry, len(rows))
+	for i := range rows {
+		out[i] = Entry{Host: rows[i].host, netBox: &rows[i]}
 	}
 	return out, nil
 }

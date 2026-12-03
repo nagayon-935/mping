@@ -55,8 +55,8 @@ func TestWatch_TriggersOnChange(t *testing.T) {
 				watchArg = "hosts.yaml"
 			}
 			var called atomic.Int32
-			stop := startWatch(t, func(ctx context.Context) error {
-				return Watch(ctx, watchArg, func() { called.Add(1) })
+			stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+				return watch(ctx, watchArg, func() { called.Add(1) }, onReady)
 			})
 			defer stop()
 
@@ -79,8 +79,8 @@ func TestWatch_Debounce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hosts.yaml")
 	writeFile(t, path, "initial\n")
 	var called atomic.Int32
-	stop := startWatch(t, func(ctx context.Context) error {
-		return Watch(ctx, path, func() { called.Add(1) })
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return watch(ctx, path, func() { called.Add(1) }, onReady)
 	})
 	defer stop()
 	touch(t, path)
@@ -103,8 +103,8 @@ func TestWatch_Debounce(t *testing.T) {
 // once its context is cancelled.
 func TestWatchPaths_CancelExits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hosts.yaml")
-	stop := startWatch(t, func(ctx context.Context) error {
-		return WatchPaths(ctx, func() []string { return []string{path} }, func() {})
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return WatchPaths(ctx, func() []string { return []string{path} }, func() {}, onReady)
 	})
 
 	stop() // fails the test if WatchPaths errors or does not return
@@ -117,8 +117,8 @@ func TestWatchPaths_CancelDuringDebounceDropsPendingChange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hosts.yaml")
 	writeFile(t, path, "initial\n")
 	var called atomic.Int32
-	stop := startWatch(t, func(ctx context.Context) error {
-		return Watch(ctx, path, func() { called.Add(1) })
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return watch(ctx, path, func() { called.Add(1) }, onReady)
 	})
 	defer stop()
 	touch(t, path)
@@ -165,7 +165,7 @@ func TestWatch_SetupFailures(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 
-			err := Watch(ctx, path, func() {})
+			err := watch(ctx, path, func() {}, nil)
 
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("Watch error = %v, want one mentioning %q", err, tt.wantErr)
@@ -211,7 +211,7 @@ func TestWatchPaths_EventSourceEndsTheWatch(t *testing.T) {
 			events, errs := fakeEventSource(t)
 			done := make(chan error, 1)
 			go func() {
-				done <- WatchPaths(t.Context(), func() []string { return []string{"hosts.yaml"} }, func() {})
+				done <- WatchPaths(t.Context(), func() []string { return []string{"hosts.yaml"} }, func() {}, nil)
 			}()
 
 			tt.end(events, errs)
@@ -233,7 +233,7 @@ func TestWatchPaths_CreateWatcherFailure(t *testing.T) {
 	t.Cleanup(func() { newEventSource = orig })
 	newEventSource = func() (*eventSource, error) { return nil, errors.New("too many open files") }
 
-	err := WatchPaths(t.Context(), func() []string { return nil }, func() {})
+	err := WatchPaths(t.Context(), func() []string { return nil }, func() {}, nil)
 
 	if err == nil || !strings.Contains(err.Error(), "create watcher: too many open files") {
 		t.Fatalf("WatchPaths = %v, want the watcher creation error", err)

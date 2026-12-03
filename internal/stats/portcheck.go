@@ -6,7 +6,8 @@ import (
 )
 
 // PortCheckResult holds the result of a single TCP/UDP port check. Its fields
-// are guarded by mu; read them through GetView.
+// are guarded by mu; read them through the owning
+// TargetStats.GetView (PortResults).
 type PortCheckResult struct {
 	port        int
 	protocol    string // "tcp" or "udp"
@@ -77,11 +78,6 @@ func (r *PortCheckResult) CurrentStatus() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.status
-}
-
-// GetView returns a thread-safe snapshot including RTT statistics and history.
-func (r *PortCheckResult) GetView() PortCheckView {
-	return r.getViewWindow(historySize)
 }
 
 func (r *PortCheckResult) getViewWindow(n int) PortCheckView {

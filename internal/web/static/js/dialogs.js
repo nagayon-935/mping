@@ -78,7 +78,7 @@ const AUTH_HELP = "Press b in mping's TUI and choose Copy URL, then paste it bel
   "You can also paste MPING_WEB_TOKEN for a headless run. Controls are verified without reloading this page.";
 
 /** Shows or clears an inline error and the matching aria-invalid state. */
-function fieldError(error, input, message) {
+export function fieldError(error, input, message) {
   error.textContent = message ?? "";
   error.hidden = !message;
   if (message) input.setAttribute("aria-invalid", "true");
@@ -141,14 +141,13 @@ export function createAuthDialog(dom, { control, onEnabled }) {
  */
 export function createAddDialog(dom, { control, notify, onChange, requestAuth }) {
   let adding = false;
-  const showError = (message) => { dom.error.textContent = message; dom.error.hidden = false; };
 
   dom.form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (adding) return;
     const checked = validateHost(dom.host.value);
     if (checked.error) {
-      showError(checked.error);
+      fieldError(dom.error, dom.host, checked.error);
       dom.host.focus();
       return;
     }
@@ -162,7 +161,7 @@ export function createAddDialog(dom, { control, notify, onChange, requestAuth })
         dom.host.value = "";
         notify(`Added ${checked.host}.`);
       } else {
-        showError(result.error);
+        fieldError(dom.error, dom.host, result.error);
         if (!control.allowed) notify(result.error, true);
       }
       onChange();
@@ -176,7 +175,7 @@ export function createAddDialog(dom, { control, notify, onChange, requestAuth })
   return {
     open() {
       if (!control.allowed) return requestAuth();
-      dom.error.hidden = true;
+      fieldError(dom.error, dom.host);
       dom.dialog.showModal();
     },
     close: () => dom.dialog.close(),

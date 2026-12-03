@@ -2,6 +2,7 @@ package hostsfile
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -39,11 +40,10 @@ func TestReadIncludeFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("readIncludeFile: %v", err)
 			}
-			for i := range got {
-				got[i].netBox = nil // name resolution state, checked via Parse
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("got %#v, want %#v", got, tt.want)
+			doc := Document{Hosts: got}
+			resolveNetBoxDocNames(&doc)
+			if !reflect.DeepEqual(doc.Hosts, tt.want) {
+				t.Fatalf("got %#v, want %#v", doc.Hosts, tt.want)
 			}
 		})
 	}
@@ -123,6 +123,22 @@ func TestReadIncludeFile_MissingFile(t *testing.T) {
 	_, err := readIncludeFile(filepath.Join(t.TempDir(), "missing.csv"))
 	if err == nil || !strings.Contains(err.Error(), "missing.csv") {
 		t.Fatalf("error = %v, want it to name the missing file", err)
+	}
+}
+
+func TestReadIncludeFile_UnreadableFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read any file")
+	}
+	path := filepath.Join(t.TempDir(), "private.txt")
+	if err := os.WriteFile(path, []byte("10.0.0.1\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := readIncludeFile(path)
+
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("error = %v, want a permission error", err)
 	}
 }
 

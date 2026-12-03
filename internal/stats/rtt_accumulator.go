@@ -106,8 +106,27 @@ func (a *rttAccumulator) historySnapshotWindow(n int) []time.Duration {
 	return out
 }
 
+// windowMax returns the maximum RTT across up to n trailing samples in the
+// ring buffer without copying, or 0 when the window is empty.
+func (a *rttAccumulator) windowMax(n int) time.Duration {
+	n = min(n, a.historyLen)
+	if n <= 0 {
+		return 0
+	}
+	start := (a.historyIdx - n) % len(a.history)
+	end := min(start+n, len(a.history))
+	var peak time.Duration
+	for _, sample := range a.history[start:end] {
+		peak = max(peak, sample)
+	}
+	for _, sample := range a.history[:n-(end-start)] {
+		peak = max(peak, sample)
+	}
+	return peak
+}
+
 // updateJitter applies one RFC 1889 §A.8 smoothing step and returns the new
-// jitter value in nanoseconds. Shared by TargetStats.OnSuccess and
+// jitter value in nanoseconds. Shared by TargetStats.onSuccessLocked and
 // MTRStats.RecordReply; each caller keeps its own "is this the first sample"
 // gate since the two types increment their receive counters at different
 // points relative to this call.

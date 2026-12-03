@@ -12,12 +12,9 @@ import (
 
 const debounceDelay = 200 * time.Millisecond
 
-// Test hooks, always nil in production. watchingHook is called once
-// WatchPaths has registered its initial directories, so a change made after
-// it fires is seen; refreshedHook is called after each post-change path
-// refresh. Tests wait on them instead of sleeping or re-writing files until
-// the watcher reacts.
-var watchingHook, refreshedHook func()
+// refreshedHook is a test hook, always nil in production. It is called after
+// each post-change path refresh so tests can wait on it instead of sleeping.
+var refreshedHook func()
 
 // eventSource is the part of an fsnotify.Watcher that WatchPaths uses.
 type eventSource struct {
@@ -27,8 +24,8 @@ type eventSource struct {
 	errors <-chan error
 }
 
-// newEventSource creates WatchPaths' event source; a variable so tests can
-// inject runtime errors and closed channels, which a real watcher does not
+// newEventSource creates WatchPaths's event source; a variable so tests
+// can inject runtime errors and closed channels, which a real watcher does not
 // produce on demand.
 var newEventSource = func() (*eventSource, error) {
 	w, err := fsnotify.NewWatcher()
@@ -38,8 +35,8 @@ var newEventSource = func() (*eventSource, error) {
 	return &eventSource{add: w.Add, close: w.Close, events: w.Events, errors: w.Errors}, nil
 }
 
-// WatchPaths monitors every file paths returns for content changes (Write or
-// Create events) and calls onChange once per debounced burst of changes to
+// WatchPaths monitors every file paths returns for content changes (Write
+// or Create events) and calls onChange once per debounced burst of changes to
 // any of them. A listed file need not exist yet: creating it counts as a
 // change. Duplicate paths are watched once. paths is called at startup and
 // again after every onChange, so a change that names new files (e.g. a
@@ -53,6 +50,12 @@ var newEventSource = func() (*eventSource, error) {
 // A 200 ms debounce timer coalesces rapid successive events into a single
 // onChange call.
 //
+// onReady, when non-nil, is called once (on the watching goroutine, before any
+// onChange) after the initial directories are registered: any change made after
+// onReady starts is seen. A caller that restarts a failed watcher uses it to
+// know the restart took, and to check for changes made while no watcher was
+// running.
+//
 // WatchPaths blocks until ctx is cancelled, then returns nil.
 // A non-nil error is returned for setup failures (e.g. fsnotify init, an
 // unreadable directory at startup) or for runtime fsnotify errors (e.g.
@@ -60,16 +63,7 @@ var newEventSource = func() (*eventSource, error) {
 // A directory that can't be watched during a later refresh (e.g. a newly
 // named one that doesn't exist yet) is skipped and retried on the next
 // refresh instead, so a bad edit can't disable reloading altogether.
-func WatchPaths(ctx context.Context, paths func() []string, onChange func()) error {
-	return WatchPathsReady(ctx, paths, onChange, nil)
-}
-
-// WatchPathsReady is WatchPaths with an onReady callback, called once (on the
-// watching goroutine, before any onChange) after the initial directories are
-// registered: any change made after onReady starts is seen. A caller that
-// restarts a failed watcher uses it to know the restart took, and to check
-// for changes made while no watcher was running. onReady may be nil.
-func WatchPathsReady(ctx context.Context, paths func() []string, onChange, onReady func()) error {
+func WatchPaths(ctx context.Context, paths func() []string, onChange, onReady func()) error {
 	w, err := newEventSource()
 	if err != nil {
 		return fmt.Errorf("create watcher: %w", err)
@@ -87,9 +81,6 @@ func WatchPathsReady(ctx context.Context, paths func() []string, onChange, onRea
 	}
 	if err := watches.refresh(true); err != nil {
 		return err
-	}
-	if watchingHook != nil {
-		watchingHook()
 	}
 	if onReady != nil {
 		onReady()

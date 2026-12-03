@@ -44,10 +44,10 @@ func TestGeneration_AdvancesOnMutation(t *testing.T) {
 
 	mtrStats := NewMTRStats()
 	mustAdvance("MTRStats.EnsureLen", func() { mtrStats.EnsureLen(3) })
-	mustAdvance("MTRStats.SetIP", func() { mtrStats.SetIP(1, "10.0.0.1", "", "", "") })
+	mustAdvance("MTRStats.SetIP", func() { mtrStats.SetIP(1, "10.0.0.1", HopAnnotation{}) })
 	mustAdvance("MTRStats.SetPTR", func() { mtrStats.SetPTR(1, "10.0.0.1", "gw.example") })
 	mustAdvance("MTRStats.SetError", func() { mtrStats.SetError("no route") })
-	mustAdvance("MTRStats.RecordReply", func() { mtrStats.RecordReply(1, "10.0.0.1", "", "", "", 5*time.Millisecond) })
+	mustAdvance("MTRStats.RecordReply", func() { mtrStats.RecordReply(1, "10.0.0.1", HopAnnotation{}, 5*time.Millisecond) })
 	mustAdvance("MTRStats.RecordLoss", func() { mtrStats.RecordLoss(2) })
 	mustAdvance("MTRStats.TruncateLen", func() { mtrStats.TruncateLen(1) })
 	mustAdvance("MTRStats.CheckFlap", func() { mtrStats.CheckFlap([]string{"different"}, time.Now()) })

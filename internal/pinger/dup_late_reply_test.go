@@ -133,3 +133,12 @@ func TestRecentSeqHistory_ReRecordReplacesAndRefreshesEntry(t *testing.T) {
 		t.Fatalf("newest entry is %+v (ok=%v), want wire seq 7 (re-recorded entry moves to the back)", newest, ok)
 	}
 }
+
+func (h *recentSeqHistory) len() int { return h.count }
+
+func (h *recentSeqHistory) newest() (recentEntry, bool) {
+	if h.tail < 0 {
+		return recentEntry{}, false
+	}
+	return h.nodes[h.tail].entry, true
+}

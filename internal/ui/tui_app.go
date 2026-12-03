@@ -21,7 +21,7 @@ type tui struct {
 	app             *tview.Application
 	table           *tview.Table
 	tablePane       *tview.Flex
-	graphView       *GraphView
+	graphView       *graphView
 	header          *tview.TextView
 	footer          *tview.TextView
 	addHostInput    *tview.InputField
@@ -241,7 +241,7 @@ func (t *tui) inputDeps() inputHandlerDeps {
 		deleteHostInput: t.deleteHostInput,
 		footer:          t.footer,
 		pages:           t.pages,
-		targets:         t.targets,
+		targets:         func() []*stats.TargetStats { return t.targets },
 		rowCount:        &t.tr.rowCount,
 		vs:              t.vs,
 		forceUpdate:     t.tr.update,

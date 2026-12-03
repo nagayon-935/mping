@@ -30,7 +30,7 @@ func TestFinishIterationTerminatesBeforeJoiningWatcher(t *testing.T) {
 			target := stats.NewTargetStats("router")
 			sup := newSupervisor(supervisorConfig{
 				targets:    []*stats.TargetStats{target},
-				makePinger: func(int) pingerController { return fp },
+				makePinger: fixedPinger(fp),
 			})
 			sup.Start()
 			t.Cleanup(sup.Shutdown)

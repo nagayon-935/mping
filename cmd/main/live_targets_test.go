@@ -38,7 +38,7 @@ func TestLiveReloadRollsBackPartialRegistration(t *testing.T) {
 	p := &partialRegistrationPinger{liveFakePinger: newLiveFakePinger(), addErr: errors.New("ID allocation failed")}
 	s := newSupervisor(supervisorConfig{
 		targets: targets, specs: specs, groups: groups,
-		makePinger: func(int) pingerController { return p },
+		makePinger: fixedPinger(p),
 	})
 	s.Start()
 	t.Cleanup(s.Shutdown)
@@ -108,7 +108,7 @@ func TestLiveEditsKeepStatisticsAndStoppedState(t *testing.T) {
 	a.IncSent()
 	a.OnSuccess(5*time.Millisecond, 64)
 	a.MTR().EnsureLen(1)
-	a.MTR().RecordReply(1, "1.1.1.1", "", "", "", time.Millisecond)
+	a.MTR().RecordReply(1, "1.1.1.1", stats.HopAnnotation{}, time.Millisecond)
 	port := stats.NewPortCheckResult(443, "tcp")
 	port.SetResult("Open", time.Millisecond)
 	a.SetPortResults([]*stats.PortCheckResult{port})
@@ -147,7 +147,7 @@ func TestLiveEditFailureAndAmbiguousDeletionPreserveTargets(t *testing.T) {
 	a, b := stats.NewTargetStats("same"), stats.NewTargetStats("same")
 	p := newLiveFakePinger()
 	p.failAdd = true
-	s := newSupervisor(supervisorConfig{targets: []*stats.TargetStats{a, b}, specs: []targetSpec{{Host: "same"}, {Host: "same"}}, makePinger: func(int) pingerController { return p }})
+	s := newSupervisor(supervisorConfig{targets: []*stats.TargetStats{a, b}, specs: []targetSpec{{Host: "same"}, {Host: "same"}}, makePinger: fixedPinger(p)})
 	s.Start()
 	defer s.Shutdown()
 	if err := s.startPinger(); err != nil {

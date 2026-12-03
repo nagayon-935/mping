@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// HopStats accumulates per-hop probe statistics for one TTL position.
-type HopStats struct {
+// hopStats accumulates per-hop probe statistics for one TTL position.
+type hopStats struct {
 	TTL     int    // hop number (1-based)
 	IP      string // live display IP (updated by both discovery and probe replies)
 	routeIP string // IP from last explicit discovery (SetIP only); used for flap detection
@@ -26,10 +26,11 @@ type HopStats struct {
 	jitter  int64 // ns, RFC 1889 smoothing
 }
 
-// annotate overwrites IP/ASN/Country/Org with each non-empty argument; empty
-// arguments leave the existing value untouched. A new responder IP drops the
-// previous one's PTR name. Caller must hold the owning MTRStats.mu.
-func (h *HopStats) annotate(ip string, a HopAnnotation) bool {
+// annotate overwrites IP/ASN/Country/Org/PTR with each non-empty argument;
+// empty arguments leave the existing value untouched. A new responder IP clears
+// all previous annotations (ASN, Country, Org, PTR). Caller must hold the
+// owning MTRStats.mu.
+func (h *hopStats) annotate(ip string, a HopAnnotation) bool {
 	before := *h
 	if ip != "" {
 		if ip != h.IP {
@@ -81,7 +82,7 @@ type HopView struct {
 // Self-locking so the MTR engine never contends on TargetStats.mu.
 type MTRStats struct {
 	mu           sync.RWMutex
-	hops         []*HopStats
+	hops         []*hopStats
 	flapCount    int
 	lastFlapAt   time.Time
 	lastFlapDesc string
@@ -100,7 +101,7 @@ func (m *MTRStats) EnsureLen(n int) {
 	grew := len(m.hops) < n
 	for len(m.hops) < n {
 		ttl := len(m.hops) + 1
-		m.hops = append(m.hops, &HopStats{TTL: ttl})
+		m.hops = append(m.hops, &hopStats{TTL: ttl})
 	}
 	m.mu.Unlock()
 	if grew {
@@ -127,15 +128,10 @@ func (m *MTRStats) TruncateLen(n int) {
 	}
 }
 
-// RecordReply records a successful probe response for the hop at ttl.
-// ttl is 1-based.
-func (m *MTRStats) RecordReply(ttl int, ip, asn, country, org string, rtt time.Duration) {
-	m.RecordReplyAnnotated(ttl, ip, HopAnnotation{ASN: asn, Country: country, Org: org}, rtt)
-}
-
-// RecordReplyAnnotated is RecordReply that also sets the PTR, so a hop that
-// switches responder gets the new router's annotations in the same update.
-func (m *MTRStats) RecordReplyAnnotated(ttl int, ip string, a HopAnnotation, rtt time.Duration) {
+// RecordReply records a successful probe response for the hop at ttl
+// (1-based), applying a's annotations (PTR included) in the same update so a
+// hop that switches responder gets the new router's annotations at once.
+func (m *MTRStats) RecordReply(ttl int, ip string, a HopAnnotation, rtt time.Duration) {
 	defer bumpGeneration()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -174,14 +170,9 @@ func (m *MTRStats) RecordLoss(ttl int) {
 }
 
 // SetIP updates the responder identity for the hop at ttl without a sample.
-// Used during discovery when no RTT measurement was taken.
+// Used during discovery when no RTT measurement was taken (see RecordReply).
 // ttl is 1-based.
-func (m *MTRStats) SetIP(ttl int, ip, asn, country, org string) {
-	m.SetIPAnnotated(ttl, ip, HopAnnotation{ASN: asn, Country: country, Org: org})
-}
-
-// SetIPAnnotated is SetIP that also sets the PTR (see RecordReplyAnnotated).
-func (m *MTRStats) SetIPAnnotated(ttl int, ip string, a HopAnnotation) {
+func (m *MTRStats) SetIP(ttl int, ip string, a HopAnnotation) {
 	m.mu.Lock()
 	h := m.hopAt(ttl)
 	changed := false
@@ -368,9 +359,9 @@ func (m *MTRStats) Reset() {
 	m.lastErr = ""
 }
 
-// hopAt returns the HopStats for ttl (1-based), or nil if out of range.
+// hopAt returns the hopStats for ttl (1-based), or nil if out of range.
 // Caller must hold m.mu.
-func (m *MTRStats) hopAt(ttl int) *HopStats {
+func (m *MTRStats) hopAt(ttl int) *hopStats {
 	idx := ttl - 1
 	if idx < 0 || idx >= len(m.hops) {
 		return nil

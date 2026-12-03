@@ -155,7 +155,6 @@ body {
   grid-template-areas: "monitor";
 }
 .workspace.has-inspect { grid-template-areas: "monitor" "inspect"; }
-.workspace.has-route { grid-template-areas: "monitor" "route"; }
 .workspace.has-inspect.has-route { grid-template-areas: "monitor" "inspect" "route"; }
 #pane-monitor { grid-area: monitor; max-height: clamp(320px, 75dvh, 900px); }
 #pane-inspect, #pane-activity { grid-area: inspect; height: clamp(420px, 80dvh, 900px); }
@@ -416,8 +415,7 @@ canvas.summary-canvas { display: block; width: 100%; height: clamp(180px, 26dvh,
      the reserve never falls short and leaves at most about a pixel per group
      spare. 136px fits the empty-state message
      and its button. */
-  .workspace.has-route { grid-template-rows: fit-content(60%) minmax(0, 1fr);
-    grid-template-areas: "monitor monitor" "route route"; }
+  .workspace.has-route { grid-template-rows: fit-content(60%) minmax(0, 1fr); }
   .workspace.has-route #pane-monitor .pane-scroll,
   .workspace.is-stacked #pane-monitor .pane-scroll { flex: 1 1 auto;
     height: calc(var(--monitor-head, 32px) + var(--monitor-hscroll, 0px) + max(136px,

@@ -12,8 +12,8 @@ func TestMTRStats_RecordReplyAndLoss(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(3)
 
-	m.RecordReply(1, "10.0.0.1", "", "", "", 10*time.Millisecond)
-	m.RecordReply(1, "10.0.0.1", "", "", "", 20*time.Millisecond)
+	m.RecordReply(1, "10.0.0.1", HopAnnotation{}, 10*time.Millisecond)
+	m.RecordReply(1, "10.0.0.1", HopAnnotation{}, 20*time.Millisecond)
 	m.RecordLoss(1)
 
 	hops := m.View()
@@ -82,7 +82,7 @@ func TestMTRStats_StarHop(t *testing.T) {
 func fillHops(m *MTRStats, n int) {
 	m.EnsureLen(n)
 	for ttl := 1; ttl <= n; ttl++ {
-		m.RecordReply(ttl, fmt.Sprintf("10.0.0.%d", ttl), "AS1234", "", "", time.Duration(ttl)*time.Millisecond)
+		m.RecordReply(ttl, fmt.Sprintf("10.0.0.%d", ttl), HopAnnotation{ASN: "AS1234"}, time.Duration(ttl)*time.Millisecond)
 	}
 }
 
@@ -158,8 +158,8 @@ func TestMTRStats_HopIdentityStored(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(2)
 
-	m.RecordReply(1, "8.8.8.8", "AS15169", "US", "Google LLC", 10*time.Millisecond)
-	m.SetIP(2, "1.1.1.1", "AS13335", "AU", "Cloudflare")
+	m.RecordReply(1, "8.8.8.8", HopAnnotation{ASN: "AS15169", Country: "US", Org: "Google LLC"}, 10*time.Millisecond)
+	m.SetIP(2, "1.1.1.1", HopAnnotation{ASN: "AS13335", Country: "AU", Org: "Cloudflare"})
 
 	hops := m.View()
 
@@ -186,7 +186,7 @@ func TestMTRStats_HopIdentityStored(t *testing.T) {
 func TestMTRStats_Reset(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(2)
-	m.RecordReply(1, "10.0.0.1", "", "", "", 5*time.Millisecond)
+	m.RecordReply(1, "10.0.0.1", HopAnnotation{}, 5*time.Millisecond)
 	m.Reset()
 
 	hops := m.View()
@@ -208,7 +208,7 @@ func TestMTRStats_ConcurrentAccess(t *testing.T) {
 			if n%3 == 0 {
 				m.RecordLoss(ttl)
 			} else {
-				m.RecordReply(ttl, "10.0.0.1", "", "", "", time.Duration(n)*time.Millisecond)
+				m.RecordReply(ttl, "10.0.0.1", HopAnnotation{}, time.Duration(n)*time.Millisecond)
 			}
 		}(i)
 	}
@@ -244,7 +244,7 @@ func TestTargetStats_MTRIntegration(t *testing.T) {
 	}
 
 	m.EnsureLen(2)
-	m.RecordReply(1, "10.0.0.1", "", "", "", 10*time.Millisecond)
+	m.RecordReply(1, "10.0.0.1", HopAnnotation{}, 10*time.Millisecond)
 
 	// GetView should include MTR snapshot
 	v := ts.GetView()
@@ -259,9 +259,9 @@ func TestTargetStats_MTRIntegration(t *testing.T) {
 func TestMTRStats_RouteSnapshot(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(3)
-	m.SetIP(1, "10.0.0.1", "", "", "")
-	m.SetIP(2, "10.0.0.2", "", "", "")
-	m.SetIP(3, "8.8.8.8", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
+	m.SetIP(2, "10.0.0.2", HopAnnotation{})
+	m.SetIP(3, "8.8.8.8", HopAnnotation{})
 
 	snap := m.RouteSnapshot()
 	if len(snap) != 3 {
@@ -278,8 +278,8 @@ func TestMTRStats_RouteSnapshot(t *testing.T) {
 func TestMTRStats_CheckFlap_NoChange(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(2)
-	m.SetIP(1, "10.0.0.1", "", "", "")
-	m.SetIP(2, "8.8.8.8", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
+	m.SetIP(2, "8.8.8.8", HopAnnotation{})
 
 	prev := m.RouteSnapshot()
 	changed, _ := m.CheckFlap(prev, time.Now())
@@ -295,13 +295,13 @@ func TestMTRStats_CheckFlap_NoChange(t *testing.T) {
 func TestMTRStats_CheckFlap_IPChanged(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(3)
-	m.SetIP(1, "10.0.0.1", "", "", "")
-	m.SetIP(2, "10.0.0.2", "", "", "")
-	m.SetIP(3, "8.8.8.8", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
+	m.SetIP(2, "10.0.0.2", HopAnnotation{})
+	m.SetIP(3, "8.8.8.8", HopAnnotation{})
 
 	prev := m.RouteSnapshot()
 	// Simulate re-discovery: hop 2 changes
-	m.SetIP(2, "10.0.0.99", "", "", "")
+	m.SetIP(2, "10.0.0.99", HopAnnotation{})
 
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	changed, desc := m.CheckFlap(prev, now)
@@ -327,13 +327,13 @@ func TestMTRStats_CheckFlap_IPChanged(t *testing.T) {
 func TestMTRStats_CheckFlap_LengthChanged(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(2)
-	m.SetIP(1, "10.0.0.1", "", "", "")
-	m.SetIP(2, "8.8.8.8", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
+	m.SetIP(2, "8.8.8.8", HopAnnotation{})
 
 	prev := m.RouteSnapshot()
 	// Simulate re-discovery: path grew by one hop
 	m.EnsureLen(3)
-	m.SetIP(3, "1.2.3.4", "", "", "")
+	m.SetIP(3, "1.2.3.4", HopAnnotation{})
 
 	changed, _ := m.CheckFlap(prev, time.Now())
 	if !changed {
@@ -344,11 +344,11 @@ func TestMTRStats_CheckFlap_LengthChanged(t *testing.T) {
 func TestMTRStats_CheckFlap_Cumulative(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(1)
-	m.SetIP(1, "10.0.0.1", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
 
 	for i := 2; i <= 4; i++ {
 		prev := m.RouteSnapshot()
-		m.SetIP(1, fmt.Sprintf("10.0.0.%d", i), "", "", "")
+		m.SetIP(1, fmt.Sprintf("10.0.0.%d", i), HopAnnotation{})
 		changed, _ := m.CheckFlap(prev, time.Now())
 		if !changed {
 			t.Errorf("iteration %d: expected flap", i)
@@ -364,11 +364,11 @@ func TestTargetStats_GetView_FlapFields(t *testing.T) {
 	ts := NewTargetStats("example.com")
 	m := ts.MTR()
 	m.EnsureLen(2)
-	m.SetIP(1, "10.0.0.1", "", "", "")
-	m.SetIP(2, "8.8.8.8", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
+	m.SetIP(2, "8.8.8.8", HopAnnotation{})
 
 	prev := m.RouteSnapshot()
-	m.SetIP(1, "10.0.0.99", "", "", "")
+	m.SetIP(1, "10.0.0.99", HopAnnotation{})
 	now := time.Now()
 	m.CheckFlap(prev, now)
 
@@ -385,7 +385,7 @@ func TestTargetStats_ResetClearsMTR(t *testing.T) {
 	ts := NewTargetStats("example.com")
 	m := ts.MTR()
 	m.EnsureLen(3)
-	m.RecordReply(1, "10.0.0.1", "", "", "", 5*time.Millisecond)
+	m.RecordReply(1, "10.0.0.1", HopAnnotation{}, 5*time.Millisecond)
 
 	ts.Reset()
 	hops := m.View()
@@ -399,9 +399,9 @@ func TestMTRStats_OutOfRangeHopsAreIgnored(t *testing.T) {
 	m.EnsureLen(2)
 
 	for _, ttl := range []int{0, 3} {
-		m.RecordReply(ttl, "192.0.2.9", "", "", "", time.Millisecond)
+		m.RecordReply(ttl, "192.0.2.9", HopAnnotation{}, time.Millisecond)
 		m.RecordLoss(ttl)
-		m.SetIP(ttl, "192.0.2.9", "", "", "")
+		m.SetIP(ttl, "192.0.2.9", HopAnnotation{})
 	}
 
 	for _, hop := range m.View() {
@@ -423,7 +423,7 @@ func TestBuildFlapDescListsEveryChangedHopWithStarsForSilence(t *testing.T) {
 func TestMTRStats_PTRFollowsTheResponder(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(1)
-	m.SetIP(1, "10.0.0.1", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
 	m.SetPTR(1, "10.0.0.2", "other.example") // not this hop's responder
 	if got := m.View()[0].PTR; got != "" {
 		t.Fatalf("PTR for another IP was recorded: %q", got)
@@ -432,11 +432,11 @@ func TestMTRStats_PTRFollowsTheResponder(t *testing.T) {
 	if got := m.View()[0].PTR; got != "gw.example" {
 		t.Fatalf("PTR = %q, want gw.example", got)
 	}
-	m.RecordReply(1, "10.0.0.1", "", "", "", time.Millisecond)
+	m.RecordReply(1, "10.0.0.1", HopAnnotation{}, time.Millisecond)
 	if got := m.View()[0].PTR; got != "gw.example" {
 		t.Fatalf("a reply from the same responder dropped the PTR: %q", got)
 	}
-	m.RecordReply(1, "10.0.0.9", "", "", "", time.Millisecond)
+	m.RecordReply(1, "10.0.0.9", HopAnnotation{}, time.Millisecond)
 	if got := m.View()[0].PTR; got != "" {
 		t.Fatalf("PTR of the previous responder kept: %q", got)
 	}
@@ -461,11 +461,11 @@ func TestMTRStats_IPChangeClearsStaleAnnotations(t *testing.T) {
 	// Arrange
 	m := NewMTRStats()
 	m.EnsureLen(1)
-	m.SetIP(1, "10.0.0.1", "AS1", "JP", "org-1")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{ASN: "AS1", Country: "JP", Org: "org-1"})
 	m.SetPTR(1, "10.0.0.1", "gw1.example")
 
 	// Act
-	m.RecordReply(1, "10.0.0.9", "", "", "", time.Millisecond)
+	m.RecordReply(1, "10.0.0.9", HopAnnotation{}, time.Millisecond)
 
 	// Assert
 	h := m.View()[0]
@@ -480,9 +480,9 @@ func TestMTRStats_AnnotateIPAppliesOnlyToMatchingHops(t *testing.T) {
 	// Arrange
 	m := NewMTRStats()
 	m.EnsureLen(3)
-	m.SetIP(1, "10.0.0.1", "", "", "")
-	m.SetIP(2, "10.0.0.2", "", "", "")
-	m.SetIP(3, "10.0.0.1", "", "", "")
+	m.SetIP(1, "10.0.0.1", HopAnnotation{})
+	m.SetIP(2, "10.0.0.2", HopAnnotation{})
+	m.SetIP(3, "10.0.0.1", HopAnnotation{})
 
 	// Act
 	m.AnnotateIP("10.0.0.1", "AS1", "JP", "org-1", "gw1.example")

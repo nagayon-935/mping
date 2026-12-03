@@ -244,6 +244,70 @@ func TestRttAccumulator_StdDev_NaiveFormulaWouldOverflowToNaN(t *testing.T) {
 	}
 }
 
+func TestRttAccumulator_WindowMax(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		var a rttAccumulator
+		if got := a.windowMax(10); got != 0 {
+			t.Errorf("empty windowMax = %v, want 0", got)
+		}
+		a.history = make([]time.Duration, 5)
+		if got := a.windowMax(10); got != 0 {
+			t.Errorf("zero-length windowMax = %v, want 0", got)
+		}
+	})
+
+	t.Run("not yet wrapped", func(t *testing.T) {
+		var a rttAccumulator
+		for _, d := range durs(50, 10, 30, 0, 20) {
+			a.appendHistory(d, 10)
+		}
+		tests := []struct {
+			name string
+			n    int
+			want time.Duration
+		}{
+			{"n zero", 0, 0},
+			{"n negative", -1, 0},
+			{"tail smaller than peak position", 3, 30 * time.Millisecond},
+			{"tail includes peak", 5, 50 * time.Millisecond},
+			{"n larger than length", 100, 50 * time.Millisecond},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if got := a.windowMax(tt.n); got != tt.want {
+					t.Errorf("windowMax(%d) = %v, want %v", tt.n, got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("wrapped", func(t *testing.T) {
+		var a rttAccumulator
+		// Capacity 5; writes 8 items -> buffer holds [6, 7, 8, 40, 5] in slots [0,1,2,3,4],
+		// chronological tail: 40, 5, 6, 7, 8.
+		for _, d := range durs(100, 2, 3, 40, 5, 6, 7, 8) {
+			a.appendHistory(d, 5)
+		}
+		tests := []struct {
+			name string
+			n    int
+			want time.Duration
+		}{
+			{"within second segment", 2, 8 * time.Millisecond},
+			{"straddling wrap without oldest", 4, 8 * time.Millisecond},
+			{"full ring includes wrapped peak", 5, 40 * time.Millisecond},
+			{"larger than ring ignores evicted peak", 20, 40 * time.Millisecond},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if got := a.windowMax(tt.n); got != tt.want {
+					t.Errorf("windowMax(%d) = %v, want %v", tt.n, got, tt.want)
+				}
+			})
+		}
+	})
+}
+
 func assertDurationsEqual(t *testing.T, got, want []time.Duration) {
 	t.Helper()
 	if len(got) != len(want) {

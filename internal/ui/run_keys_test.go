@@ -81,7 +81,7 @@ func TestRunKeyboardReset(t *testing.T) {
 	target.IncSent()
 	target.OnSuccess(10*time.Millisecond, 64)
 	target.MTR().EnsureLen(2)
-	target.MTR().RecordReply(1, "10.0.0.1", "", "", "", 5*time.Millisecond)
+	target.MTR().RecordReply(1, "10.0.0.1", stats.HopAnnotation{}, 5*time.Millisecond)
 	target.SetPortResults([]*stats.PortCheckResult{portResult(80, "tcp", "Open")})
 	if len(target.MTR().View()) == 0 {
 		t.Fatal("fixture did not record any hops")
