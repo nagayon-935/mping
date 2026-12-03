@@ -121,7 +121,7 @@ func newSimulation(includeUntrusted, longValues bool) *simulation {
 	}
 	m := sim.targets[2].ts.MTR()
 	m.EnsureLen(4)
-	m.SetIP(1, "192.0.2.254", "", "", "")
+	m.SetIPAnnotated(1, "192.0.2.254", stats.HopAnnotation{})
 	m.SetPTR(1, "192.0.2.254", "gw1.lab.example")
 	firstPort := 443
 	if longValues {

@@ -276,7 +276,6 @@ type runOptionsParams struct {
 	sup           *supervisor
 	sig           *reloadSignal
 	logCh         chan string
-	currentHosts  []targetSpec
 	currentGroups []ui.TargetGroup
 }
 

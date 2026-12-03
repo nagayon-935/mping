@@ -101,7 +101,7 @@ func TestLiveReloadAddFailureIsAtomic(t *testing.T) {
 	cfg, _, _, _, _ := parseArgs([]string{"192.0.2.1"})
 	specs := []targetSpec{{Host: "192.0.2.1"}}
 	targets := buildTargetsForIteration(specs, cfg)
-	s := newSupervisor(supervisorConfig{config: cfg, targets: targets, specs: specs, makePinger: func(int) pingerController { return p }})
+	s := newSupervisor(supervisorConfig{config: cfg, targets: targets, specs: specs, makePinger: fixedPinger(p)})
 	s.Start()
 	defer s.Shutdown()
 	if err := s.startPinger(); err != nil {
@@ -137,7 +137,7 @@ func TestHealthTransitionsReachTheLog(t *testing.T) {
 func TestWebStopRestartAndReportUseSupervisorWithoutReset(t *testing.T) {
 	target := stats.NewTargetStats("router")
 	target.OnSuccess(time.Millisecond, 64)
-	s := newSupervisor(supervisorConfig{targets: []*stats.TargetStats{target}, makePinger: func(int) pingerController { return &fakePinger{} }})
+	s := newSupervisor(supervisorConfig{targets: []*stats.TargetStats{target}, makePinger: fixedPinger(&fakePinger{})})
 	s.Start()
 	defer s.Shutdown()
 	if err := s.startPinger(); err != nil {
@@ -167,7 +167,7 @@ func TestReloadAfterCountCompletionPublishesRunningAndClearsOldNotification(t *t
 	specs := []targetSpec{{Host: "192.0.2.1"}}
 	targets := buildTargetsForIteration(specs, cfg)
 	p := newLiveFakePinger()
-	s := newSupervisor(supervisorConfig{config: cfg, targets: targets, specs: specs, countLimited: true, makePinger: func(int) pingerController { return p }})
+	s := newSupervisor(supervisorConfig{config: cfg, targets: targets, specs: specs, countLimited: true, makePinger: fixedPinger(p)})
 	s.Start()
 	defer s.Shutdown()
 	if err := s.startPinger(); err != nil {
@@ -181,7 +181,7 @@ func TestReloadAfterCountCompletionPublishesRunningAndClearsOldNotification(t *t
 	if s.measurementState() != "running" || len(s.finished) != 0 || targets[0].MeasurementState() != "finished" {
 		t.Fatal("a completed target hid the newly added worker")
 	}
-	provider := newWebProvider(s, cfg, specs, 0, nil)
+	provider := newWebProvider(s, cfg, 0, nil)
 	if meta, _ := provider.Frame(); meta.MeasurementState != "running" {
 		t.Fatal("web state not synchronized")
 	}

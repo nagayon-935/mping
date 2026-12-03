@@ -53,8 +53,9 @@ func localAddrFor(network, source string) net.Addr {
 // the port/HTTP checkers so name resolution leaves via the same egress path.
 //
 // Both are opt-in: with a zero BindConfig the returned dialer is a plain
-// &net.Dialer{Timeout: timeout}, and on platforms without native interface binding the Control hook binds
-// the matching interface source address (see bindsource*.go).
+// &net.Dialer{Timeout: timeout}, and on platforms without native interface
+// binding the Control hook binds the matching interface source address (see
+// bindsource.go).
 func NewBoundDialer(network string, timeout time.Duration, bc BindConfig) *net.Dialer {
 	d := &net.Dialer{Timeout: timeout}
 	// localAddrFor returns an untyped nil net.Addr (never a typed nil pointer)

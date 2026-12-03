@@ -156,7 +156,7 @@ func TestGraphViewInputHandlerScroll(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := NewGraphView(graphTargets(tt.targets, "host"), time.Second)
+			g := newGraphView(graphTargets(tt.targets, "host"), time.Second)
 			g.SetRect(0, 0, tt.w, tt.h)
 			g.scrollRow = tt.start
 			handler := g.InputHandler()
@@ -183,7 +183,7 @@ func TestGraphViewClampScroll(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := NewGraphView(nil, time.Second)
+			g := newGraphView(nil, time.Second)
 			g.scrollRow = tt.scrollRow
 			g.clampScroll(tt.numRows, tt.visible)
 			if g.scrollRow != tt.want {
@@ -311,7 +311,7 @@ func benchmarkGraphViewDraw(b *testing.B, numTargets int) {
 		}
 	}
 
-	g := NewGraphView(targets, 200*time.Millisecond)
+	g := newGraphView(targets, 200*time.Millisecond)
 	g.SetRect(0, 0, 160, 40)
 
 	b.ResetTimer()
@@ -395,7 +395,7 @@ func TestGraphViewDraw(t *testing.T) {
 			}
 			defer screen.Fini()
 			screen.SetSize(tt.w, tt.h)
-			g := NewGraphView(tt.targets, tt.interval)
+			g := newGraphView(tt.targets, tt.interval)
 			g.SetRect(0, 0, tt.w, tt.h)
 			g.Draw(screen)
 			tt.check(t, screenText(screen))
@@ -422,7 +422,7 @@ func TestGraphViewDrawsPortSeries(t *testing.T) {
 	}
 	defer screen.Fini()
 	screen.SetSize(80, 18)
-	g := NewGraphView([]*stats.TargetStats{target}, time.Second)
+	g := newGraphView([]*stats.TargetStats{target}, time.Second)
 	g.includePorts = true
 	g.SetRect(0, 0, 80, 18)
 
@@ -458,7 +458,7 @@ func TestGraphViewScaleIncludesOffscreenTargets(t *testing.T) {
 	targets := graphTargets(20, "host")
 	targets[19].IncSent()
 	targets[19].OnSuccess(2*time.Second, 64)
-	graph := NewGraphView(targets, time.Second)
+	graph := newGraphView(targets, time.Second)
 	series, peak := graph.visiblePingSeries(0, 6, graphWindowSeconds)
 	if len(series) != 6 || peak != 2*time.Second {
 		t.Fatalf("visible graph has %d series with peak %v, want 6 series and 2s peak", len(series), peak)

@@ -5,8 +5,6 @@
 import { LEVEL_SEVERITY, rowLevel } from "./model.js";
 import { healthTransition, parseBreaches, shortReason } from "./health_text.js";
 
-export { healthTransition };
-
 const HOUR_MS = 3600 * 1000;
 /** Events the server keeps per target (internal/stats maxTargetEvents). */
 export const PER_TARGET_EVENT_CAP = 128;

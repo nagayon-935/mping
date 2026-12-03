@@ -10,29 +10,28 @@ import (
 	"time"
 )
 
-// Watch is WatchPaths with a single fixed path.
-func Watch(ctx context.Context, path string, onChange func()) error {
-	return WatchFiles(ctx, []string{path}, onChange)
+// watch is WatchPathsReady with a single fixed path.
+func watch(ctx context.Context, path string, onChange, onReady func()) error {
+	return watchFiles(ctx, []string{path}, onChange, onReady)
 }
 
-// WatchFiles is WatchPaths with a fixed path set.
-func WatchFiles(ctx context.Context, paths []string, onChange func()) error {
-	return WatchPaths(ctx, func() []string { return paths }, onChange)
+// watchFiles is WatchPathsReady with a fixed path set.
+func watchFiles(ctx context.Context, paths []string, onChange, onReady func()) error {
+	return WatchPathsReady(ctx, func() []string { return paths }, onChange, onReady)
 }
 
 // startWatch runs fn in a goroutine and returns once the watcher has
-// registered its initial directories (watchingHook), so any change the test
+// registered its initial directories (onReady), so any change the test
 // makes from then on is seen. The returned stop func cancels the watcher,
 // waits for it to return, and fails the test if it returned an error or did
 // not exit. stop is safe to call more than once.
-func startWatch(t *testing.T, fn func(ctx context.Context) error) (stop func()) {
+func startWatch(t *testing.T, fn func(ctx context.Context, onReady func()) error) (stop func()) {
 	t.Helper()
 	watching := make(chan struct{}, 1)
-	watchingHook = func() { watching <- struct{}{} }
-	t.Cleanup(func() { watchingHook = nil })
+	onReady := func() { watching <- struct{}{} }
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
-	go func() { errCh <- fn(ctx) }()
+	go func() { errCh <- fn(ctx, onReady) }()
 	select {
 	case <-watching:
 	case err := <-errCh:
@@ -116,7 +115,7 @@ func waitRefresh(t *testing.T, ch <-chan struct{}) {
 }
 
 // pathSets returns a paths func that serves sets[i] on its i-th call and
-// keeps serving the last set afterwards. WatchPaths calls it once at startup
+// keeps serving the last set afterwards. WatchPathsReady calls it once at startup
 // and once after every onChange, so sets[0] is the initial watch set and
 // sets[1] the one in force after the first change.
 func pathSets(sets ...[]string) func() []string {

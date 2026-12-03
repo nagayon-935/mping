@@ -251,7 +251,7 @@ func (t *TargetStats) onSuccessLocked(rtt time.Duration, ttl int) {
 }
 
 // OnDuplicate records a reply that repeats a seq already resolved. See the
-// Duplicates field's doc for why this must never be folded into Recv.
+// duplicates field's doc for why this must never be folded into recv.
 func (t *TargetStats) OnDuplicate() {
 	defer bumpGeneration()
 	t.mu.Lock()
@@ -260,8 +260,8 @@ func (t *TargetStats) OnDuplicate() {
 }
 
 // OnLateReply records a reply that arrived after its probe's `unacked`
-// entry was already swept as a timeout. See the LateReplies field's doc for
-// why the Loss already recorded for that probe is left untouched here.
+// entry was already swept as a timeout. See the lateReplies field's doc for
+// why the loss already recorded for that probe is left untouched here.
 func (t *TargetStats) OnLateReply() {
 	defer bumpGeneration()
 	t.mu.Lock()

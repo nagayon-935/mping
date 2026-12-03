@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  activityItems, formatDuration, healthTransition, lastHourSummary, recentAcrossHosts,
+  activityItems, formatDuration, lastHourSummary, recentAcrossHosts,
   PER_TARGET_EVENT_CAP,
 } from "../static/js/activity_model.js";
+import { healthTransition } from "../static/js/health_text.js";
 import { chooseLayout } from "../static/js/workspace.js";
 
 const NOW = Date.parse("2026-11-11T13:20:00Z");

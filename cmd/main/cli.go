@@ -72,11 +72,11 @@ var removedFlags = map[string]string{
 	"event-output": snapshotInstead,
 }
 
-// snapshotInstead points users of the removed continuous outputs to the
-// on-demand snapshot.
 // defaultPacketSize is the ICMP payload size when -s is not given.
 const defaultPacketSize = 56
 
+// snapshotInstead points users of the removed continuous outputs to the
+// on-demand snapshot.
 const snapshotInstead = "save a statistics snapshot with the w key or the Web UI's Report button instead"
 
 // removedShorthands maps the short forms of removed flags to their long names.

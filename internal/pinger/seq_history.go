@@ -61,15 +61,6 @@ func newRecentSeqHistory() *recentSeqHistory {
 	}
 }
 
-func (h *recentSeqHistory) len() int { return h.count }
-
-func (h *recentSeqHistory) newest() (recentEntry, bool) {
-	if h.tail < 0 {
-		return recentEntry{}, false
-	}
-	return h.nodes[h.tail].entry, true
-}
-
 // record notes that wireSeq was just resolved as kind, evicting the oldest
 // entry once the cache reaches recentSeqHistoryCap. Re-recording an
 // already-present wireSeq replaces its entry and moves it to the back as the

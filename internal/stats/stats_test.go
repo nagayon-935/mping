@@ -646,3 +646,7 @@ func TestTargetStats_SetIPChangeClearsStaleMetadataAndSkipsNoOpBumps(t *testing.
 			v.ASN, v.Country, v.Org, v.PTR, v.PMTU)
 	}
 }
+
+func (r *PortCheckResult) GetView() PortCheckView {
+	return r.getViewWindow(historySize)
+}

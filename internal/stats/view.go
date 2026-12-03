@@ -153,22 +153,7 @@ func (t *TargetStats) GetPingViewWindow(n int) TargetView {
 func (t *TargetStats) PingWindowMax(n int) time.Duration {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-
-	n = min(n, t.rtt.historyLen)
-	if n <= 0 {
-		return 0
-	}
-	history := t.rtt.history
-	start := (t.rtt.historyIdx - n) % len(history)
-	end := min(start+n, len(history))
-	var peak time.Duration
-	for _, sample := range history[start:end] {
-		peak = max(peak, sample)
-	}
-	for _, sample := range history[:n-(end-start)] {
-		peak = max(peak, sample)
-	}
-	return peak
+	return t.rtt.windowMax(n)
 }
 
 // FormatASN renders an AS number with its operator name, falling back to the

@@ -149,7 +149,7 @@ func TestResetWithoutCallbackClearsStatsAndRestartsEnabledMonitors(t *testing.T)
 	target := stats.NewTargetStats("example.com")
 	target.IncSent()
 	setRouteHops(target, "192.0.2.1")
-	d.targets = []*stats.TargetStats{target}
+	d.targets = func() []*stats.TargetStats { return []*stats.TargetStats{target} }
 	d.routeEnabled, d.portEnabled, d.httpEnabled = true, true, true
 	calls := make(chan string, 3)
 	d.onResetRoute = func() { calls <- "route" }

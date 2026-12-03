@@ -103,10 +103,10 @@ func TestStoppedPortCheckerPreservesLastResult(t *testing.T) {
 	pc := NewPortChecker([]*stats.TargetStats{target}, []PortSpec{spec}, time.Hour, time.Second, BindConfig{})
 	r := pc.results[0][0]
 	r.SetResult("Open", time.Millisecond)
-	before := r.GetView()
+	before := target.GetView().PortResults[0]
 	pc.Stop()
 	pc.check(pc.ctx, target, spec, r)
-	if got := r.GetView(); !reflect.DeepEqual(got, before) {
+	if got := target.GetView().PortResults[0]; !reflect.DeepEqual(got, before) {
 		t.Fatalf("shutdown changed port result: %+v", got)
 	}
 }

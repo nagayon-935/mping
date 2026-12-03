@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -47,9 +46,6 @@ type column struct {
 	// hideWhenEmpty drops the column whenever no row has a value for it
 	// (every cell empty or "-"), however wide the terminal is.
 	hideWhenEmpty bool
-	// styled, when set, returns the cell text with tview color tags, at
-	// the same display width as render's text.
-	styled func(ctx columnRowContext) string
 	// fit, when set, draws the cell at exactly width cells (the column's
 	// width less padding) instead of padding render's text, so the content
 	// fills whatever width the layout gives the column.
@@ -283,16 +279,6 @@ func renderCell(c column, raw string, width, align int, ctx columnRowContext, ro
 		text = " " + c.fit(ctx, width-boxCellPadding) + " "
 	} else {
 		text = tview.Escape(padBoxCell(raw, width, align))
-		if c.styled != nil {
-			// Pad the styled text on the side its alignment leaves open.
-			if spare := width - boxCellPadding - runewidth.StringWidth(raw); spare >= 0 {
-				if align == tview.AlignRight {
-					text = strings.Repeat(" ", spare+1) + c.styled(ctx) + " "
-				} else {
-					text = " " + c.styled(ctx) + strings.Repeat(" ", spare+1)
-				}
-			}
-		}
 	}
 	cell := tview.NewTableCell(text).
 		SetBackgroundColor(tcell.ColorBlack).

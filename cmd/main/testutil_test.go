@@ -73,6 +73,15 @@ func closed(ch <-chan struct{}) bool {
 	}
 }
 
+func containsSubstring(lines []string, sub string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 // stubRunSeams swaps newPinger/uiRun/webStart/openBrowser for the duration of a
 // test: every pinger is a fresh fakePinger and uiRun is uiFn (tests that need
 // their own pinger or to set uiRun later assign newPinger / uiRun after the
@@ -333,6 +342,10 @@ func (s *supervisor) stateSnapshot() supervisorState {
 	return supervisorState(s.stateSnap.Load())
 }
 
+func fixedPinger(p pingerController) func(int, []*stats.TargetStats, []targetSpec) pingerController {
+	return func(int, []*stats.TargetStats, []targetSpec) pingerController { return p }
+}
+
 // newStateTestSupervisor builds a supervisor whose pinger factory records
 // every pinger it hands out, so a test can assert lifecycle effects without
 // opening a real raw socket. The factory only runs on the supervisor's command
@@ -341,7 +354,7 @@ func newStateTestSupervisor(t *testing.T) (*supervisor, *[]*fakePinger) {
 	t.Helper()
 	var created []*fakePinger
 	sup := newSupervisor(supervisorConfig{
-		makePinger: func(size int) pingerController {
+		makePinger: func(int, []*stats.TargetStats, []targetSpec) pingerController {
 			fp := &fakePinger{}
 			created = append(created, fp)
 			return fp

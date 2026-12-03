@@ -272,22 +272,15 @@ func TestSuperviseWatcher_CancelDuringBackoffStopsWithoutRetry(t *testing.T) {
 	}
 }
 
-func writeHostsFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Error(err)
-	}
-}
-
 func TestSuperviseWatcher_ReloadsChangeLostInDebounceWindow(t *testing.T) {
 	// Arrange: the file changes while the watcher holds the event in its
 	// debounce window, then the watcher fails (queue overflow typically
 	// follows exactly such a burst) before calling onChange.
-	path := filepath.Join(t.TempDir(), "hosts.yaml")
-	writeHostsFile(t, path, "hosts: [a]\n")
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
 	h := newWatchHarness(t,
 		fakeWatchRun{ready: true, after: func(func()) {
-			writeHostsFile(t, path, "hosts: [a, b]\n")
+			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
 		}, err: errors.New("fsnotify: queue overflow")},
 		fakeWatchRun{ready: true, stop: true},
 	)
@@ -304,11 +297,11 @@ func TestSuperviseWatcher_ReloadsChangeLostInDebounceWindow(t *testing.T) {
 
 func TestSuperviseWatcher_DeliveredChangeIsNotReloadedAgainOnRecovery(t *testing.T) {
 	// Arrange: the watcher delivers the change, then fails.
-	path := filepath.Join(t.TempDir(), "hosts.yaml")
-	writeHostsFile(t, path, "hosts: [a]\n")
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
 	h := newWatchHarness(t,
 		fakeWatchRun{ready: true, after: func(onChange func()) {
-			writeHostsFile(t, path, "hosts: [a, b]\n")
+			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
 			onChange()
 		}, err: errors.New("boom")},
 		fakeWatchRun{ready: true, stop: true},

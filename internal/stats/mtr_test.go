@@ -498,3 +498,8 @@ func TestMTRStats_AnnotateIPAppliesOnlyToMatchingHops(t *testing.T) {
 		t.Errorf("hop 2 = %+v, want untouched", hops[1])
 	}
 }
+
+// SetIP is a test helper wrapping SetIPAnnotated without PTR.
+func (m *MTRStats) SetIP(ttl int, ip, asn, country, org string) {
+	m.SetIPAnnotated(ttl, ip, HopAnnotation{ASN: asn, Country: country, Org: org})
+}

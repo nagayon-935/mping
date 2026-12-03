@@ -373,7 +373,7 @@ func TestPortChecker_CheckWithIP(t *testing.T) {
 	pc := NewPortChecker([]*stats.TargetStats{tgt}, []PortSpec{spec}, time.Second, time.Second, BindConfig{})
 	pc.check(pc.ctx, tgt, spec, result)
 
-	status := result.GetView().Status
+	status := result.CurrentStatus()
 	if status != "Open" {
 		t.Errorf("check: got status %q, want Open", status)
 	}
@@ -389,7 +389,7 @@ func TestPortChecker_CheckSkipsEmptyIP(t *testing.T) {
 	pc.check(pc.ctx, tgt, spec, result)
 
 	// Status should remain unchanged since IP was empty
-	status := result.GetView().Status
+	status := result.CurrentStatus()
 	if status != "Checking..." {
 		t.Errorf("check with empty IP: expected status to remain %q, got %q", "Checking...", status)
 	}
@@ -498,7 +498,7 @@ func TestPortChecker_StopDuringCheckKeepsLastResult(t *testing.T) {
 	spec := PortSpec{Port: port, Protocol: "udp"}
 	pc := NewPortChecker([]*stats.TargetStats{tgt}, []PortSpec{spec}, time.Hour, time.Minute, BindConfig{})
 	r := pc.results[0][0]
-	before := r.GetView()
+	before := tgt.GetView().PortResults[0]
 
 	go func() {
 		buf := make([]byte, 16)
@@ -514,7 +514,7 @@ func TestPortChecker_StopDuringCheckKeepsLastResult(t *testing.T) {
 		t.Fatal("check stayed blocked after Stop")
 	}
 
-	if got := r.GetView(); !reflect.DeepEqual(got, before) {
+	if got := tgt.GetView().PortResults[0]; !reflect.DeepEqual(got, before) {
 		t.Fatalf("interrupted check changed the result: %+v -> %+v", before, got)
 	}
 }

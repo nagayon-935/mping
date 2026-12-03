@@ -50,8 +50,8 @@ func (p *Pinger) DiscoverPathMTU(ctx context.Context, dest string, start, minPay
 	return p.discoverIPv6PathMTU(ctx, c, dst, logf)
 }
 
-// ErrPMTUNoReply means the baseline echo did not confirm a reachable path.
-var ErrPMTUNoReply = errors.New("PMTU baseline received no echo reply")
+// errPMTUNoReply means the baseline echo did not confirm a reachable path.
+var errPMTUNoReply = errors.New("PMTU baseline received no echo reply")
 
 // canSendPayloadFn is a variable holding canSendPayload to allow overriding in tests.
 var canSendPayloadFn = func(ctx context.Context, p *Pinger, dst *net.IPAddr, payloadLen, id int) (bool, string, error) {
@@ -102,9 +102,9 @@ func (p *Pinger) discoverIPv4MaxPayload(ctx context.Context, dstAddr *net.IPAddr
 	}
 	if !ok {
 		if hop != "" {
-			return 0, hop, fmt.Errorf("PMTU %s (bottleneck %s): %w", dstAddr, hop, ErrPMTUNoReply)
+			return 0, hop, fmt.Errorf("PMTU %s (bottleneck %s): %w", dstAddr, hop, errPMTUNoReply)
 		}
-		return 0, "", fmt.Errorf("PMTU %s: %w", dstAddr, ErrPMTUNoReply)
+		return 0, "", fmt.Errorf("PMTU %s: %w", dstAddr, errPMTUNoReply)
 	}
 	high := start
 	var bottleneckIP string

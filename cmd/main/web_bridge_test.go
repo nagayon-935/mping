@@ -140,7 +140,7 @@ func TestWebMetaReflectsConfig(t *testing.T) {
 		},
 	}
 
-	got := webMeta(cfg, nil, 2)
+	got := webMeta(cfg, 2)
 
 	want := web.Meta{
 		IntervalMs: 500,
@@ -153,7 +153,7 @@ func TestWebMetaReflectsConfig(t *testing.T) {
 }
 
 func TestWebMetaLeavesOptionalFeaturesOffByDefault(t *testing.T) {
-	got := webMeta(config{intervalMs: 1000, thresholds: stats.DefaultThresholds()}, nil, 0)
+	got := webMeta(config{intervalMs: 1000, thresholds: stats.DefaultThresholds()}, 0)
 
 	if got.Features != (web.Features{}) {
 		t.Fatalf("features = %+v, want all off", got.Features)
@@ -240,15 +240,6 @@ func TestWebGroupsIsEmptyWithoutGroups(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("groups = %+v, want none", got)
 	}
-}
-
-func containsSubstring(lines []string, sub string) bool {
-	for _, l := range lines {
-		if strings.Contains(l, sub) {
-			return true
-		}
-	}
-	return false
 }
 
 func TestCheckWebReloadDrift(t *testing.T) {

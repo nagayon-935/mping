@@ -31,8 +31,8 @@ func newTablePane(table *tview.Table) *tview.Flex {
 	return pane
 }
 
-func newGraphPane(targets []*stats.TargetStats, interval time.Duration) *GraphView {
-	graphView := NewGraphView(targets, interval)
+func newGraphPane(targets []*stats.TargetStats, interval time.Duration) *graphView {
+	graphView := newGraphView(targets, interval)
 	graphView.SetBorder(true).SetTitle(" RTT Graphs ").SetTitleColor(vividCyan).SetBorderColor(vividCyan)
 	graphView.SetBackgroundColor(tcell.ColorBlack)
 	return graphView

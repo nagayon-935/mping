@@ -3,6 +3,7 @@
 // newest events across all hosts. No chart: rows carry sparklines and the
 // selected host's Summary has the large chart.
 import { badgeIcon, el, fetchJSON, statusChip } from "./dom.js";
+import { createVisibilityPoller, loadErrorMsg, SESSION_ENDED_MSG } from "./poller.js";
 import { STATUS_LABELS, targetAddress } from "./model.js";
 import { formatTime } from "./time.js";
 import { activityItems, formatDuration, lastHourSummary, recentAcrossHosts } from "./activity_model.js";
@@ -103,28 +104,24 @@ export function createActivity(dom) {
   let active = false;
   let events = null;
   let error = null;
-  let pending = false;
 
-  const refresh = async () => {
-    if (!active || pending || document.hidden) return;
-    if (dom.isStopped()) {
-      if (!events) error = "Session ended — events are not available.";
+  const refresh = createVisibilityPoller({
+    intervalMs: REFRESH_MS,
+    isActive: () => active,
+    isStopped: () => dom.isStopped(),
+    onStopped: () => {
+      if (!events) error = SESSION_ENDED_MSG;
       dom.requestRender();
-      return;
-    }
-    pending = true;
-    try {
+    },
+    load: async () => {
       events = (await fetchJSON(`api/v1/events?limit=${EVENTS_LIMIT}`)).events ?? [];
       error = null;
-    } catch (err) {
-      if (!events) error = `Couldn't load events: ${err.message}`;
-    } finally {
-      pending = false;
-      dom.requestRender();
-    }
-  };
-  setInterval(refresh, REFRESH_MS);
-  document.addEventListener("visibilitychange", refresh);
+    },
+    onError: (err) => {
+      if (!events) error = loadErrorMsg(err);
+    },
+    onFinally: () => dom.requestRender(),
+  });
 
   return {
     /** Fetch only while the panel is shown. */

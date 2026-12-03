@@ -56,7 +56,7 @@ func buildMTRTarget(host, ip string, hops []stats.HopView) *stats.TargetStats {
 			m.RecordLoss(h.TTL)
 		}
 		if h.IP != "" {
-			m.SetIP(h.TTL, h.IP, h.ASN, h.Country, h.Org)
+			m.SetIPAnnotated(h.TTL, h.IP, stats.HopAnnotation{ASN: h.ASN, Country: h.Country, Org: h.Org})
 		}
 	}
 	return t

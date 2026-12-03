@@ -41,4 +41,4 @@ lint:
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 clean:
-	rm -f $(BINARY) coverage.out pinger-integration.test
+	rm -f $(BINARY) coverage.out *.test cmd/*/*.test internal/*/*.test

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nagayon-935/mping/internal/pinger"
+	"github.com/nagayon-935/mping/internal/stats"
 )
 
 // TestHandle_CommandTable walks every (state, command) cell of the design's
@@ -266,7 +267,7 @@ func newCompletingPinger() *fakePinger {
 
 func TestSupervisorNotifiesEachCountCompletion(t *testing.T) {
 	var created []*fakePinger
-	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: func(int) pingerController {
+	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: func(int, []*stats.TargetStats, []targetSpec) pingerController {
 		p := newCompletingPinger()
 		created = append(created, p)
 		return p
@@ -320,7 +321,7 @@ func TestSupervisorNotifiesEachCountCompletion(t *testing.T) {
 
 func TestSupervisorShutdownJoinsCompletionObservers(t *testing.T) {
 	p := newCompletingPinger()
-	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: func(int) pingerController { return p }})
+	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: fixedPinger(p)})
 	sup.Start()
 	if err := sup.startPinger(); err != nil {
 		t.Fatal(err)
@@ -349,7 +350,7 @@ func TestSupervisorShutdownJoinsCompletionObservers(t *testing.T) {
 // has room for it, and that Shutdown (which joins the observer) still returns.
 func TestCountObserverDoesNotNotifyAfterShutdown(t *testing.T) {
 	p := &fakePinger{workersDone: make(chan struct{})} // Stop does not release the workers
-	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: func(int) pingerController { return p }})
+	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: fixedPinger(p)})
 	sup.Start()
 	if err := sup.startPinger(); err != nil {
 		t.Fatal(err)

@@ -10,17 +10,17 @@ import (
 	"github.com/rivo/tview"
 )
 
-func testPaneControls() (*paneControls, *tview.Table, *GraphView) {
+func testPaneControls() (*paneControls, *tview.Table, *graphView) {
 	return newTestPaneControls(newMonitorPane(true, " MTR Monitor ", func(int) string { return "data" }))
 }
 
 // newTestPaneControls builds pane controls around the given monitor panes,
 // with the table focused.
-func newTestPaneControls(monitors ...*monitorPane) (*paneControls, *tview.Table, *GraphView) {
+func newTestPaneControls(monitors ...*monitorPane) (*paneControls, *tview.Table, *graphView) {
 	app := tview.NewApplication()
 	table := tview.NewTable()
 	tablePane := tview.NewFlex().AddItem(table, 0, 1, true)
-	graph := NewGraphView([]*stats.TargetStats{stats.NewTargetStats("host")}, time.Second)
+	graph := newGraphView([]*stats.TargetStats{stats.NewTargetStats("host")}, time.Second)
 	log := tview.NewTextView()
 	header := tview.NewTextView()
 	footer := tview.NewPages()

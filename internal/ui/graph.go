@@ -27,8 +27,8 @@ type graphSeries struct {
 	thresholds stats.Thresholds
 }
 
-// GraphView is a custom primitive for rendering RTT graphs
-type GraphView struct {
+// graphView is a custom primitive for rendering RTT graphs
+type graphView struct {
 	*tview.Box
 	targets      []*stats.TargetStats
 	interval     time.Duration
@@ -44,10 +44,10 @@ type GraphView struct {
 	scaleHoldUntil time.Time
 }
 
-// NewGraphView creates an ICMP RTT graph with a trailing 30-second window
+// newGraphView creates an ICMP RTT graph with a trailing 30-second window
 // and an automatically scaled Y axis. interval is the positive sample interval.
-func NewGraphView(targets []*stats.TargetStats, interval time.Duration) *GraphView {
-	return &GraphView{
+func newGraphView(targets []*stats.TargetStats, interval time.Duration) *graphView {
+	return &graphView{
 		Box:          tview.NewBox(),
 		targets:      targets,
 		interval:     interval,
@@ -57,7 +57,7 @@ func NewGraphView(targets []*stats.TargetStats, interval time.Duration) *GraphVi
 
 // buildDetailSeries snapshots the ping and port-check histories for the
 // details graph, whose layout depends on the number of live ports.
-func (g *GraphView) buildDetailSeries(historyWindow int) []graphSeries {
+func (g *graphView) buildDetailSeries(historyWindow int) []graphSeries {
 	out := make([]graphSeries, 0, len(g.targets))
 	for _, t := range g.targets {
 		v := t.GetViewWindow(historyWindow)
@@ -71,7 +71,7 @@ func (g *GraphView) buildDetailSeries(historyWindow int) []graphSeries {
 
 // visiblePingSeries copies the visible histories and measures only the
 // maximum for off-screen targets so the Y scale stays shared while scrolling.
-func (g *GraphView) visiblePingSeries(start, end, historyWindow int) ([]graphSeries, time.Duration) {
+func (g *graphView) visiblePingSeries(start, end, historyWindow int) ([]graphSeries, time.Duration) {
 	series := make([]graphSeries, 0, end-start)
 	var peak time.Duration
 	for i, t := range g.targets {
@@ -101,7 +101,7 @@ func windowMax(series []graphSeries, windowPoints int) time.Duration {
 }
 
 // updateScale recalculates the auto-scale, applying hysteresis on shrink.
-func (g *GraphView) updateScale(dataMax time.Duration, now time.Time) {
+func (g *graphView) updateScale(dataMax time.Duration, now time.Time) {
 	newScale := computeYScale(dataMax, graphScaleFloorMs)
 	// Expand immediately; shrink only after the hold period.
 	if newScale.maxMs > g.currentScale.maxMs || (newScale.maxMs < g.currentScale.maxMs && now.After(g.scaleHoldUntil)) {
@@ -111,7 +111,7 @@ func (g *GraphView) updateScale(dataMax time.Duration, now time.Time) {
 }
 
 // InputHandler enables vertical scrolling when focused.
-func (g *GraphView) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+func (g *graphView) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
 	return func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
 		switch event.Key() {
 		case tcell.KeyUp:
@@ -139,7 +139,7 @@ func (g *GraphView) InputHandler() func(event *tcell.EventKey, setFocus func(p t
 }
 
 // Draw implements tview.Primitive
-func (g *GraphView) Draw(screen tcell.Screen) {
+func (g *graphView) Draw(screen tcell.Screen) {
 	g.Box.DrawForSubclass(screen, g)
 	x, y, width, height := g.GetInnerRect()
 	if width <= 0 || height <= 0 {
@@ -244,7 +244,7 @@ func (s gridRowSet) has(gy int) bool {
 }
 
 // drawCell draws one series header, scaled plot, grid labels and separator.
-func (g *GraphView) drawCell(screen tcell.Screen, s graphSeries, cell graphCell, windowPoints int, yMax time.Duration) {
+func (g *graphView) drawCell(screen tcell.Screen, s graphSeries, cell graphCell, windowPoints int, yMax time.Duration) {
 	headerWidth := max(cell.width-2, 0)
 	label := truncateToDisplayWidth(s.label, headerWidth)
 	rtt := formatFixedMs(s.lastRTT)
@@ -336,7 +336,7 @@ var barRunes = []rune{' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
 // drawBar draws one RTT sample (already capped at the scale maximum) as a
 // column of block characters at screen column px, keeping grid dots visible
 // above the bar.
-func (g *GraphView) drawBar(screen tcell.Screen, px, plotY, plotHeight int, v time.Duration, gridYPos gridRowSet, color tcell.Color) {
+func (g *graphView) drawBar(screen tcell.Screen, px, plotY, plotHeight int, v time.Duration, gridYPos gridRowSet, color tcell.Color) {
 	ratio := float64(v) / float64(time.Millisecond) / g.currentScale.maxMs
 	if v > 0 && ratio < 0.05 {
 		ratio = 0.05

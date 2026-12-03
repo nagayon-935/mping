@@ -1,5 +1,6 @@
 // The log fetches the latest events across hosts while visible.
 import { el, fetchJSON, statusChip, statusLabel } from "./dom.js";
+import { createVisibilityPoller, loadErrorMsg, SESSION_ENDED_MSG } from "./poller.js";
 import { healthTransition } from "./health_text.js";
 import { formatEventMessage, formatTime } from "./time.js";
 
@@ -32,7 +33,7 @@ function eventKindChip(level) {
 }
 
 export function createLog(dom) {
-  let active = false, pending = false, events = null, error = null;
+  let active = false, events = null, error = null;
   let version = 0, rendered = -1, optionsKey;
   let kind = "", host = "";
   dom.host.value = host;
@@ -55,36 +56,33 @@ export function createLog(dom) {
     dom.host.focus();
     updateFilters();
   });
-  const refresh = async () => {
-    if (!active || pending || document.hidden) return;
-    if (dom.isStopped?.()) {
+  const refresh = createVisibilityPoller({
+    intervalMs: 5000,
+    isActive: () => active,
+    isStopped: () => dom.isStopped?.(),
+    onStopped: () => {
       if (events === null && !error) {
-        error = "Session ended — events are not available.";
+        error = SESSION_ENDED_MSG;
         version++;
         dom.requestRender();
       }
-      return;
-    }
-    pending = true;
-    try {
+    },
+    load: async () => {
       const result = await fetchJSON(`api/v1/events?limit=${LIMIT}`);
       if (error || JSON.stringify(events) !== JSON.stringify(result.events)) {
         events = result.events;
         error = null;
         version++;
       }
-    } catch (err) {
+    },
+    onError: (err) => {
       if (events === null) {
-        error = `Couldn't load events: ${err.message}`;
+        error = loadErrorMsg(err);
         version++;
       }
-    } finally {
-      pending = false;
-      dom.requestRender();
-    }
-  };
-  setInterval(refresh, 5000);
-  document.addEventListener("visibilitychange", refresh);
+    },
+    onFinally: () => dom.requestRender(),
+  });
   return {
     activate(on) {
       const opening = on && !active;

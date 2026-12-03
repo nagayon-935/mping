@@ -79,11 +79,6 @@ func (r *PortCheckResult) CurrentStatus() string {
 	return r.status
 }
 
-// GetView returns a thread-safe snapshot including RTT statistics and history.
-func (r *PortCheckResult) GetView() PortCheckView {
-	return r.getViewWindow(historySize)
-}
-
 func (r *PortCheckResult) getViewWindow(n int) PortCheckView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

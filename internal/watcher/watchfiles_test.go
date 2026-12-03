@@ -21,8 +21,8 @@ func TestWatchFiles_AnyListedFileTriggers(t *testing.T) {
 		writeFile(t, p, "x\n")
 	}
 	var called atomic.Int32
-	stop := startWatch(t, func(ctx context.Context) error {
-		return WatchFiles(ctx, []string{mainPath, incPath, incPath}, func() { called.Add(1) })
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return watchFiles(ctx, []string{mainPath, incPath, incPath}, func() { called.Add(1) }, onReady)
 	})
 	defer stop()
 
@@ -45,8 +45,8 @@ func TestWatchFiles_AnyListedFileTriggers(t *testing.T) {
 func TestWatchFiles_CreatingMissingFileTriggers(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "later.csv")
 	var called atomic.Int32
-	stop := startWatch(t, func(ctx context.Context) error {
-		return WatchFiles(ctx, []string{missing}, func() { called.Add(1) })
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return watchFiles(ctx, []string{missing}, func() { called.Add(1) }, onReady)
 	})
 	defer stop()
 
@@ -92,8 +92,8 @@ func TestWatchPaths_RefreshesPathSetAfterChange(t *testing.T) {
 			}
 			var called atomic.Int32
 			paths := pathSets(tt.before(mainPath, incPath), tt.after(mainPath, incPath))
-			stop := startWatch(t, func(ctx context.Context) error {
-				return WatchPaths(ctx, paths, func() { called.Add(1) })
+			stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+				return WatchPathsReady(ctx, paths, func() { called.Add(1) }, onReady)
 			})
 			defer stop()
 
@@ -126,8 +126,8 @@ func TestWatchPaths_RefreshRetriesDirectoryThatCouldNotBeWatched(t *testing.T) {
 	writeFile(t, mainPath, "x\n")
 	var called atomic.Int32
 	paths := pathSets([]string{mainPath}, []string{mainPath, latePath})
-	stop := startWatch(t, func(ctx context.Context) error {
-		return WatchPaths(ctx, paths, func() { called.Add(1) })
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return WatchPathsReady(ctx, paths, func() { called.Add(1) }, onReady)
 	})
 	defer stop()
 
@@ -160,8 +160,8 @@ func TestWatchPaths_RefreshSkipsPathItCannotResolve(t *testing.T) {
 	writeFile(t, mainPath, "x\n")
 	var called atomic.Int32
 	paths := pathSets([]string{mainPath}, []string{mainPath, "inc.csv"})
-	stop := startWatch(t, func(ctx context.Context) error {
-		return WatchPaths(ctx, paths, func() { called.Add(1) })
+	stop := startWatch(t, func(ctx context.Context, onReady func()) error {
+		return WatchPathsReady(ctx, paths, func() { called.Add(1) }, onReady)
 	})
 	defer stop()
 	breakCwd(t) // after the start, so only the refresh sees the broken directory

@@ -1,3 +1,5 @@
+import { fieldError } from "./dialogs.js";
+
 /** A download name, never a filesystem path. Keep the selected format's suffix. */
 export function reportFilename(raw, format) {
   if (!["json", "csv"].includes(format)) return { error: "Choose JSON or CSV." };
@@ -12,11 +14,7 @@ export function reportFilename(raw, format) {
 /** The dialog survives snapshots, so typing and format choices stay stable. */
 export function createReportDialog(dom) {
   let request = null;
-  const error = (message = "") => {
-    dom.error.textContent = message;
-    dom.error.hidden = !message;
-    dom.name.setAttribute("aria-invalid", String(!!message));
-  };
+  const error = (message) => fieldError(dom.error, dom.name, message);
   const busy = (on) => {
     dom.submit.disabled = on;
     dom.format.disabled = on;

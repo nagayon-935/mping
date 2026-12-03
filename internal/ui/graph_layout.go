@@ -70,7 +70,7 @@ func projectDurationsToGraph(data []time.Duration, windowPoints, graphWidth int)
 	return cols
 }
 
-func (g *GraphView) clampScroll(numRowsTotal, visibleRows int) {
+func (g *graphView) clampScroll(numRowsTotal, visibleRows int) {
 	maxScroll := max(numRowsTotal-visibleRows, 0)
 	if g.scrollRow < 0 {
 		g.scrollRow = 0
@@ -118,7 +118,7 @@ func gridStepsForHeight(plotHeight int) [4]int {
 // preferredHeight is the pane height (borders included) at which every
 // visible graph row gets graphPreferredRowHeight lines for the given inner
 // width.
-func (g *GraphView) preferredHeight(width int) int {
+func (g *graphView) preferredHeight(width int) int {
 	_, _, visibleRows, _, _ := layoutGraph(g.seriesCount(), width, graphMaxVisibleRows*graphPreferredRowHeight)
 	return visibleRows*graphPreferredRowHeight + 2
 }
@@ -126,7 +126,7 @@ func (g *GraphView) preferredHeight(width int) int {
 // seriesCount counts graph series without fetching any history or label
 // data: one series per target, plus one per port check when
 // includePorts is set (Host Details).
-func (g *GraphView) seriesCount() int {
+func (g *graphView) seriesCount() int {
 	n := len(g.targets)
 	if g.includePorts {
 		for _, t := range g.targets {

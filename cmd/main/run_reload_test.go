@@ -264,7 +264,7 @@ func TestReloadWarnings_IncludesDurationDriftAndAvoidsNestedTimestampOnLiveReloa
 		config:     startup,
 		specs:      specs,
 		targets:    targets,
-		makePinger: func(int) pingerController { return &fakePinger{} },
+		makePinger: fixedPinger(&fakePinger{}),
 	})
 	sup.Start()
 	defer sup.Shutdown()

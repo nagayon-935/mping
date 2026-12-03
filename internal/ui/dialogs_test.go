@@ -101,7 +101,7 @@ func TestReportSimulationSavesSessionAndSelectedDuplicate(t *testing.T) {
 func TestDeleteDialogDefaultsToCancelAndRestoresFocus(t *testing.T) {
 	app := tview.NewApplication()
 	setFocus := func(p tview.Primitive) { app.SetFocus(p) }
-	graph := NewGraphView(nil, time.Second)
+	graph := newGraphView(nil, time.Second)
 	graph.scrollRow = 7
 	root := tview.NewPages().AddPage("main", graph, true, true)
 	app.SetFocus(graph)

@@ -54,7 +54,7 @@ func TestBuildGroupRows_UngroupedFirst(t *testing.T) {
 	if rows[1].kind != groupRowSpacer {
 		t.Errorf("row1: want spacer, got %+v", rows[1])
 	}
-	if rows[2].kind != groupRowHeader || rows[2].groupName != "G1" {
+	if rows[2].kind != groupRowHeader || rows[2].groupIdx != 0 || groups[rows[2].groupIdx].Name != "G1" {
 		t.Errorf("row2: want header G1, got %+v", rows[2])
 	}
 	if rows[3].kind != groupRowSubHeader {
@@ -83,7 +83,7 @@ func TestBuildGroupRows_MultipleGroups(t *testing.T) {
 	if len(rows) != 7 {
 		t.Fatalf("want 7 rows, got %d", len(rows))
 	}
-	if rows[0].kind != groupRowHeader || rows[0].groupName != "G1" {
+	if rows[0].kind != groupRowHeader || rows[0].groupIdx != 0 || groups[rows[0].groupIdx].Name != "G1" {
 		t.Errorf("row0: %+v", rows[0])
 	}
 	if rows[1].kind != groupRowSubHeader {
@@ -95,7 +95,7 @@ func TestBuildGroupRows_MultipleGroups(t *testing.T) {
 	if rows[3].kind != groupRowSpacer {
 		t.Errorf("row3: want spacer, got %+v", rows[3])
 	}
-	if rows[4].kind != groupRowHeader || rows[4].groupName != "G2" {
+	if rows[4].kind != groupRowHeader || rows[4].groupIdx != 1 || groups[rows[4].groupIdx].Name != "G2" {
 		t.Errorf("row4: %+v", rows[4])
 	}
 	if rows[5].kind != groupRowSubHeader {

@@ -97,12 +97,12 @@ type webProvider struct {
 	base        web.Meta
 }
 
-func newWebProvider(sup *supervisor, cfg config, hosts []targetSpec, portCount int, logCh chan<- string) webProvider {
+func newWebProvider(sup *supervisor, cfg config, portCount int, logCh chan<- string) webProvider {
 	return webProvider{
 		webController: webController{sup: sup, logCh: logCh},
 		snapshot:      sup.targetSnap.Load,
 		httpResults:   sup.httpResults,
-		base:          webMeta(cfg, hosts, portCount),
+		base:          webMeta(cfg, portCount),
 	}
 }
 
@@ -179,7 +179,7 @@ func (p webProvider) Frame() (web.Meta, []*stats.TargetStats) {
 	snap := p.snapshot()
 	m := p.base
 	if snap != nil {
-		m = webMeta(snap.config, snap.specs, len(snap.config.portSpecs))
+		m = webMeta(snap.config, len(snap.config.portSpecs))
 		m.MeasurementState = snap.measurementState
 	}
 	set := snap.targetSet()
@@ -189,7 +189,7 @@ func (p webProvider) Frame() (web.Meta, []*stats.TargetStats) {
 
 // webMeta captures the per-iteration settings the browser renders with;
 // portCount is the number of parsed --port specs (env.portSpecs).
-func webMeta(cfg config, hosts []targetSpec, portCount int) web.Meta {
+func webMeta(cfg config, portCount int) web.Meta {
 	th := cfg.thresholds
 	return web.Meta{
 		IntervalMs: float64(cfg.intervalMs),

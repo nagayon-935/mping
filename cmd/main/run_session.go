@@ -138,14 +138,14 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 	s.pendingWarnings = nil
 
 	it.sup = newSupervisor(supervisorConfig{
-		makePinger: makePinger,
-		specs:      hosts, groups: s.groups, config: cfg,
-		startedAt: s.startedAt, sourceIPv4: env.dispV4, sourceIPv6: env.dispV6, sources: it.sources,
-		durationLimit: s.startup.duration, durationDeadline: s.durationDeadline,
-		network: env.resNetwork,
-		makeTargetPinger: func(size int, targets []*stats.TargetStats, specs []targetSpec) pingerController {
+		makePinger: func(size int, targets []*stats.TargetStats, specs []targetSpec) pingerController {
 			return pingerFactory(targets, specs)(size)
 		},
+		specs:  hosts,
+		groups: s.groups, config: cfg,
+		startedAt: s.startedAt, sourceIPv4: env.dispV4, sourceIPv6: env.dispV6, sources: it.sources,
+		durationLimit: s.startup.duration, durationDeadline: s.durationDeadline,
+		network:      env.resNetwork,
 		packetSize:   it.packetSize,
 		targets:      s.targets,
 		interval:     it.interval,
@@ -174,7 +174,7 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 		}()
 	}
 
-	s.webSrc.Set(newWebProvider(it.sup, cfg, hosts, len(env.portSpecs), it.logCh))
+	s.webSrc.Set(newWebProvider(it.sup, cfg, len(env.portSpecs), it.logCh))
 	if s.webSrv != nil {
 		it.preLogs = append(it.preLogs, webAnnouncement(s.webSrv))
 		if first {
@@ -211,7 +211,7 @@ func (s *session) runUIUntilDone(it *iteration) bool {
 		dispV4: s.env.dispV4, dispV6: s.env.dispV6, sources: it.sources,
 		packetSize: it.packetSize, preLogs: it.preLogs, cfg: cfg,
 		sup: sup, sig: sig, logCh: it.logCh,
-		currentHosts: s.hosts, currentGroups: s.groups,
+		currentGroups: s.groups,
 	})
 	if s.webSrv != nil {
 		runOpts.WebControlURL = s.webSrv.ControlURL()
