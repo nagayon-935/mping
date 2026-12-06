@@ -147,6 +147,27 @@ func TestSendProbe(t *testing.T) {
 		}
 	})
 
+	t.Run("marshal errors record a failure and are not counted as sent", func(t *testing.T) {
+		target := stats.NewTargetStats("example.com")
+		p := NewPingerWithOptions([]*stats.TargetStats{target}, Options{})
+		conn := &fakePacketConn{}
+		p.connV4 = conn
+		original := marshalSendProbe
+		t.Cleanup(func() { marshalSendProbe = original })
+		marshalSendProbe = func(*icmp.Message) ([]byte, error) { return nil, errors.New("bad echo") }
+
+		if _, ok := p.sendProbe(target, 1, 1, []byte("test"), dst); ok {
+			t.Fatal("expected failure on marshal error")
+		}
+		view := target.GetView()
+		if view.LastError != "marshal probe: bad echo" || view.Sent != 0 {
+			t.Fatalf("LastError = %q, Sent = %d; want %q and 0", view.LastError, view.Sent, "marshal probe: bad echo")
+		}
+		if n := len(conn.writes()); n != 0 {
+			t.Fatalf("conn saw %d writes, want 0", n)
+		}
+	})
+
 	t.Run("send errors record a failure and are not counted as sent", func(t *testing.T) {
 		for _, sendErr := range []error{errors.New("send failed"), syscall.EPERM} {
 			target := stats.NewTargetStats("example.com")
