@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-// maxIPv4Datagram is the largest IPv4 datagram (total length field is 16 bits).
-// An echo payload can therefore never exceed maxIPv4Datagram - ipv4EchoOverhead,
-// whatever the interface MTU is.
-const maxIPv4Datagram = 65535
+// maxIPv4EchoPayload is the largest echo payload any IPv4 packet can carry:
+// the 16-bit total length field caps a datagram at 65535 bytes, whatever the
+// interface MTU is.
+const maxIPv4EchoPayload = 65535 - ipv4EchoOverhead
 
 // loopbackIPv4Limits returns the loopback MTU and the largest echo payload
 // that a loopback IPv4 packet can carry with DF set.
@@ -33,7 +33,7 @@ func loopbackIPv4Limits(t *testing.T) (mtu, wantPayload int) {
 	if mtu == 0 {
 		t.Fatal("no loopback interface found")
 	}
-	return mtu, min(mtu-ipv4EchoOverhead, maxIPv4Datagram-ipv4EchoOverhead)
+	return mtu, min(mtu-ipv4EchoOverhead, maxIPv4EchoPayload)
 }
 
 func requireRawICMP(t *testing.T) {
@@ -54,13 +54,13 @@ func requireRawICMP(t *testing.T) {
 func TestIntegration_IPv4LoopbackPathMTU(t *testing.T) {
 	requireRawICMP(t)
 	mtu, want := loopbackIPv4Limits(t)
+	p := NewPingerWithOptions(nil, Options{})
+	defer p.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 
 	t.Run("converges on the loopback MTU", func(t *testing.T) {
-		p := NewPingerWithOptions(nil, Options{})
-		defer p.Stop()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		start := min(want+64, maxIPv4Datagram-ipv4EchoOverhead)
+		start := min(want+64, maxIPv4EchoPayload)
 		got, err := p.DiscoverPathMTU(ctx, "127.0.0.1", start, 56, func(s string) { t.Log(s) })
 		if err != nil {
 			t.Fatal(err)
@@ -75,13 +75,9 @@ func TestIntegration_IPv4LoopbackPathMTU(t *testing.T) {
 	})
 
 	t.Run("DF rejects a payload over the MTU", func(t *testing.T) {
-		if want >= maxIPv4Datagram-ipv4EchoOverhead {
-			t.Skipf("loopback MTU %d exceeds the IPv4 datagram limit %d, so no oversize packet can be built", mtu, maxIPv4Datagram)
+		if want == maxIPv4EchoPayload {
+			t.Skipf("loopback MTU %d exceeds the 65535-byte IPv4 datagram limit, so no oversize packet can be built", mtu)
 		}
-		p := NewPingerWithOptions(nil, Options{})
-		defer p.Stop()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		id, release := p.acquireTraceID()
 		defer release()
 		if id < 0 {
