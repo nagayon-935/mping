@@ -109,7 +109,7 @@ func (s *supervisor) reloadLive(cfg config, specs []targetSpec, groups []ui.Targ
 		var notices []string
 		if cfg.mtr != previous.mtr {
 			if s.state == stateRunning {
-				s.restartRoute(false)
+				s.restartRoute()
 			}
 			notices = append(notices, strings.TrimSpace(routeModeNotice(cfg)))
 		}

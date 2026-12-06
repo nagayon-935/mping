@@ -27,7 +27,7 @@ func (s *supervisor) startAll() error {
 	}
 	s.p = next
 	if s.cfg.config.routeEnabled() {
-		s.restartRoute(false)
+		s.restartRoute()
 	}
 	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind)
 	s.httpChecker = s.setupHTTPChecker()
@@ -97,20 +97,10 @@ func (s *supervisor) stopRoute() {
 	}
 }
 
-// restartRoute joins the outgoing engine before replacing it. resetStats
-// clears per-hop counters only; cmdResetStats owns resetting ping counters.
-// A plain start/restart preserves both sets of counters.
-func (s *supervisor) restartRoute(resetStats bool) {
+// restartRoute joins the outgoing engine before replacing it, preserving
+// ping and per-hop counters. resetAll owns clearing statistics.
+func (s *supervisor) restartRoute() {
 	s.stopRoute()
-	// Cleared here rather than by the 'R' key handler: Stop above has joined
-	// the outgoing engine's goroutines and the replacement has not started,
-	// so this is the only window in which a probe reply cannot land in the
-	// counters just after they are zeroed.
-	if resetStats {
-		for _, t := range s.cfg.targets {
-			t.MTR().Reset()
-		}
-	}
 	if s.p == nil {
 		return
 	}
