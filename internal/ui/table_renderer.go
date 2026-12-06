@@ -108,11 +108,17 @@ func (tr *tableRenderer) tableInnerHeight() int {
 	return h
 }
 
-// visibleDataRows returns the number of data rows that fit in the table's
-// current inner height, floored at tableMinVisibleRows when the widget has not been
-// sized past the default minimum yet.
+// shownDataRows returns how many data rows the table's current inner height
+// actually shows (one line per row below the header), at least one. Selection
+// scrolling and PgUp/PgDn use it so a page never steps past unseen rows.
+func (tr *tableRenderer) shownDataRows() int {
+	return max(1, tr.tableInnerHeight()-1)
+}
+
+// visibleDataRows is the number of rows to render, floored at
+// tableMinVisibleRows so rows exist before the widget is first sized.
 func (tr *tableRenderer) visibleDataRows() int {
-	return max(tableMinVisibleRows, tr.tableInnerHeight()-1) // one line per row below the header
+	return max(tableMinVisibleRows, tr.shownDataRows())
 }
 
 // visibleRowWindow returns the [start, end) range of data-row indices
