@@ -54,7 +54,7 @@ func newTUI(opts RunOptions) *tui {
 		t.header.SetText(t.header.GetText(false) + "\nWeb: " + base + " | b: URL / Copy")
 	}
 	t.footer = newFooter()
-	t.addHostInput = newHostInput(" Add host: ", tcell.ColorYellow)
+	t.addHostInput = newAddHostInput()
 	t.pages = tview.NewPages().
 		AddPage("footer", t.footer, true, true).
 		AddPage("addHost", t.addHostInput, true, false)

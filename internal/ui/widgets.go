@@ -73,13 +73,13 @@ func newFooter() *tview.TextView {
 	return footer
 }
 
-// newHostInput is the add-host prompt shown in the footer row.
-func newHostInput(label string, labelColor tcell.Color) *tview.InputField {
+// newAddHostInput is the add-host prompt shown in the footer row.
+func newAddHostInput() *tview.InputField {
 	return tview.NewInputField().
-		SetLabel(label).
+		SetLabel(" Add host: ").
 		SetFieldBackgroundColor(tcell.ColorBlack).
 		SetFieldTextColor(tcell.ColorWhite).
-		SetLabelColor(labelColor)
+		SetLabelColor(tcell.ColorYellow)
 }
 
 // newSidePanes builds the route (Traceroute or MTR), Port and HTTP monitor
