@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,14 +69,8 @@ func TestRunKeyboardRestart(t *testing.T) {
 	h.quit()
 }
 
-// TestRunKeyboardReset presses R with every monitor enabled. The reset
-// callbacks run after the statistics have been cleared on the same worker,
-// so once the last one fires nothing needs polling.
-//
-// The MTR assertion pins an invariant that rests entirely on this key
-// handler: restartMTR on the supervisor side does not reset anything, so
-// the only thing clearing per-hop counters on R is the Reset loop here —
-// without it, MTR stats would stay uncleared with the whole suite green.
+// TestRunKeyboardReset presses R and delegates the statistics and monitor
+// reset to OnReset, on the same FIFO worker as stop and restart.
 func TestRunKeyboardReset(t *testing.T) {
 	target := stats.NewTargetStats("example.com")
 	target.SetIP("127.0.0.1")
@@ -89,11 +85,14 @@ func TestRunKeyboardReset(t *testing.T) {
 
 	resets := make(chan string, 2)
 	h := startTUI(t, RunOptions{
-		Targets:      []*stats.TargetStats{target},
-		Route:        RouteMonitor,
-		PortEnabled:  true,
-		OnResetRoute: func() { resets <- "route" },
-		OnResetPort:  func() { resets <- "port" },
+		Targets:     []*stats.TargetStats{target},
+		Route:       RouteMonitor,
+		PortEnabled: true,
+		OnReset: func() {
+			target.Reset()
+			resets <- "route"
+			resets <- "port"
+		},
 	}, 200, 50)
 	h.wait("Ping Monitor")
 	h.press('R')
@@ -144,18 +143,57 @@ func TestRunKeyboardScroll(t *testing.T) {
 		}
 		h := startTUI(t, RunOptions{Targets: targets}, 200, 24)
 		first, last := "host000", fmt.Sprintf("host%03d", numTargets-1)
-		frame := h.wait(first)
+		frame := h.wait(first + " (")
 		if requireAll(last)(frame) {
 			t.Fatalf("last host visible before scrolling:\n%s", frame)
 		}
-		for range numTargets/tableMinVisibleRows + 2 {
+		// A page is the number of rows the pane shows.
+		pages := numTargets/len(regexp.MustCompile(`host\d{3} \(`).FindAllString(frame, -1)) + 2
+		for range pages {
 			h.key(tcell.KeyPgDn)
 		}
 		h.wait(last)
-		for range numTargets/tableMinVisibleRows + 2 {
+		for range pages {
 			h.key(tcell.KeyPgUp)
 		}
 		h.waitWithout(first, last)
+		h.quit()
+	})
+
+	// A pane shorter than tableMinVisibleRows must page by the rows it
+	// actually shows: a larger step would jump past hosts that never appear.
+	t.Run("paging a short pane never skips a host", func(t *testing.T) {
+		const numTargets = 2 * tableMinVisibleRows
+		targets := make([]*stats.TargetStats, numTargets)
+		for i := range targets {
+			targets[i] = stats.NewTargetStats(fmt.Sprintf("host%03d", i))
+			targets[i].SetIP("10.0.0.1")
+		}
+		h := startTUI(t, RunOptions{Targets: targets}, 160, 24)
+		rowRe := regexp.MustCompile(`host(\d{3}) \(`)
+		rows := func(frame string) []int {
+			var got []int
+			for _, m := range rowRe.FindAllStringSubmatch(frame, -1) {
+				n, _ := strconv.Atoi(m[1])
+				got = append(got, n)
+			}
+			return got
+		}
+		shown := rows(h.wait("host000 ("))
+		if len(shown) == 0 || len(shown) >= tableMinVisibleRows {
+			t.Fatalf("pane shows %d rows, want 1..%d for this test", len(shown), tableMinVisibleRows-1)
+		}
+		for shown[len(shown)-1] < numTargets-1 {
+			prev := shown
+			h.key(tcell.KeyPgDn)
+			shown = rows(h.waitFrame("the table to page down", func(f string) bool {
+				r := rows(f)
+				return len(r) > 0 && r[len(r)-1] > prev[len(prev)-1]
+			}))
+			if shown[0] > prev[len(prev)-1]+1 {
+				t.Fatalf("PgDn jumped from rows %d..%d to %d..%d, skipping hosts", prev[0], prev[len(prev)-1], shown[0], shown[len(shown)-1])
+			}
+		}
 		h.quit()
 	})
 }

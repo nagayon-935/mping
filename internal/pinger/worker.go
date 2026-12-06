@@ -2,6 +2,7 @@ package pinger
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"time"
 
@@ -57,8 +58,9 @@ func (p *Pinger) sendProbeWithStats(probe stats.Probe, id, seq int, payload []by
 			Data: payload,
 		},
 	}
-	b, err := marshalProbe(&msg)
+	b, err := marshalSendProbe(&msg)
 	if err != nil {
+		probe.OnFailure(fmt.Sprintf("marshal probe: %v", err))
 		return time.Time{}, false
 	}
 
@@ -361,3 +363,7 @@ func buildPayload(size int) []byte {
 func marshalProbe(msg *icmp.Message) ([]byte, error) {
 	return msg.Marshal(nil)
 }
+
+// marshalSendProbe is the ping worker's marshaller, swappable in tests to
+// exercise the failure path that a well-formed echo never takes.
+var marshalSendProbe = marshalProbe

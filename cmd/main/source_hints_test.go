@@ -241,3 +241,10 @@ func TestCaptureReportRecordsEachTargetsSource(t *testing.T) {
 		}
 	}
 }
+
+// wait blocks until every background probe started so far has finished.
+func (h *sourceHints) wait() {
+	if h != nil {
+		h.pending.Wait()
+	}
+}

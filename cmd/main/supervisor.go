@@ -89,9 +89,6 @@ const (
 	cmdStart cmdKind = iota
 	cmdStop
 	cmdRestart
-	cmdResetRoute
-	cmdResetPort
-	cmdResetHTTP
 	cmdTerminate
 	cmdProbesFinished
 	cmdResetStats
@@ -106,12 +103,6 @@ func (k cmdKind) String() string {
 		return "stop"
 	case cmdRestart:
 		return "restart"
-	case cmdResetRoute:
-		return "resetRoute"
-	case cmdResetPort:
-		return "resetPort"
-	case cmdResetHTTP:
-		return "resetHTTP"
 	case cmdTerminate:
 		return "terminate"
 	case cmdProbesFinished:
@@ -232,21 +223,6 @@ func (s *supervisor) handle(c command) error {
 			s.resetAll()
 		}
 		return nil
-	case cmdResetRoute:
-		if s.state == stateRunning {
-			s.restartRoute(true)
-		}
-		return nil
-	case cmdResetPort:
-		if s.state == stateRunning {
-			s.restartPortChecker()
-		}
-		return nil
-	case cmdResetHTTP:
-		if s.state == stateRunning {
-			s.restartHTTPChecker()
-		}
-		return nil
 	case cmdTerminate:
 		if s.state != stateTerminated {
 			s.terminate()
@@ -295,7 +271,7 @@ func (s *supervisor) resetAll() {
 		return
 	}
 	if s.cfg.config.routeEnabled() {
-		s.restartRoute(false)
+		s.restartRoute()
 	}
 	s.restartPortChecker()
 	s.restartHTTPChecker()
@@ -325,9 +301,6 @@ func (s *supervisor) clearFinished() {
 
 func (s *supervisor) startPinger() error { return s.sendCmd(command{kind: cmdStart}) }
 func (s *supervisor) stopAll()           { _ = s.sendCmd(command{kind: cmdStop}) }
-func (s *supervisor) resetRoute()        { _ = s.sendCmd(command{kind: cmdResetRoute}) }
-func (s *supervisor) resetHTTP()         { _ = s.sendCmd(command{kind: cmdResetHTTP}) }
-func (s *supervisor) resetPort()         { _ = s.sendCmd(command{kind: cmdResetPort}) }
 func (s *supervisor) resetStats()        { _ = s.sendCmd(command{kind: cmdResetStats}) }
 
 // httpResults returns the current HTTP checker's results, or nil when no

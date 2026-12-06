@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -21,11 +20,10 @@ func newTestInputHandler(t *testing.T) (*inputHandlerDeps, func() *inputHandler)
 	app := tview.NewApplication()
 	table := tview.NewTable()
 	app.SetFocus(table)
-	rows := 1
 	d := &inputHandlerDeps{
-		app: app, table: table, addHostInput: tview.NewInputField(), deleteHostInput: tview.NewInputField(),
+		app: app, table: table, addHostInput: tview.NewInputField(),
 		footer: tview.NewTextView(), pages: tview.NewPages(),
-		vs: newViewState(tview.NewTextView()), rowCount: &rows, session: s,
+		vs: newViewState(tview.NewTextView()), session: s,
 	}
 	return d, func() *inputHandler { return &inputHandler{inputHandlerDeps: *d, state: monitorRunning} }
 }
@@ -39,57 +37,6 @@ func press(h *inputHandler, key tcell.Key, r rune) *tcell.EventKey {
 func runNextUpdate(t *testing.T, s *uiSession) {
 	t.Helper()
 	recvWithin(t, s.updates, "a UI update to be posted")()
-}
-
-func TestScrollKeysWithoutNavigationClampTheTableOffset(t *testing.T) {
-	d, build := newTestInputHandler(t)
-	rows := 3 * tableMinVisibleRows
-	d.rowCount = &rows
-	redraws := 0
-	d.forceUpdate = func() { redraws++ }
-	h := build()
-	maxOffset := rows - (tableMinVisibleRows + 1)
-
-	press(h, tcell.KeyUp, 0)
-	if row, _ := h.table.GetOffset(); row != 0 {
-		t.Fatalf("Up at the top moved the offset to %d", row)
-	}
-	press(h, tcell.KeyDown, 0)
-	if row, _ := h.table.GetOffset(); row != 1 {
-		t.Fatalf("Down offset = %d, want 1", row)
-	}
-	for range 5 {
-		press(h, tcell.KeyPgDn, 0)
-	}
-	if row, _ := h.table.GetOffset(); row != maxOffset {
-		t.Fatalf("PgDn offset = %d, want clamped to %d", row, maxOffset)
-	}
-	press(h, tcell.KeyPgUp, 0)
-	if row, _ := h.table.GetOffset(); row != maxOffset-tableMinVisibleRows {
-		t.Fatalf("PgUp offset = %d, want %d", row, maxOffset-tableMinVisibleRows)
-	}
-	if redraws != 8 {
-		t.Fatalf("table redrawn %d times, want once per scroll key (8)", redraws)
-	}
-}
-
-func TestDeleteKeyOpensTheHostPromptWithoutASelectionAction(t *testing.T) {
-	d, build := newTestInputHandler(t)
-	d.pages.AddPage("main", tview.NewBox(), true, true)
-	d.pages.AddPage("deleteHost", d.deleteHostInput, true, false)
-	d.onDeleteHost = func(string) error { return nil }
-	h := build()
-
-	if press(h, tcell.KeyRune, 'd') != nil {
-		t.Fatal("d was not consumed")
-	}
-
-	if front, _ := h.pages.GetFrontPage(); front != "deleteHost" {
-		t.Fatalf("front page = %q, want deleteHost", front)
-	}
-	if h.app.GetFocus() != h.deleteHostInput {
-		t.Fatal("focus did not move to the host prompt")
-	}
 }
 
 func TestStopWithAFullQueueStaysRunningAndTellsTheUser(t *testing.T) {
@@ -144,33 +91,6 @@ func TestRestartSuccessShowsTheRunningKeyHints(t *testing.T) {
 	}
 }
 
-func TestResetWithoutCallbackClearsStatsAndRestartsEnabledMonitors(t *testing.T) {
-	d, build := newTestInputHandler(t)
-	target := stats.NewTargetStats("example.com")
-	target.IncSent()
-	setRouteHops(target, "192.0.2.1")
-	d.targets = func() []*stats.TargetStats { return []*stats.TargetStats{target} }
-	d.routeEnabled, d.portEnabled, d.httpEnabled = true, true, true
-	calls := make(chan string, 3)
-	d.onResetRoute = func() { calls <- "route" }
-	d.onResetPort = func() { calls <- "port" }
-	d.onResetHTTP = func() { calls <- "http" }
-	h := build()
-
-	press(h, tcell.KeyRune, 'R')
-
-	var got []string
-	for range 3 {
-		got = append(got, recvWithin(t, calls, fmt.Sprintf("a monitor reset (got %v, want route, port and http)", got)))
-	}
-	if strings.Join(got, ",") != "route,port,http" {
-		t.Fatalf("monitor resets = %v, want route,port,http", got)
-	}
-	if v := target.GetView(); v.Sent != 0 || len(v.MTRHops) != 0 {
-		t.Fatalf("target after reset: sent=%d hops=%v, want 0 and no hops", v.Sent, v.MTRHops)
-	}
-}
-
 func TestInputStateFollowsBrowserControlsWithoutOvertakingPendingOperations(t *testing.T) {
 	actual := "stopped"
 	h := &inputHandler{inputHandlerDeps: inputHandlerDeps{app: tview.NewApplication(), measurementState: func() string { return actual }}}
@@ -187,5 +107,42 @@ func TestInputStateFollowsBrowserControlsWithoutOvertakingPendingOperations(t *t
 	h.handle(tcell.NewEventKey(tcell.KeyRune, 'x', tcell.ModNone))
 	if h.state != monitorStopping {
 		t.Fatal("external state overtook queued stop")
+	}
+}
+
+func TestResetWithoutCallbackOnlyClearsViewState(t *testing.T) {
+	target := stats.NewTargetStats("example.com")
+	target.IncSent()
+	setRouteHops(target, "192.0.2.1")
+	before := target.GetView()
+	tui := newTUI(RunOptions{Targets: []*stats.TargetStats{target}})
+	tui.session = newUISession()
+	defer func() { tui.session.Stop(); tui.session.Wait() }()
+	tui.vs.appendLog("old log")
+	tui.vs.lastPortStatuses["example.com:80"] = "Open"
+	h := &inputHandler{inputHandlerDeps: tui.inputDeps(), state: monitorRunning}
+
+	h.reset()
+	finished := make(chan struct{})
+	tui.session.Submit(func() { close(finished) })
+	awaitSessionSignal(t, finished) // any reset work would run before this barrier
+
+	if got := target.GetView(); got.Sent != before.Sent || len(got.MTRHops) != len(before.MTRHops) {
+		t.Fatalf("reset without OnReset changed measurement statistics: sent=%d hops=%d", got.Sent, len(got.MTRHops))
+	}
+	if len(tui.vs.errorLogs) != 0 || tui.vs.errorView.GetText(false) != "" || len(tui.vs.lastPortStatuses) != 0 {
+		t.Fatal("reset did not clear the view's log and status cache")
+	}
+}
+
+func TestDeleteWithoutTargetCallbackKeepsTableFocus(t *testing.T) {
+	tui := newTUI(RunOptions{Targets: []*stats.TargetStats{stats.NewTargetStats("example.com")}})
+	tui.app.SetFocus(tui.table)
+	h := &inputHandler{inputHandlerDeps: tui.inputDeps()}
+
+	press(h, tcell.KeyRune, 'd')
+
+	if page, _ := tui.pages.GetFrontPage(); page != "footer" || tui.app.GetFocus() != tui.table {
+		t.Fatalf("delete without OnDeleteTarget opened a host prompt: page=%q", page)
 	}
 }
