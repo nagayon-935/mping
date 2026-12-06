@@ -107,13 +107,6 @@ func (h *sourceHints) resolve(dstIP string) string {
 	return src
 }
 
-// wait blocks until every background probe started so far has finished.
-func (h *sourceHints) wait() {
-	if h != nil {
-		h.pending.Wait()
-	}
-}
-
 // networkFor reports the UDP network to probe dstIP with; ok=false when
 // there is nothing to probe (no probe configured, or not an IP literal).
 func (h *sourceHints) networkFor(dstIP string) (network string, ok bool) {
