@@ -157,10 +157,6 @@ type fakePinger struct {
 
 	mu                       sync.Mutex
 	started, stopped, closed bool
-	// interfaceSet records the last value passed to SetInterface, so tests
-	// can verify makePingerFactory wires cfg.ifaceName through without
-	// needing a real *pinger.Pinger.
-	interfaceSet string
 }
 
 func (f *fakePinger) Start(interval, timeout time.Duration) error {
@@ -251,18 +247,6 @@ func (f *fakePinger) DiscoverPathMTU(ctx context.Context, dest string, start int
 		}
 	}
 	return pinger.PathMTUResult{IP: "192.0.2.1", MTU: payload + 28, Payload: payload, Source: "probe", Status: "probed", BottleneckIP: hop}, err
-}
-
-func (f *fakePinger) SetInterfaceSources(v4, v6 string) {}
-
-func (f *fakePinger) SetSource(ip string)                       {}
-func (f *fakePinger) SetSize(size int)                          {}
-func (f *fakePinger) SetCount(count int)                        {}
-func (f *fakePinger) SetResolveInterval(interval time.Duration) {}
-func (f *fakePinger) SetInterface(name string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.interfaceSet = name
 }
 
 // MTRProber returns a stub prober rather than nil: restartRoute starts an

@@ -2,36 +2,10 @@ package main
 
 import (
 	"testing"
-	"time"
 
 	"github.com/nagayon-935/mping/internal/mtr"
 	"github.com/nagayon-935/mping/internal/pinger"
 )
-
-func TestPingerAdapterSetters(t *testing.T) {
-	p := &pingerAdapter{Pinger: pinger.NewPingerWithOptions(nil, pinger.Options{})}
-
-	p.SetSource("1.2.3.4")
-	if p.Source != "1.2.3.4" {
-		t.Errorf("SetSource: got %q, want %q", p.Source, "1.2.3.4")
-	}
-	p.SetInterface("eth0")
-	if p.Interface != "eth0" {
-		t.Errorf("SetInterface: got %q, want %q", p.Interface, "eth0")
-	}
-	p.SetSize(128)
-	if p.Size != 128 {
-		t.Errorf("SetSize: got %d, want 128", p.Size)
-	}
-	p.SetCount(5)
-	if p.Count != 5 {
-		t.Errorf("SetCount: got %d, want 5", p.Count)
-	}
-	p.SetResolveInterval(30 * time.Second)
-	if p.ResolveInterval != 30*time.Second {
-		t.Errorf("SetResolveInterval: got %v, want 30s", p.ResolveInterval)
-	}
-}
 
 // TestPingerAdapter_MTRProber verifies the architecture-seam fix: the real
 // *pingerAdapter satisfies pingerController.MTRProber() by wrapping its

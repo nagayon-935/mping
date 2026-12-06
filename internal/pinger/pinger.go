@@ -1,6 +1,7 @@
 package pinger
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math/rand/v2"
@@ -194,6 +195,13 @@ type Options struct {
 	LookupAddrContext    func(context.Context, string) ([]string, error)
 	AsnEnabled           bool
 	PtrEnabled           bool
+
+	// Construction-time probe settings. Zero values keep the Pinger defaults
+	// (Size 56, ResolveInterval defaultResolveInterval; Bind and Count unset).
+	Bind            BindConfig    // Source / SourceV4 / SourceV6 / Interface.
+	Size            int           // ICMP payload size; 0 keeps the default of 56.
+	Count           int           // Stop after Count packets; 0 = infinite.
+	ResolveInterval time.Duration // Target re-resolution period; 0 keeps the default.
 }
 
 // NewPingerWithOptions creates a Pinger with the provided options.
@@ -235,8 +243,13 @@ func NewPingerWithOptions(targets []*stats.TargetStats, opts Options) *Pinger {
 		hasCustomTXTLookup: opts.LookupTXT != nil || opts.LookupTXTContext != nil,
 		ptrCache:           make(map[string]string),
 		baseID:             os.Getpid() & 0xffff,
-		Size:               56, // Default payload size (like standard ping)
-		ResolveInterval:    defaultResolveInterval,
+		Source:             opts.Bind.Source,
+		SourceV4:           opts.Bind.SourceV4,
+		SourceV6:           opts.Bind.SourceV6,
+		Interface:          opts.Bind.Interface,
+		Size:               cmp.Or(opts.Size, 56), // Default payload size (like standard ping)
+		Count:              opts.Count,
+		ResolveInterval:    cmp.Or(opts.ResolveInterval, defaultResolveInterval),
 		AsnEnabled:         opts.AsnEnabled,
 		PtrEnabled:         opts.PtrEnabled,
 		traceChans:         make(map[int]chan traceMsg),

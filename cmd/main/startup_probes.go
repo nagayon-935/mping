@@ -18,14 +18,12 @@ import (
 // pinger is needed (initial start and after restart).
 func makePingerFactory(targets []*stats.TargetStats, opts pinger.Options, cfg config, bind pinger.BindConfig) func(size int) pingerController {
 	return func(size int) pingerController {
-		p := newPinger(targets, opts)
-		p.SetSource(bind.Source)
-		p.SetInterfaceSources(bind.SourceV4, bind.SourceV6)
-		p.SetInterface(cfg.ifaceName)
-		p.SetSize(size)
-		p.SetCount(cfg.count)
-		p.SetResolveInterval(dnsResolveInterval)
-		return p
+		o := opts
+		o.Bind = bind
+		o.Size = size
+		o.Count = cfg.count
+		o.ResolveInterval = dnsResolveInterval
+		return newPinger(targets, o)
 	}
 }
 

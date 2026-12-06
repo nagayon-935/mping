@@ -32,8 +32,8 @@ func TestInterfaceSources_ReachPingerCheckersAndStartup(t *testing.T) {
 			bind := checkerBindConfig(cfg, env.bindIP)
 			var created *pinger.Pinger
 			origNew := newPinger
-			newPinger = func([]*stats.TargetStats, pinger.Options) pingerController {
-				created = pinger.NewPingerWithOptions(nil, pinger.Options{})
+			newPinger = func(_ []*stats.TargetStats, opts pinger.Options) pingerController {
+				created = pinger.NewPingerWithOptions(nil, opts)
 				return &pingerAdapter{Pinger: created}
 			}
 			t.Cleanup(func() { newPinger = origNew })
