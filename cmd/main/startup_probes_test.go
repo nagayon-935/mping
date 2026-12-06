@@ -14,31 +14,31 @@ import (
 )
 
 // TestMakePingerFactory_PassesOptions verifies that the construction settings
-// (bind pair, -I interface name, payload size, count, DNS re-resolve interval)
-// reach newPinger via pinger.Options. The -I name comes from cfg.ifaceName, not
-// from bind.Interface, and is passed even when empty (a documented no-op in
-// bindToInterface). The caller's base Options must not be mutated.
+// (bind config, payload size, count, DNS re-resolve interval) reach newPinger
+// via pinger.Options. The -I name travels on the bind config built by
+// checkerBindConfig and is passed even when empty (a documented no-op in
+// bindToInterface). Fields already set on the base Options are preserved.
 func TestMakePingerFactory_PassesOptions(t *testing.T) {
 	tests := []struct {
-		name string
-		cfg  config
-		bind pinger.BindConfig
-		size int
-		want pinger.BindConfig
+		name   string
+		cfg    config
+		bindIP string
+		size   int
+		want   pinger.BindConfig
 	}{
 		{
-			name: "-I reaches the pinger",
-			cfg:  config{ifaceName: "eth0", count: 3},
-			bind: pinger.BindConfig{Source: "192.168.1.10", SourceV4: "192.168.1.10", SourceV6: "2001:db8::1"},
-			size: 128,
-			want: pinger.BindConfig{Source: "192.168.1.10", SourceV4: "192.168.1.10", SourceV6: "2001:db8::1", Interface: "eth0"},
+			name:   "-I reaches the pinger",
+			cfg:    config{ifaceName: "eth0", count: 3},
+			bindIP: "192.168.1.10",
+			size:   128,
+			want:   pinger.BindConfig{Source: "192.168.1.10", Interface: "eth0"},
 		},
 		{
-			name: "empty interface when -I was not given",
-			cfg:  config{sourceAddr: "10.0.0.5"},
-			bind: pinger.BindConfig{Source: "10.0.0.5", Interface: "ignored-bind-interface"},
-			size: 56,
-			want: pinger.BindConfig{Source: "10.0.0.5"},
+			name:   "empty interface when -I was not given",
+			cfg:    config{sourceAddr: "10.0.0.5"},
+			bindIP: "10.0.0.5",
+			size:   56,
+			want:   pinger.BindConfig{Source: "10.0.0.5"},
 		},
 	}
 	for _, tt := range tests {
@@ -52,9 +52,8 @@ func TestMakePingerFactory_PassesOptions(t *testing.T) {
 				got = opts
 				return &fakePinger{}
 			}
-			base := pinger.Options{AsnEnabled: true}
 
-			factory := makePingerFactory(nil, base, tt.cfg, tt.bind)
+			factory := makePingerFactory(nil, pinger.Options{AsnEnabled: true}, tt.cfg, checkerBindConfig(tt.cfg, tt.bindIP))
 			factory(tt.size)
 
 			if !called {
@@ -74,9 +73,6 @@ func TestMakePingerFactory_PassesOptions(t *testing.T) {
 			}
 			if !got.AsnEnabled {
 				t.Error("base Options fields must be preserved")
-			}
-			if base.Size != 0 || base.Bind != (pinger.BindConfig{}) {
-				t.Errorf("base Options was mutated: %+v", base)
 			}
 		})
 	}

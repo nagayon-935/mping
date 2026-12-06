@@ -1,6 +1,7 @@
 package pinger
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math/rand/v2"
@@ -242,8 +243,13 @@ func NewPingerWithOptions(targets []*stats.TargetStats, opts Options) *Pinger {
 		hasCustomTXTLookup: opts.LookupTXT != nil || opts.LookupTXTContext != nil,
 		ptrCache:           make(map[string]string),
 		baseID:             os.Getpid() & 0xffff,
-		Size:               56, // Default payload size (like standard ping)
-		ResolveInterval:    defaultResolveInterval,
+		Source:             opts.Bind.Source,
+		SourceV4:           opts.Bind.SourceV4,
+		SourceV6:           opts.Bind.SourceV6,
+		Interface:          opts.Bind.Interface,
+		Size:               cmp.Or(opts.Size, 56), // Default payload size (like standard ping)
+		Count:              opts.Count,
+		ResolveInterval:    cmp.Or(opts.ResolveInterval, defaultResolveInterval),
 		AsnEnabled:         opts.AsnEnabled,
 		PtrEnabled:         opts.PtrEnabled,
 		traceChans:         make(map[int]chan traceMsg),
@@ -260,14 +266,6 @@ func NewPingerWithOptions(targets []*stats.TargetStats, opts Options) *Pinger {
 		lookupAddrContext:  lookupAddrContext,
 		asnJitter:          func() time.Duration { return time.Duration(rand.Int64N(int64(asnJitterMax))) },
 		ptrJitter:          func() time.Duration { return time.Duration(rand.Int64N(int64(ptrJitterMax))) },
-	}
-	p.Source, p.SourceV4, p.SourceV6, p.Interface = opts.Bind.Source, opts.Bind.SourceV4, opts.Bind.SourceV6, opts.Bind.Interface
-	p.Count = opts.Count
-	if opts.Size != 0 {
-		p.Size = opts.Size
-	}
-	if opts.ResolveInterval != 0 {
-		p.ResolveInterval = opts.ResolveInterval
 	}
 	if resolveContext == nil && resolve == nil {
 		p.resolveWithContext = func(ctx context.Context, network, address string) (*net.IPAddr, error) {

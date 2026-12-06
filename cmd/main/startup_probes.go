@@ -19,7 +19,7 @@ import (
 func makePingerFactory(targets []*stats.TargetStats, opts pinger.Options, cfg config, bind pinger.BindConfig) func(size int) pingerController {
 	return func(size int) pingerController {
 		o := opts
-		o.Bind = pinger.BindConfig{Source: bind.Source, SourceV4: bind.SourceV4, SourceV6: bind.SourceV6, Interface: cfg.ifaceName}
+		o.Bind = bind
 		o.Size = size
 		o.Count = cfg.count
 		o.ResolveInterval = dnsResolveInterval
