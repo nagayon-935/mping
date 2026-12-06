@@ -60,19 +60,19 @@ func newReloadCoordinator(fs *pflag.FlagSet, cliCfg config, cliHosts []string) *
 func (rc *reloadCoordinator) requestFileReload(sig *reloadSignal, hostsFile string, logCh chan<- string) {
 	doc, err := hostsfile.Parse(hostsFile)
 	if err != nil {
-		postLog(logCh, logLine("red", fmt.Sprintf("Reload error: %v", err)))
+		reloadError(logCh, "Reload error", err)
 		return
 	}
 	specs, groups, cfg, err := mergeHostsDocument(rc.cliCfg, rc.fs, doc, rc.cliHosts)
 	if err != nil {
-		postLog(logCh, logLine("red", fmt.Sprintf("Reload validation error: %v", err)))
+		reloadError(logCh, "Reload validation error", err)
 		return
 	}
 	specs, groups = expandTargets(specs, groups, cfg)
 	if rc.tryLive != nil {
 		applied, reason, err := rc.tryLive(cfg, specs, groups)
 		if err != nil {
-			reloadNotice(logCh, "Reload error: "+err.Error())
+			reloadError(logCh, "Reload error", err)
 			return
 		}
 		if applied {
@@ -159,4 +159,10 @@ func checkDurationReloadDrift(active, reloaded config) string {
 		return ""
 	}
 	return logLine("yellow", msg)
+}
+
+// reloadError logs every reload failure in red with the same framing,
+// leaving the error's own text intact.
+func reloadError(logCh chan<- string, message string, err error) {
+	postLog(logCh, logLine("red", fmt.Sprintf("%s: %v", message, err)))
 }
