@@ -6,7 +6,7 @@ package pinger_test
 // root or CAP_NET_RAW and are built only with -tags integration. Every other
 // pinger test substitutes the sockets; this is the one place the real
 // kernel send/receive path, including the TTL control message, is
-// exercised. CI runs it as:
+// exercised. CI runs it on Linux (test-icmp) and macOS (test-macos) as:
 //
 //	go test -c -tags integration -o pinger-integration.test ./internal/pinger
 //	sudo ./pinger-integration.test -test.run Integration -test.v
