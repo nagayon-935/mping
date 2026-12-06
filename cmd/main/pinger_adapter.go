@@ -24,12 +24,6 @@ type pingerController interface {
 	Close()
 	DiscoverPathMTU(ctx context.Context, dest string, start int, min int, logf func(string)) (pinger.PathMTUResult, error)
 	ResolveTarget(ctx context.Context, dest string) (*net.IPAddr, error)
-	SetSource(ip string)
-	SetInterfaceSources(v4, v6 string)
-	SetInterface(name string)
-	SetSize(size int)
-	SetCount(count int)
-	SetResolveInterval(interval time.Duration)
 	// MTRProber returns an mtr.HopProber view onto this controller, used to
 	// wire up the MTR engine without the caller needing to downcast to a
 	// concrete pinger type.
@@ -38,35 +32,6 @@ type pingerController interface {
 
 type pingerAdapter struct {
 	*pinger.Pinger
-}
-
-func (p *pingerAdapter) SetSource(ip string) {
-	p.Source = ip
-}
-
-// SetInterfaceSources supplies the interface fallback for each address family.
-func (p *pingerAdapter) SetInterfaceSources(v4, v6 string) {
-	p.SourceV4, p.SourceV6 = v4, v6
-}
-
-// SetInterface arms true interface binding (see internal/pinger/bindif_*.go)
-// on top of the source-IP bind SetSource already performs. name is cfg.
-// ifaceName, which is only non-empty when -I was passed, so this is a no-op
-// exactly when it always was: -S-only runs never touch Interface.
-func (p *pingerAdapter) SetInterface(name string) {
-	p.Interface = name
-}
-
-func (p *pingerAdapter) SetSize(size int) {
-	p.Size = size
-}
-
-func (p *pingerAdapter) SetCount(count int) {
-	p.Count = count
-}
-
-func (p *pingerAdapter) SetResolveInterval(interval time.Duration) {
-	p.ResolveInterval = interval
 }
 
 func (p *pingerAdapter) MTRProber() mtr.HopProber {

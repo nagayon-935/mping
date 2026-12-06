@@ -194,6 +194,13 @@ type Options struct {
 	LookupAddrContext    func(context.Context, string) ([]string, error)
 	AsnEnabled           bool
 	PtrEnabled           bool
+
+	// Construction-time probe settings. Zero values keep the Pinger defaults
+	// (Size 56, ResolveInterval defaultResolveInterval; Bind and Count unset).
+	Bind            BindConfig    // Source / SourceV4 / SourceV6 / Interface.
+	Size            int           // ICMP payload size; 0 keeps the default of 56.
+	Count           int           // Stop after Count packets; 0 = infinite.
+	ResolveInterval time.Duration // Target re-resolution period; 0 keeps the default.
 }
 
 // NewPingerWithOptions creates a Pinger with the provided options.
@@ -253,6 +260,14 @@ func NewPingerWithOptions(targets []*stats.TargetStats, opts Options) *Pinger {
 		lookupAddrContext:  lookupAddrContext,
 		asnJitter:          func() time.Duration { return time.Duration(rand.Int64N(int64(asnJitterMax))) },
 		ptrJitter:          func() time.Duration { return time.Duration(rand.Int64N(int64(ptrJitterMax))) },
+	}
+	p.Source, p.SourceV4, p.SourceV6, p.Interface = opts.Bind.Source, opts.Bind.SourceV4, opts.Bind.SourceV6, opts.Bind.Interface
+	p.Count = opts.Count
+	if opts.Size != 0 {
+		p.Size = opts.Size
+	}
+	if opts.ResolveInterval != 0 {
+		p.ResolveInterval = opts.ResolveInterval
 	}
 	if resolveContext == nil && resolve == nil {
 		p.resolveWithContext = func(ctx context.Context, network, address string) (*net.IPAddr, error) {

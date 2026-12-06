@@ -283,3 +283,61 @@ func TestResolveTargetUnblocksOnStop(t *testing.T) {
 		t.Errorf("expected no loss recorded on shutdown, got Loss=%d LastError=%q", v.Loss, v.LastError)
 	}
 }
+
+func TestNewPingerWithOptions_ConstructionSettings(t *testing.T) {
+	tests := []struct {
+		name         string
+		opts         Options
+		wantBind     BindConfig
+		wantSize     int
+		wantCount    int
+		wantInterval time.Duration
+	}{
+		{
+			name:         "zero values keep defaults",
+			opts:         Options{},
+			wantSize:     56,
+			wantInterval: defaultResolveInterval,
+		},
+		{
+			name: "all settings are copied",
+			opts: Options{
+				Bind:            BindConfig{Source: "192.0.2.5", SourceV4: "192.0.2.6", SourceV6: "2001:db8::6", Interface: "eth0"},
+				Size:            128,
+				Count:           5,
+				ResolveInterval: 30 * time.Second,
+			},
+			wantBind:     BindConfig{Source: "192.0.2.5", SourceV4: "192.0.2.6", SourceV6: "2001:db8::6", Interface: "eth0"},
+			wantSize:     128,
+			wantCount:    5,
+			wantInterval: 30 * time.Second,
+		},
+		{
+			name:         "partial settings leave other defaults",
+			opts:         Options{Bind: BindConfig{Interface: "lo0"}, Count: 1},
+			wantBind:     BindConfig{Interface: "lo0"},
+			wantSize:     56,
+			wantCount:    1,
+			wantInterval: defaultResolveInterval,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewPingerWithOptions(nil, tt.opts)
+			t.Cleanup(p.Close)
+
+			if got := p.BindConfig(); got != tt.wantBind {
+				t.Errorf("BindConfig() = %+v, want %+v", got, tt.wantBind)
+			}
+			if p.Size != tt.wantSize {
+				t.Errorf("Size = %d, want %d", p.Size, tt.wantSize)
+			}
+			if p.Count != tt.wantCount {
+				t.Errorf("Count = %d, want %d", p.Count, tt.wantCount)
+			}
+			if p.ResolveInterval != tt.wantInterval {
+				t.Errorf("ResolveInterval = %v, want %v", p.ResolveInterval, tt.wantInterval)
+			}
+		})
+	}
+}

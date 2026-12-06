@@ -13,42 +13,70 @@ import (
 	"github.com/nagayon-935/mping/internal/stats"
 )
 
-// TestMakePingerFactory_SetsInterface verifies that the -I interface name
-// carried on cfg.ifaceName reaches the pingerController via SetInterface, the
-// same way bindIP already reaches it via SetSource — so true interface binding
-// (see internal/pinger/bindif_*.go) actually gets armed for CLI-driven runs,
-// not just when a caller constructs *pinger.Pinger by hand. When -I was never
-// passed the factory still calls SetInterface with an empty string rather than
-// skipping the call, matching Pinger's own zero-value semantics (an empty
-// Interface is a documented no-op in bindToInterface).
-func TestMakePingerFactory_SetsInterface(t *testing.T) {
+// TestMakePingerFactory_PassesOptions verifies that the construction settings
+// (bind pair, -I interface name, payload size, count, DNS re-resolve interval)
+// reach newPinger via pinger.Options. The -I name comes from cfg.ifaceName, not
+// from bind.Interface, and is passed even when empty (a documented no-op in
+// bindToInterface). The caller's base Options must not be mutated.
+func TestMakePingerFactory_PassesOptions(t *testing.T) {
 	tests := []struct {
-		name   string
-		cfg    config
-		bindIP string
-		want   string
+		name string
+		cfg  config
+		bind pinger.BindConfig
+		size int
+		want pinger.BindConfig
 	}{
-		{"-I reaches the pinger", config{ifaceName: "eth0"}, "192.168.1.10", "eth0"},
-		{"empty when -I was not given", config{sourceAddr: "10.0.0.5"}, "10.0.0.5", ""},
+		{
+			name: "-I reaches the pinger",
+			cfg:  config{ifaceName: "eth0", count: 3},
+			bind: pinger.BindConfig{Source: "192.168.1.10", SourceV4: "192.168.1.10", SourceV6: "2001:db8::1"},
+			size: 128,
+			want: pinger.BindConfig{Source: "192.168.1.10", SourceV4: "192.168.1.10", SourceV6: "2001:db8::1", Interface: "eth0"},
+		},
+		{
+			name: "empty interface when -I was not given",
+			cfg:  config{sourceAddr: "10.0.0.5"},
+			bind: pinger.BindConfig{Source: "10.0.0.5", Interface: "ignored-bind-interface"},
+			size: 56,
+			want: pinger.BindConfig{Source: "10.0.0.5"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			origNewPinger := newPinger
 			t.Cleanup(func() { newPinger = origNewPinger })
-			var created *fakePinger
+			var got pinger.Options
+			called := false
 			newPinger = func(targets []*stats.TargetStats, opts pinger.Options) pingerController {
-				created = &fakePinger{}
-				return created
+				called = true
+				got = opts
+				return &fakePinger{}
 			}
+			base := pinger.Options{AsnEnabled: true}
 
-			factory := makePingerFactory(nil, pinger.Options{}, tt.cfg, checkerBindConfig(tt.cfg, tt.bindIP))
-			factory(56)
+			factory := makePingerFactory(nil, base, tt.cfg, tt.bind)
+			factory(tt.size)
 
-			if created == nil {
+			if !called {
 				t.Fatal("expected newPinger to be called")
 			}
-			if created.interfaceSet != tt.want {
-				t.Errorf("SetInterface: got %q, want %q", created.interfaceSet, tt.want)
+			if got.Bind != tt.want {
+				t.Errorf("Options.Bind = %+v, want %+v", got.Bind, tt.want)
+			}
+			if got.Size != tt.size {
+				t.Errorf("Options.Size = %d, want %d", got.Size, tt.size)
+			}
+			if got.Count != tt.cfg.count {
+				t.Errorf("Options.Count = %d, want %d", got.Count, tt.cfg.count)
+			}
+			if got.ResolveInterval != dnsResolveInterval {
+				t.Errorf("Options.ResolveInterval = %v, want %v", got.ResolveInterval, dnsResolveInterval)
+			}
+			if !got.AsnEnabled {
+				t.Error("base Options fields must be preserved")
+			}
+			if base.Size != 0 || base.Bind != (pinger.BindConfig{}) {
+				t.Errorf("base Options was mutated: %+v", base)
 			}
 		})
 	}

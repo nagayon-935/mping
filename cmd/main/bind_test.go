@@ -14,7 +14,7 @@ var testBind = pinger.BindConfig{Source: "192.0.2.5", Interface: "eth0"}
 
 // TestCheckerBindConfig pins the rule that the port and HTTP checkers are
 // handed exactly the (source, interface) pair makePingerFactory feeds the ICMP
-// pinger via SetSource/SetInterface — the whole point of this wiring is that
+// pinger via pinger.Options.Bind — the whole point of this wiring is that
 // one mping invocation cannot use different egress paths for different
 // checks. With neither flag given they must receive a zero BindConfig, which
 // leaves their dialling untouched.
