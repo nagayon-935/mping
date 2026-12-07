@@ -95,6 +95,14 @@ jobs:
       - name: Test (race)
         run: go test -race ./...
 
+      # Sends real ICMP over loopback, including the IPv4 DF/PMTU probe that
+      # relies on IP_DONTFRAG. Built as the runner user, executed as root.
+      - name: Build integration test binary
+        run: go test -c -tags integration -o pinger-integration.test ./internal/pinger
+
+      - name: Run as root
+        run: sudo ./pinger-integration.test -test.run Integration -test.v
+
   lint:
     name: Static Analysis
     runs-on: ubuntu-latest
