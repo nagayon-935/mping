@@ -1,6 +1,6 @@
 import { el, statusChip } from "./dom.js";
 import { sameValues, syncChildren } from "./live_rows.js";
-import { targetAddress } from "./model.js";
+import { formatASN, targetAddress } from "./model.js";
 
 /** The discovered hops of one target (mtr_hops). AS and PTR annotations
  * follow the current feature flags. */
@@ -27,7 +27,7 @@ export function tracePath(target, features) {
     const identity = el("div", { className: "trace-identity" },
       el("span", { className: "trace-address", text: hop.ip || "No reply" }));
     if (features.ptr && hop.ptr) identity.append(el("span", { className: "trace-annotation", text: hop.ptr }));
-    const asn = [hop.asn, hop.org].filter(Boolean).join(" ");
+    const asn = formatASN(hop.asn, hop.org);
     if (features.asn && hop.asn) identity.append(el("span", { className: "trace-annotation", text: asn }));
     list.append(el("li", { className: `trace-hop${hop.ip ? "" : " is-unanswered"}${destination ? " is-destination" : ""}` },
       el("span", { className: "trace-number", text: String(hop.ttl), attrs: { "aria-label": `Hop ${hop.ttl}` } }), identity,

@@ -3,7 +3,7 @@
 import { el, statusChip } from "./dom.js";
 import { columnWidthPx, countCell, numCell, rttCell, setColumns, textCell } from "./columns.js";
 import { sameValues, syncChildren, updateCells } from "./live_rows.js";
-import { formatPct, selectColumns, targetAddress } from "./model.js";
+import { formatASN, formatPct, selectColumns, targetAddress } from "./model.js";
 
 /** Hop, address, loss and latest/average RTT always show; the rest appear as
  * the pane widens, in priority order, like the target table. */
@@ -45,7 +45,7 @@ function hopCell(key, value, detail, flagged) {
     case "ttl": return numCell(String(value));
     case "ip": return value ? textCell([value, detail].filter(Boolean).join(" "), "mono")
       : textCell("No reply", flagged ? "mono" : "mono muted");
-    case "asn": return textCell([value, detail].filter(Boolean).join(" ") || "–");
+    case "asn": return textCell(formatASN(value, detail) || "–");
     case "hopLoss": {
       const text = formatPct(value);
       if (detail === "warn" || detail === "crit") return el("td", { className: "num" }, statusChip(detail, text));
@@ -112,7 +112,6 @@ export function renderMTR(table, targets, meta, selectedId = null) {
       const row = previousHop?.row ?? el("tr");
       const values = updateCells(row, columns, (key) => hopCellValues(key, hop, meta.features),
         hopCell, sameColumns ? previousHop?.values : undefined);
-      while (row.cells.length > columns.length) row.deleteCell(-1);
       hopRows.set(hop.ttl, { row, values });
       rows.push(row);
     }

@@ -66,21 +66,10 @@ type Server struct {
 // Start is for in-process use and tests only; mping uses StartFrontend and
 // ServeBackend.
 func Start(opts Options) (*Server, error) {
-	token := opts.Token
-	if token == "" {
-		var err error
-		if token, err = NewToken(); err != nil {
-			return nil, fmt.Errorf("web: %w", err)
-		}
-	} else if err := CheckToken(token); err != nil {
+	token, err := ResolveToken(opts.Token)
+	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
-	return start(opts, token)
-}
-
-// start is Start with a caller-chosen token (TestDevServer pins one so
-// browser checks can authenticate).
-func start(opts Options, token string) (*Server, error) {
 	if opts.Source == nil {
 		return nil, errors.New("web: nil Source")
 	}

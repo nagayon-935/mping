@@ -13,6 +13,7 @@ import {
   formatCount,
   selectColumns,
   formatPct,
+  formatASN,
   buildSections,
   summarize,
   matchesFilter,
@@ -207,5 +208,13 @@ test("targetAddress omits redundant IP when target is already an IP or pinned la
   assert.equal(targetAddress({ host: "dns.google (8.8.8.8)", ip: "8.8.8.8" }), null);
   assert.equal(targetAddress({ host: "one.one.one.one", ip: "1.1.1.1" }), "1.1.1.1");
   assert.equal(targetAddress({ host: "one.one.one.one", ip: "" }), "Resolving address…");
+});
+
+test("formatASN joins ASN and organisation cleanly", () => {
+  assert.equal(formatASN("AS15169", "Google LLC"), "AS15169 Google LLC");
+  assert.equal(formatASN("AS15169", ""), "AS15169");
+  assert.equal(formatASN("", "Google LLC"), "Google LLC");
+  assert.equal(formatASN("", ""), "");
+  assert.equal(formatASN(null, undefined), "");
 });
 

@@ -1,5 +1,5 @@
 // The log fetches the latest events across hosts while visible.
-import { el, fetchJSON, statusChip, statusLabel } from "./dom.js";
+import { el, fetchJSON, replaceTableContent, statusChip, statusLabel } from "./dom.js";
 import { createVisibilityPoller, loadErrorMsg, SESSION_ENDED_MSG } from "./poller.js";
 import { healthTransition } from "./health_text.js";
 import { formatEventMessage, formatTime } from "./time.js";
@@ -108,10 +108,6 @@ export function createLog(dom) {
       if (events === null) return;
       const shown = filterEvents(events, kind, host);
       dom.status.textContent = `Showing ${shown.length} of ${events.length} events · newest first`;
-      const top = dom.body.scrollTop;
-      const previous = dom.body.querySelector(".table-wrap");
-      const left = previous?.scrollLeft ?? 0;
-      const innerTop = previous?.scrollTop ?? 0;
       const body = el("tbody");
       for (const event of shown) {
         const health = healthTransition(event);
@@ -125,15 +121,9 @@ export function createLog(dom) {
       const cols = el("colgroup", {}, ...["112px", "220px", "140px", ""].map(width => {
         const col = el("col"); col.style.width = width; return col;
       }));
-      dom.body.replaceChildren(shown.length
+      replaceTableContent(dom.body, shown.length
         ? el("div", { className: "table-wrap" }, el("table", { className: "grid log" }, cols, head, body))
         : el("p", { className: "empty", text: events.length ? "No events match these filters." : "No events recorded." }));
-      const wrap = dom.body.querySelector(".table-wrap");
-      if (wrap) {
-        wrap.scrollLeft = left;
-        wrap.scrollTop = innerTop;
-      }
-      dom.body.scrollTop = top;
     },
   };
 }

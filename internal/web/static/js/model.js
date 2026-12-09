@@ -70,6 +70,11 @@ export function formatPct(pct) {
   return pct.toFixed(1);
 }
 
+/** Formats AS number and organisation name, or "" when both are absent. */
+export function formatASN(asn, org) {
+  return [asn, org].filter(Boolean).join(" ");
+}
+
 /**
  * Orders targets into display sections. Without groups there is one unnamed
  * section; with groups, each group lists its live targets in group order and

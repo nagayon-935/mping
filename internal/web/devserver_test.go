@@ -42,13 +42,7 @@ func TestDevServer(t *testing.T) {
 	sim := newSimulation(os.Getenv("MPING_WEB_DEV_UNTRUSTED") == "1", os.Getenv("MPING_WEB_DEV_LAYOUT") == "1")
 	src := NewSource()
 	src.Set(sim)
-	token := os.Getenv("MPING_WEB_DEV_TOKEN")
-	if token == "" {
-		if token, err = NewToken(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s, err := start(Options{Port: port, Source: src}, token)
+	s, err := Start(Options{Port: port, Source: src, Token: os.Getenv("MPING_WEB_DEV_TOKEN")})
 	if err != nil {
 		t.Fatal(err)
 	}

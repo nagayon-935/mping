@@ -318,6 +318,7 @@ func TestDashboardAssetsAreServedWithBrowserTypes(t *testing.T) {
 		{"/js/control.js", "text/javascript"},
 		{"/js/chart.js", "text/javascript"},
 		{"/js/dom.js", "text/javascript"},
+		{"/js/feed.js", "text/javascript"},
 		{"/js/poller.js", "text/javascript"},
 		{"/favicon.png", "image/png"},
 		{"/apple-touch-icon.png", "image/png"},

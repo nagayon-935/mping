@@ -1,5 +1,6 @@
 // One SSE stream drives the monitoring workspace and independent global pages.
-import { $, el, fetchJSON, readSession, selectionWithin, writeSession } from "./dom.js";
+import { $, el, readSession, replaceTableContent, selectionWithin, writeSession } from "./dom.js";
+import { createLiveFeed } from "./feed.js";
 import { createNavigation } from "./navigation.js";
 import { createInspect } from "./inspect.js";
 import { createLog } from "./log.js";
@@ -16,7 +17,6 @@ import { createTargetOrder } from "./workspace.js";
 import { createWorkspaceView } from "./workspace_view.js";
 import { createGraphTools } from "./graph_tools.js";
 
-const HISTORY_EVERY_MS = 2000;
 const SHORTCUTS_KEY = "mping.shortcuts";
 
 // Must run before anything reads location.hash: it consumes "#token=".
@@ -120,11 +120,11 @@ const actions = createActions({
   },
   async onReset() {
     view.series = new Map();
-    await refreshHistory();
+    await feed.refreshHistory();
   },
   async onMeasurementChange(ok) {
-    if (ok) await reloadSnapshot();
-    await refreshHistory();
+    if (ok) await feed.reloadSnapshot();
+    await feed.refreshHistory();
   },
   afterChange: afterControlChange,
 });
@@ -149,7 +149,13 @@ const workspace = createWorkspaceView({
   selectedId: () => view.selectedId,
 });
 
-const graphTools = createGraphTools(view, { window: inspect.windowSelect }, { refreshHistory });
+const graphTools = createGraphTools(view, { window: inspect.windowSelect }, {
+  refreshHistory: () => feed.refreshHistory(),
+});
+
+const feed = createLiveFeed(view, {
+  control, graphTools, renderControls, afterControlChange, scheduleRender, restoreSelection,
+});
 
 // --- Target ordering ----------------------------------------------------
 
@@ -194,19 +200,7 @@ function renderBody() {
 }
 
 function renderHttpPage() {
-  // Keep the existing scroll container so live updates preserve both axes.
-  const body = $("http-body");
-  const top = body.scrollTop;
-  const old = body.querySelector(".table-wrap");
-  const left = old?.scrollLeft ?? 0;
-  const next = httpFor(view.snapshot.http_checks);
-  if (old && next.classList.contains("table-wrap")) {
-    old.replaceChildren(...next.childNodes);
-    old.scrollLeft = left;
-  } else {
-    body.replaceChildren(next);
-  }
-  body.scrollTop = top;
+  replaceTableContent($("http-body"), httpFor(view.snapshot.http_checks));
 }
 
 let renderQueued = false;
@@ -223,71 +217,6 @@ function scheduleRender() {
 document.addEventListener("selectionchange", () => {
   if (heldBySelection) scheduleRender();
 });
-
-// --- Data ------------------------------------------------------------------
-
-function applySnapshot(body) {
-  // The window choices depend on the probe interval, which a hosts-file
-  // reload can change.
-  const intervalChanged = view.meta?.interval_ms !== body.meta.interval_ms;
-  const hadData = [...view.series.values()].some((s) => s?.length > 0);
-  view.snapshot = body.snapshot;
-  view.meta = body.meta;
-  view.state = body.state;
-  renderControls();
-  if (intervalChanged) {
-    graphTools.updateWindows(view.meta.interval_ms);
-    refreshHistory();
-  } else if (!hadData && body.snapshot.targets.some((t) => t.recv + t.loss > 0)) {
-    refreshHistory();
-  }
-  scheduleRender();
-  restoreSelection();
-}
-
-function connect() {
-  const stream = new EventSource("api/v1/stream");
-  stream.addEventListener("open", () => {
-    view.connected = true;
-    control.refresh().then(afterControlChange);
-    scheduleRender();
-  });
-  stream.addEventListener("snapshot", (e) => {
-    try {
-      applySnapshot(JSON.parse(e.data));
-    } catch (err) {
-      console.error("mping: bad snapshot event", err);
-    }
-  });
-  stream.addEventListener("error", () => {
-    // EventSource retries on its own; once mping reports "stopped" the
-    // server is going away for good, so stop retrying.
-    view.connected = false;
-    if (view.state === "stopped") stream.close();
-    scheduleRender();
-  });
-}
-
-async function refreshHistory() {
-  if (document.hidden || !view.snapshot || !view.window || view.state === "stopped") return;
-  try {
-    const body = await fetchJSON(`api/v1/history?n=${view.window.points}`);
-    view.series = new Map(body.targets.map((s) => [s.id, s.samples?.length ? s.samples : s.rtt_ms]));
-    const captured = body.captured_at || body.targets[0]?.captured_at;
-    view.historyNow = captured ? Date.parse(captured) : Date.now();
-    scheduleRender();
-  } catch {
-    // Transient (e.g. mping between reloads); the next tick retries.
-  }
-}
-
-async function reloadSnapshot() {
-  try {
-    applySnapshot(await fetchJSON("api/v1/snapshot"));
-  } catch {
-    // The stream delivers the same state shortly.
-  }
-}
 
 // --- Controls --------------------------------------------------------------
 
@@ -384,7 +313,5 @@ window.addEventListener("hashchange", readPage);
 readPage();
 window.addEventListener("resize", scheduleRender);
 initControls();
-connect();
+feed.start();
 scheduleRender();
-setInterval(refreshHistory, HISTORY_EVERY_MS);
-document.addEventListener("visibilitychange", refreshHistory);
