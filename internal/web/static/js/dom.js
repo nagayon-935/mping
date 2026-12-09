@@ -38,6 +38,27 @@ export function badgeIcon(level) {
   return Object.hasOwn(icons, level) ? icons[level] : icons.none;
 }
 
+/** Replaces container's content while preserving outer and .table-wrap scroll offsets. */
+export function replaceTableContent(container, ...nodes) {
+  const top = container.scrollTop;
+  const old = container.querySelector(".table-wrap");
+  const left = old?.scrollLeft ?? 0;
+  const innerTop = old?.scrollTop ?? 0;
+  if (old && nodes.length === 1 && nodes[0]?.classList?.contains("table-wrap")) {
+    old.replaceChildren(...nodes[0].childNodes);
+    old.scrollLeft = left;
+    old.scrollTop = innerTop;
+  } else {
+    container.replaceChildren(...nodes);
+    const wrap = container.querySelector(".table-wrap");
+    if (wrap) {
+      wrap.scrollLeft = left;
+      wrap.scrollTop = innerTop;
+    }
+  }
+  if (top !== undefined) container.scrollTop = top;
+}
+
 /** Whether the user has text selected inside node (e.g. copying an IP). */
 export function selectionWithin(node) {
   const sel = document.getSelection();

@@ -45,7 +45,7 @@ func TestLiveTargetRemovalRejectsOldRepliesAndPreservesSurvivor(t *testing.T) {
 	p.Size = 0
 	a, b := stats.NewTargetStats("same"), stats.NewTargetStats("other")
 	for _, target := range []*stats.TargetStats{a, b} {
-		if err := p.AddTarget(target, target.Host()); err != nil {
+		if err := p.AddTarget(target); err != nil {
 			t.Fatal(err)
 		}
 		awaitTarget(t, target, func(v stats.TargetView) bool { return v.Sent == 1 })
@@ -61,7 +61,7 @@ func TestLiveTargetRemovalRejectsOldRepliesAndPreservesSurvivor(t *testing.T) {
 		t.Fatalf("deletion counted as loss: %+v", v)
 	}
 	readded := stats.NewTargetStats("same")
-	if err := p.AddTarget(readded, "same"); err != nil {
+	if err := p.AddTarget(readded); err != nil {
 		t.Fatal(err)
 	}
 	awaitTarget(t, readded, func(v stats.TargetView) bool { return v.Sent == 1 })
@@ -89,7 +89,7 @@ func TestLiveTargetCountBudgetAndCompletionCanRepeat(t *testing.T) {
 	p.Count = 2
 	p.probeTimeout = 5 * time.Millisecond
 	a := stats.NewTargetStats("a")
-	if err := p.AddTarget(a, "a"); err != nil {
+	if err := p.AddTarget(a); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -98,7 +98,7 @@ func TestLiveTargetCountBudgetAndCompletionCanRepeat(t *testing.T) {
 		t.Fatal("initial completion missing")
 	}
 	b := stats.NewTargetStats("b")
-	if err := p.AddTarget(b, "b"); err != nil {
+	if err := p.AddTarget(b); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -120,7 +120,7 @@ func TestRemoveTargetCancelsDNSWithoutRecordingFailure(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	a := stats.NewTargetStats("slow")
-	if err := p.AddTarget(a, "slow"); err != nil {
+	if err := p.AddTarget(a); err != nil {
 		t.Fatal(err)
 	}
 	<-entered
@@ -151,14 +151,39 @@ func TestSessionIDsStayDistinctAcrossRestartsAndRouteProbes(t *testing.T) {
 	}
 }
 
+func TestAddTarget_UsesTargetResolveAddress(t *testing.T) {
+	p := liveTestPinger(t)
+	resolved := make(chan string, 1)
+	p.resolveWithContext = func(_ context.Context, _, address string) (*net.IPAddr, error) {
+		select {
+		case resolved <- address:
+		default:
+		}
+		return &net.IPAddr{IP: net.ParseIP("192.0.2.1")}, nil
+	}
+	target := stats.NewTargetStats("core-sw01")
+	target.SetResolveAddress("192.0.2.1")
+	if err := p.AddTarget(target); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-resolved:
+		if got != "192.0.2.1" {
+			t.Fatalf("resolved %q, want 192.0.2.1", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("resolver was not called")
+	}
+}
+
 func TestAddTarget_Rejections(t *testing.T) {
 	t.Run("duplicate target", func(t *testing.T) {
 		p := liveTestPinger(t)
 		a := stats.NewTargetStats("a")
-		if err := p.AddTarget(a, "a"); err != nil {
+		if err := p.AddTarget(a); err != nil {
 			t.Fatal(err)
 		}
-		if err := p.AddTarget(a, "a"); err == nil {
+		if err := p.AddTarget(a); err == nil {
 			t.Fatal("expected an error for an already registered target")
 		}
 	})
@@ -166,7 +191,7 @@ func TestAddTarget_Rejections(t *testing.T) {
 	t.Run("stopped pinger", func(t *testing.T) {
 		p := liveTestPinger(t)
 		p.Stop()
-		if err := p.AddTarget(stats.NewTargetStats("a"), "a"); err == nil {
+		if err := p.AddTarget(stats.NewTargetStats("a")); err == nil {
 			t.Fatal("expected an error once the pinger is stopped")
 		}
 	})
@@ -174,7 +199,7 @@ func TestAddTarget_Rejections(t *testing.T) {
 	t.Run("echo IDs exhausted", func(t *testing.T) {
 		p := liveTestPinger(t)
 		p.ids = &IDAllocator{echo: 32768}
-		if err := p.AddTarget(stats.NewTargetStats("a"), "a"); err == nil {
+		if err := p.AddTarget(stats.NewTargetStats("a")); err == nil {
 			t.Fatal("expected an ID exhaustion error")
 		}
 	})
@@ -183,7 +208,7 @@ func TestAddTarget_Rejections(t *testing.T) {
 		p := liveTestPinger(t)
 		p.ids = nil
 		p.nextWorkerID = 65536
-		if err := p.AddTarget(stats.NewTargetStats("a"), "a"); err == nil {
+		if err := p.AddTarget(stats.NewTargetStats("a")); err == nil {
 			t.Fatal("expected an ID exhaustion error")
 		}
 	})

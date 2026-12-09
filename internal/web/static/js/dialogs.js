@@ -28,36 +28,81 @@ export function createNotice(dom) {
   };
 }
 
-// Confirmation for one irreversible control action (delete, stop...).
-export function createConfirmation(dom) {
-  let action = null, running = false;
-  const close = () => { if (!running) dom.dialog.close(); };
-  dom.cancel.addEventListener("click", close);
-  dom.dialog.addEventListener("cancel", event => { if (running) event.preventDefault(); });
-  dom.dialog.addEventListener("close", () => { action = null; });
-  dom.form.addEventListener("submit", async event => {
+/**
+ * Binds an async submit lifecycle to a <dialog> form: prevents concurrent
+ * submits, swaps the submit button's busy label, disables controls until
+ * settled, and optionally aborts in-flight requests or blocks Escape cancel.
+ */
+export function bindDialogSubmit({
+  dialog, form, submit, busyText, idleText = null,
+  controls = () => [submit], abortable = false, blockCancel = false,
+  beforeSubmit = null, run,
+}) {
+  let busy = false;
+  let controller = null;
+  const abort = () => controller?.abort();
+  const setDisabled = (disabled) => {
+    for (const control of controls()) control.disabled = disabled;
+  };
+
+  dialog.addEventListener("cancel", (event) => {
+    if (blockCancel && busy) event.preventDefault();
+    else if (abortable) abort();
+  });
+  if (abortable) dialog.addEventListener("close", abort);
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!action || running) return;
-    running = true;
-    dom.submit.disabled = dom.cancel.disabled = true;
-    const label = dom.submit.textContent;
-    dom.submit.textContent = "Working…";
+    if (busy) return;
+    let payload;
+    if (beforeSubmit) {
+      payload = beforeSubmit();
+      if (payload == null) return;
+    }
+    busy = true;
+    const active = abortable ? new AbortController() : null;
+    controller = active;
+    const label = idleText ?? submit.textContent;
+    setDisabled(true);
+    submit.textContent = busyText;
     try {
-      const result = await action();
-      if (result.ok) dom.dialog.close();
-      else { dom.error.textContent = result.error; dom.error.hidden = false; }
-    } catch {
-      dom.error.textContent = "Operation failed. Try again.";
-      dom.error.hidden = false;
+      await run({ payload, signal: active?.signal });
     } finally {
-      running = false;
-      dom.submit.disabled = dom.cancel.disabled = false;
-      dom.submit.textContent = label;
+      busy = false;
+      if (controller === active) controller = null;
+      setDisabled(false);
+      submit.textContent = label;
     }
   });
+
+  return { isBusy: () => busy, abort };
+}
+
+// Confirmation for one irreversible control action (delete, stop...).
+export function createConfirmation(dom) {
+  let action = null;
+  const task = bindDialogSubmit({
+    dialog: dom.dialog, form: dom.form, submit: dom.submit,
+    busyText: "Working…",
+    controls: () => [dom.submit, dom.cancel],
+    blockCancel: true,
+    beforeSubmit: () => action,
+    async run({ payload }) {
+      try {
+        const result = await payload();
+        if (result.ok) dom.dialog.close();
+        else { dom.error.textContent = result.error; dom.error.hidden = false; }
+      } catch {
+        dom.error.textContent = "Operation failed. Try again.";
+        dom.error.hidden = false;
+      }
+    },
+  });
+  dom.cancel.addEventListener("click", () => { if (!task.isBusy()) dom.dialog.close(); });
+  dom.dialog.addEventListener("close", () => { action = null; });
   return {
     open({ title, description, label, run }) {
-      if (running || dom.dialog.open) return;
+      if (task.isBusy() || dom.dialog.open) return;
       action = run;
       dom.title.textContent = title;
       dom.description.textContent = description;
@@ -90,24 +135,17 @@ export function fieldError(error, input, message) {
  * @param {{control: object, onEnabled: () => void}} deps
  */
 export function createAuthDialog(dom, { control, onEnabled }) {
-  let pending = null; // AbortController of the in-flight verification
-  const abort = () => pending?.abort();
-
   dom.explanation.textContent = AUTH_HELP;
-  dom.dialog.addEventListener("cancel", abort);
-  dom.dialog.addEventListener("close", () => { abort(); dom.token.value = ""; });
+  dom.dialog.addEventListener("close", () => { dom.token.value = ""; });
   dom.show.addEventListener("change", () => { dom.token.type = dom.show.checked ? "text" : "password"; });
   dom.token.addEventListener("input", () => fieldError(dom.error, dom.token));
-  dom.form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (pending) return;
-    const controller = new AbortController();
-    pending = controller;
-    dom.submit.disabled = true;
-    dom.submit.textContent = "Verifying…";
-    try {
-      const result = await control.authenticate(dom.token.value, controller.signal);
-      if (controller.signal.aborted) return;
+  bindDialogSubmit({
+    dialog: dom.dialog, form: dom.form, submit: dom.submit,
+    busyText: "Verifying…", idleText: "Enable controls",
+    abortable: true,
+    async run({ signal }) {
+      const result = await control.authenticate(dom.token.value, signal);
+      if (signal.aborted) return;
       if (result.ok) {
         dom.dialog.close();
         onEnabled();
@@ -115,11 +153,7 @@ export function createAuthDialog(dom, { control, onEnabled }) {
         fieldError(dom.error, dom.token, result.error);
         dom.token.focus();
       }
-    } finally {
-      pending = null;
-      dom.submit.disabled = false;
-      dom.submit.textContent = "Enable controls";
-    }
+    },
   });
 
   return {
@@ -140,36 +174,30 @@ export function createAuthDialog(dom, { control, onEnabled }) {
  *   onChange: () => void, requestAuth: () => void}} deps
  */
 export function createAddDialog(dom, { control, notify, onChange, requestAuth }) {
-  let adding = false;
-
-  dom.form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (adding) return;
-    const checked = validateHost(dom.host.value);
-    if (checked.error) {
-      fieldError(dom.error, dom.host, checked.error);
-      dom.host.focus();
-      return;
-    }
-    adding = true;
-    dom.submit.disabled = true;
-    dom.submit.textContent = "Adding…";
-    try {
-      const result = await control.addHost(checked.host);
+  bindDialogSubmit({
+    dialog: dom.dialog, form: dom.form, submit: dom.submit,
+    busyText: "Adding…", idleText: "Add",
+    beforeSubmit() {
+      const checked = validateHost(dom.host.value);
+      if (checked.error) {
+        fieldError(dom.error, dom.host, checked.error);
+        dom.host.focus();
+        return null;
+      }
+      return checked.host;
+    },
+    async run({ payload: host }) {
+      const result = await control.addHost(host);
       if (result.ok) {
         dom.dialog.close();
         dom.host.value = "";
-        notify(`Added ${checked.host}.`);
+        notify(`Added ${host}.`);
       } else {
         fieldError(dom.error, dom.host, result.error);
         if (!control.allowed) notify(result.error, true);
       }
       onChange();
-    } finally {
-      adding = false;
-      dom.submit.disabled = false;
-      dom.submit.textContent = "Add";
-    }
+    },
   });
 
   return {

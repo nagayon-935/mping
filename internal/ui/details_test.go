@@ -45,7 +45,6 @@ func TestSelectionKeepsIdentityAndSkipsGroupHeadings(t *testing.T) {
 	pane.SetRect(0, 0, 220, 40)
 	table.SetRect(0, 0, 218, 38)
 	tr := newTableRenderer([]*stats.TargetStats{a, b, c}, sourceIPs{}, 56, columnOptions{}, []TargetGroup{{Name: "group", Indices: []int{0, 1}}}, table, pane, nil, newViewState(tview.NewTextView()))
-	tr.selectionEnabled = true
 	tr.selectedID = c.ID()
 	tr.update()
 	tr.moveSelection(tcell.KeyDown)

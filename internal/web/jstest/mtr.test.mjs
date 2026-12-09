@@ -173,6 +173,16 @@ test("MTR updates only changed hop cells and removes obsolete hops", (t) => {
   assert.equal(first.cells[1], address);
   assert.notEqual(first.cells[3], latest);
   assert.equal(first.cells[3].textContent, "25.0 ms");
+
+  // Narrowing the pane drops optional columns and trims trailing cells in place.
+  const fullHop = { ...hop, sent: 10, recv: 10 };
+  table.parentElement.clientWidth = 10000;
+  renderMTR(table, [{ ...target, mtr_hops: [fullHop] }], { features: { asn: true } });
+  const wideCount = first.cells.length;
+  assert.ok(wideCount > 5);
+  table.parentElement.clientWidth = 400;
+  renderMTR(table, [{ ...target, mtr_hops: [fullHop] }], { features: { asn: true } });
+  assert.ok(first.cells.length < wideCount);
 });
 
 test("Traceroute keeps hop counts, discovery progress and failures", (t) => {

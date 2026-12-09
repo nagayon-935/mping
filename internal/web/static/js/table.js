@@ -6,7 +6,7 @@ import { SORTS } from "./workspace.js";
 import { shortReason } from "./health_text.js";
 import { sparkline } from "./spark_view.js";
 import {
-  buildSections, cellLevels, formatPct, formatRTT, groupSummary, isIPLiteral, lossRate, matchesFilter, rowLevel,
+  buildSections, cellLevels, formatASN, formatPct, formatRTT, groupSummary, isIPLiteral, lossRate, matchesFilter, rowLevel,
   selectColumns, statusReason, targetStatus,
 } from "./model.js";
 
@@ -68,7 +68,7 @@ function targetCell(key, value, detail, ...hostDetails) {
     case "spark": return el("td", { className: "spark-cell" }, value ? sparkline(value, detail) : null);
     case "host": return hostCell(value, detail, ...hostDetails);
     case "ip": return textCell(value || "–", "mono");
-    case "asn": return textCell([value, detail].filter(Boolean).join(" ") || "–");
+    case "asn": return textCell(formatASN(value, detail) || "–");
     case "loss": return metricCell(numCell(value == null ? "–" : formatPct(value)), detail);
     case "sent":
     case "recv": return countCell(value);
@@ -183,7 +183,6 @@ export function renderTargets(table, view, onOpen, onSort) {
       const cellValues = updateCells(row, columns,
         (key) => targetCellValues(key, t, levels, meta.features, group, sparks),
         targetCell, sameColumns ? entry.cellValues : undefined);
-      while (row.cells.length > columns.length) row.deleteCell(-1);
       const button = row.cells[hostIndex].firstElementChild;
       const tabIndex = t.id === focusId ? 0 : -1;
       if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex;

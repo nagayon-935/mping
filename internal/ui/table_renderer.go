@@ -49,7 +49,6 @@ type tableRenderer struct {
 	rowCount      int
 	groupRowMap   []groupTableRow
 
-	selectionEnabled  bool
 	selectedID        uint64
 	afterUpdate       func()
 	scrollToSelection bool
@@ -81,6 +80,9 @@ func newTableRenderer(
 		table:       table, tablePane: tablePane,
 		rowCount: len(targets) + 1,
 		vs:       vs,
+	}
+	if len(targets) > 0 {
+		tr.selectedID = targets[0].ID()
 	}
 
 	for _, line := range initialLogs {
@@ -173,7 +175,7 @@ func (tr *tableRenderer) fetchRows(start, end int) []columnRowContext {
 		view := target.GetPingViewWindow(points)
 		rows[i] = columnRowContext{
 			view: view, sourceIP: tr.sources.forDst(view.IP),
-			packetSize: tr.packetSize, lossRate: calcLossRate(view),
+			packetSize: tr.packetSize, lossRate: stats.LossRatio(view.Recv, view.Loss),
 		}
 	}
 	return rows
@@ -192,9 +194,7 @@ func (tr *tableRenderer) update() {
 		tr.groupRowMap = buildGroupRows(tr.targets, tr.groups)
 		tr.rowCount = len(tr.groupRowMap) + 1
 	}
-	if tr.selectionEnabled {
-		tr.reconcileSelection()
-	}
+	tr.reconcileSelection()
 	offset, _ := tr.table.GetOffset()
 	start, end := tr.visibleRowWindow(offset, tr.rowCount-1)
 	rows := tr.fetchRows(start, end)
@@ -207,9 +207,7 @@ func (tr *tableRenderer) update() {
 	tr.scanTargets(rows)
 	tr.renderRows(rows, texts, start, end)
 
-	if tr.selectionEnabled {
-		tr.highlightSelection()
-	}
+	tr.highlightSelection()
 	if tr.afterUpdate != nil {
 		tr.afterUpdate()
 	}

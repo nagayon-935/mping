@@ -281,6 +281,6 @@ func plainCell[V any](text func(V) string) func(V) boxCell {
 func rttCell[V any](get func(V) time.Duration, classify func(time.Duration) stats.Level) func(V) boxCell {
 	return func(v V) boxCell {
 		d := get(v)
-		return boxCell{text: formatFixedMs(d), tag: rttColorTag(classify(d))}
+		return boxCell{text: formatFixedMs(d), tag: levelTag(classify(d))}
 	}
 }

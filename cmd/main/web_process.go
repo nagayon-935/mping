@@ -63,12 +63,9 @@ var startWebFrontend = spawnWebProcess
 // startSplitWebUI serves opts.Source's API on a socket only the web process
 // can open and starts that process on opts.Port.
 func startSplitWebUI(opts web.Options) (webServer, error) {
-	token := opts.Token
-	if token == "" {
-		var err error
-		if token, err = web.NewToken(); err != nil {
-			return nil, err
-		}
+	token, err := web.ResolveToken(opts.Token)
+	if err != nil {
+		return nil, err
 	}
 	id := webProcessIdentity()
 	dir, socket, ln, err := listenWebSocket(id)

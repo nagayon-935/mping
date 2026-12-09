@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"net"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nagayon-935/mping/internal/hostsfile"
+	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/ui"
 )
 
@@ -32,17 +34,21 @@ func TestTargetSpecDisplay(t *testing.T) {
 
 func TestBuildPingerOptions_ResolvesNamedTargetsToTheirHost(t *testing.T) {
 	// The name must never resolve on its own (.invalid is reserved), so the
-	// test can only pass through the display→address map.
-	specs := []targetSpec{{Host: "127.0.0.1", Name: "named-target.invalid"}}
-	opts := buildPingerOptions(config{}, "ip", nil, specs)
+	// test can only pass when newTarget stores the configured host as ResolveAddress.
+	spec := targetSpec{Host: "127.0.0.1", Name: "named-target.invalid"}
+	target := newTarget(spec, config{})
+	if got := target.DisplayName(); got != "named-target.invalid" {
+		t.Fatalf("DisplayName() = %q, want named-target.invalid", got)
+	}
+	opts := buildPingerOptions(config{}, pinger.BindConfig{}, "ip", nil)
 
-	addr, err := opts.ResolveIPAddr("ip", specs[0].display())
+	addr, err := opts.ResolveIPAddrContext(context.Background(), "ip", target.ResolveAddress())
 
 	if err != nil {
-		t.Fatalf("resolve %q: %v", specs[0].display(), err)
+		t.Fatalf("resolve %q: %v", target.ResolveAddress(), err)
 	}
 	if got := addr.IP.String(); got != "127.0.0.1" {
-		t.Fatalf("resolved %q to %s, want 127.0.0.1", specs[0].display(), got)
+		t.Fatalf("resolved %q to %s, want 127.0.0.1", target.ResolveAddress(), got)
 	}
 }
 

@@ -54,7 +54,7 @@ func renderHostDetails(t *stats.TargetStats, opts RunOptions) string {
 	}
 	fmt.Fprintf(&b, "Interval: %s | Timeout: %s | Payload: %d bytes", opts.Interval, opts.Timeout, opts.PacketSize)
 	fmt.Fprint(&b, "\n\n")
-	fmt.Fprintf(&b, "[yellow]Ping[-]\nSent: %d | Received: %d | Loss: %d | Cancelled: %d\nLoss ratio (completed attempts): %.1f%% | DUP: %d | Late: %d\n", v.Sent, v.Recv, v.Loss, v.Cancelled, calcLossRate(v), v.Duplicates, v.LateReplies)
+	fmt.Fprintf(&b, "[yellow]Ping[-]\nSent: %d | Received: %d | Loss: %d | Cancelled: %d\nLoss ratio (completed attempts): %.1f%% | DUP: %d | Late: %d\n", v.Sent, v.Recv, v.Loss, v.Cancelled, stats.LossRatio(v.Recv, v.Loss), v.Duplicates, v.LateReplies)
 	fmt.Fprintf(&b, "RTT last/min/avg/max: %s / %s / %s / %s\nJitter: %s | TTL: %s | Last loss: %s\nError: %s\n", formatFixedMs(v.LastRTT), formatFixedMs(v.MinRTT), formatFixedMs(v.AvgRTT), formatFixedMs(v.MaxRTT), formatFixedMs(v.Jitter), intOrDash(v.LastTTL), formatLossAgo(v.LastLossTime), tview.Escape(v.LastError))
 	var annotations []string
 	if opts.ASNEnabled {

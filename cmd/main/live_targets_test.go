@@ -18,9 +18,9 @@ type partialRegistrationPinger struct {
 	removed   []*stats.TargetStats
 }
 
-func (p *partialRegistrationPinger) AddTarget(target *stats.TargetStats, address string) error {
+func (p *partialRegistrationPinger) AddTarget(target *stats.TargetStats) error {
 	p.added = append(p.added, target)
-	p.addresses = append(p.addresses, address)
+	p.addresses = append(p.addresses, target.ResolveAddress())
 	if len(p.added) == 2 {
 		return p.addErr
 	}

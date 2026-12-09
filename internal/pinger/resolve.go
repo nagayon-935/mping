@@ -140,13 +140,7 @@ func (p *Pinger) resolveIPAddrContext(ctx context.Context, network, address stri
 
 func (p *Pinger) resolveTargetContext(ctx context.Context, t *stats.TargetStats) *net.IPAddr {
 	probe := t.NewProbe()
-	p.mapMu.RLock()
-	address := p.resolveAddresses[t]
-	p.mapMu.RUnlock()
-	if address == "" {
-		address = t.ResolveAddress()
-	}
-	addr, err := p.resolveIPAddrContext(ctx, "ip", address)
+	addr, err := p.resolveIPAddrContext(ctx, "ip", t.ResolveAddress())
 	if ctx.Err() != nil {
 		return nil
 	}

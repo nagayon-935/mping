@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nagayon-935/mping/internal/stats"
-
 	"github.com/rivo/tview"
 )
 
@@ -55,24 +53,6 @@ func TestTruncateToDisplayWidth(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := truncateToDisplayWidth(tt.in, tt.width); got != tt.want {
 				t.Errorf("truncateToDisplayWidth(%q, %d) = %q, want %q", tt.in, tt.width, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestCalcLossRate(t *testing.T) {
-	tests := []struct {
-		name string
-		view stats.TargetView
-		want float64
-	}{
-		{"a fifth lost", stats.TargetView{Recv: 80, Loss: 20}, 20},
-		{"nothing sent yet", stats.TargetView{}, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := calcLossRate(tt.view); got < tt.want-0.1 || got > tt.want+0.1 {
-				t.Errorf("calcLossRate = %v, want %v", got, tt.want)
 			}
 		})
 	}

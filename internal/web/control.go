@@ -144,6 +144,15 @@ func NewToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// ResolveToken validates a caller-supplied control token, or generates a
+// random one when token is empty.
+func ResolveToken(token string) (string, error) {
+	if token == "" {
+		return NewToken()
+	}
+	return token, CheckToken(token)
+}
+
 // hasToken reports whether r carries the control token. An unset token
 // never matches, so a server built without one is read-only.
 func hasToken(r *http.Request, token string) bool {

@@ -26,7 +26,7 @@ func (tr *tableRenderer) calcColumnWidths(texts [][]string) []int {
 	widths := make([]int, len(tr.cols))
 	for i, c := range tr.cols {
 		widths[i] = c.base
-		if c.dynamic && !c.fixed {
+		if c.dynamic {
 			widths[i] = runewidth.StringWidth(c.name)
 			for _, row := range texts {
 				widths[i] = max(widths[i], runewidth.StringWidth(row[i]))

@@ -21,9 +21,9 @@ func TestLevelColor(t *testing.T) {
 		{stats.LevelCrit, tcell.ColorRed},
 	}
 	for _, tt := range tests {
-		tag := rttColorTag(tt.level)
+		tag := levelTag(tt.level)
 		if got := tcell.GetColor(tag[1 : len(tag)-1]); got != tt.want {
-			t.Errorf("rttColorTag(%q) = %q, want color %v", tt.level, tag, tt.want)
+			t.Errorf("levelTag(%q) = %q, want color %v", tt.level, tag, tt.want)
 		}
 		if got := levelColor(tt.level); got != tt.want {
 			t.Errorf("levelColor(%q) = %v, want %v", tt.level, got, tt.want)

@@ -22,7 +22,7 @@ type targetSpec struct {
 	PinnedIP string
 	// Name is an optional display name from the hosts file (hostsfile.Entry.Name).
 	// When set it replaces Host in display(); the pinger still reaches
-	// Host, via the display→address map built by buildPingerOptions.
+	// Host via TargetStats.ResolveAddress (set by newTarget).
 	Name string
 }
 

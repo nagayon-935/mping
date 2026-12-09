@@ -1,8 +1,8 @@
 // Selected-host Summary: header (host, status pill, since), the reason, four
 // KPI tiles, the RTT chart, recent events and the remaining facts in a
 // collapsible section. Global logs, HTTP checks and routes have their own views.
-import { el, readSession, statusChip, writeSession } from "./dom.js";
-import { STATUS_LABELS, formatMs, formatPct, formatRTT, lossRate, rowLevel, statusReason } from "./model.js";
+import { el, readSession, replaceTableContent, statusChip, writeSession } from "./dom.js";
+import { STATUS_LABELS, formatASN, formatMs, formatPct, formatRTT, lossRate, rowLevel, statusReason } from "./model.js";
 import { formatTime, formatDateTime } from "./time.js";
 import { portsFor } from "./checks.js";
 import { breachLevel, explainBreach, parseBreaches, ttlHops } from "./health_text.js";
@@ -27,7 +27,7 @@ function section(title, ...children) {
 /** "dns.google · AS15169 Google LLC · Critical since 12:04:11" */
 function subline(t, meta) {
   const level = rowLevel(t);
-  const asn = meta.features.asn ? [t.asn, t.org].filter(Boolean).join(" ") : "";
+  const asn = meta.features.asn ? formatASN(t.asn, t.org) : "";
   const ptr = meta.features.ptr && t.ptr && t.ptr !== t.host ? t.ptr : "";
   const ip = t.ip && t.ip !== t.host ? t.ip : "";
   const since = t.health?.since ? `${STATUS_LABELS[level]} since ${formatTime(t.health.since)}` : "";
@@ -158,11 +158,7 @@ export function createInspect(dom) {
         points: view.window?.points ?? 0, now: view.historyNow ?? Date.now(), windowLabel: view.window?.label,
       });
       columns.replaceChildren(...detailColumns(target, view.meta));
-      const old = ports.querySelector(".table-wrap");
-      const left = old?.scrollLeft ?? 0;
-      ports.replaceChildren(...(view.meta.features.port ? [section("Ports", portsFor(target))] : []));
-      const wrap = ports.querySelector(".table-wrap");
-      if (wrap) wrap.scrollLeft = left;
+      replaceTableContent(ports, ...(view.meta.features.port ? [section("Ports", portsFor(target))] : []));
       dom.body.scrollTop = top;
     },
     clear() {

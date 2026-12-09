@@ -32,7 +32,7 @@ export function sameValues(a, b) {
 // Compare inputs before creating a cell. In particular, a refreshed
 // snapshot does not need to rebuild the hosts or their sparkline SVGs.
 export function updateCells(row, columns, read, render, previous = []) {
-  return columns.map(({ key }, i) => {
+  const next = columns.map(({ key }, i) => {
     const values = read(key);
     if (sameValues(previous[i], values)) return previous[i];
     const cell = render(key, ...values);
@@ -41,4 +41,6 @@ export function updateCells(row, columns, read, render, previous = []) {
     else row.append(cell);
     return values;
   });
+  while (row.cells.length > columns.length) row.cells[row.cells.length - 1].remove();
+  return next;
 }

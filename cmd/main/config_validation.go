@@ -79,9 +79,8 @@ func validateHostEntries(hosts []hostsfile.Entry, location string) error {
 
 // validateHostNames rejects display names that would make two targets
 // indistinguishable: a name used twice, or a name equal to another entry's
-// host. A name is the target's identity in the UI and the key of the
-// display→address map (buildPingerOptions), so either would make one
-// target resolve to the other's address.
+// host. A name is the target's identity in the UI, so either collision would
+// make two rows visually ambiguous.
 func validateHostNames(doc hostsfile.Document) error {
 	all := append([]hostsfile.Entry(nil), doc.Hosts...)
 	for _, g := range doc.Groups {
