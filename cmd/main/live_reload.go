@@ -73,13 +73,11 @@ func (s *supervisor) reloadLive(cfg config, specs []targetSpec, groups []ui.Targ
 				reason = "pinger does not support live membership changes"
 				return nil
 			}
-			var addedTargets []*stats.TargetStats
-			var addedSpecs []targetSpec
-			for _, i := range added {
-				addedTargets = append(addedTargets, targets[i])
-				addedSpecs = append(addedSpecs, specs[i])
+			addedTargets := make([]*stats.TargetStats, len(added))
+			for j, i := range added {
+				addedTargets[j] = targets[i]
 			}
-			if err := registerTargets(dynamic, addedTargets, addedSpecs); err != nil {
+			if err := registerTargets(dynamic, addedTargets); err != nil {
 				return err
 			}
 		}

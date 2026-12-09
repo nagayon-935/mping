@@ -167,23 +167,12 @@ func resolverBindConfig(cfg config, specs []targetSpec) pinger.BindConfig {
 }
 
 // buildPingerOptions constructs the pinger.Options for one loop iteration,
-// including the address resolver. specs supplies an address lookup (keyed
-// by targetSpec.display(), the same string as stats.TargetStats.Host())
-// so --resolve-all entries resolve straight to their pinned IP and named
-// entries resolve to their configured host rather than their name.
-func buildPingerOptions(cfg config, resNetwork string, customResolver *net.Resolver, specs []targetSpec) pinger.Options {
-	pinned := make(map[string]string, len(specs))
-	for _, s := range specs {
-		if label, addr := s.display(), s.resolveAddr(); label != addr {
-			pinned[label] = addr
-		}
-	}
-
-	bind := checkerBindConfig(cfg, cfg.sourceAddr)
+// including the address resolver bound to bind. Each target supplies its
+// own resolution address via TargetStats.ResolveAddress (set by newTarget),
+// so --resolve-all entries resolve to their pinned IP and named entries
+// resolve to their configured host rather than their display name.
+func buildPingerOptions(cfg config, bind pinger.BindConfig, resNetwork string, customResolver *net.Resolver) pinger.Options {
 	resolve := func(ctx context.Context, _ string, address string) (*net.IPAddr, error) {
-		if ip, ok := pinned[address]; ok {
-			address = ip
-		}
 		resolver := net.DefaultResolver
 		// Preserve default resolution for unset DNS settings and nil test resolvers.
 		if customResolver != nil && cfg.dnsServer != "" {
@@ -192,9 +181,6 @@ func buildPingerOptions(cfg config, resNetwork string, customResolver *net.Resol
 		return pinger.ResolveUsableIPAddrContext(ctx, resolver, resNetwork, address, bind)
 	}
 	return pinger.Options{
-		ResolveIPAddr: func(network, address string) (*net.IPAddr, error) {
-			return resolve(context.Background(), network, address)
-		},
 		ResolveIPAddrContext: resolve,
 		Resolver:             customResolver,
 		AsnEnabled:           cfg.asnEnabled,

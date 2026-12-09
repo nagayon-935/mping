@@ -32,7 +32,7 @@ func TestIntegration_AutoAddressFamily(t *testing.T) {
 			if network != "ip" {
 				t.Fatalf("default family was fixed to %s", network)
 			}
-			opts := buildPingerOptions(cfg, network, nil, []targetSpec{{Host: host}})
+			opts := buildPingerOptions(cfg, checkerBindConfig(cfg, cfg.sourceAddr), network, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			addr, err := opts.ResolveIPAddrContext(ctx, "ip", host)

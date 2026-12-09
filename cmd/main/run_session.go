@@ -118,11 +118,8 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 	s.targets = buildTargetsForIteration(hosts, cfg)
 	bind := checkerBindConfig(cfg, env.bindIP)
 	customResolver := newCustomResolver(cfg.dnsServer, bind)
-	pingerFactory := func(targets []*stats.TargetStats, specs []targetSpec) func(size int) pingerController {
-		opts := buildPingerOptions(cfg, env.resNetwork, customResolver, specs)
-		opts.IDs = s.ids
-		return makePingerFactory(targets, opts, cfg, bind)
-	}
+	pingerOpts := buildPingerOptions(cfg, bind, env.resNetwork, customResolver)
+	pingerOpts.IDs = s.ids
 
 	ifaceMTU, mtuErr := getInterfaceMTU(cfg.ifaceName, env.bindIP, hosts[0].resolveAddr())
 	if mtuErr == nil {
@@ -131,15 +128,15 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 		}
 	}
 
-	makePinger := pingerFactory(s.targets, hosts)
+	makePinger := makePingerFactory(s.targets, pingerOpts, cfg, bind)
 	var deferred deferredPMTU
 	it.packetSize, it.preLogs, deferred = setupPMTU(makePinger, cfg, ifaceMTU, s.targets, s.errOut)
 	it.preLogs = append(it.preLogs, s.pendingWarnings...)
 	s.pendingWarnings = nil
 
 	it.sup = newSupervisor(supervisorConfig{
-		makePinger: func(size int, targets []*stats.TargetStats, specs []targetSpec) pingerController {
-			return pingerFactory(targets, specs)(size)
+		makePinger: func(size int, targets []*stats.TargetStats) pingerController {
+			return makePingerFactory(targets, pingerOpts, cfg, bind)(size)
 		},
 		specs:  hosts,
 		groups: s.groups, config: cfg,

@@ -12,7 +12,7 @@ import (
 // dynamicPinger supports changing membership and observing worker completion
 // without rebuilding the running pinger.
 type dynamicPinger interface {
-	AddTarget(*stats.TargetStats, string) error
+	AddTarget(*stats.TargetStats) error
 	RemoveTarget(*stats.TargetStats)
 	WorkerEvents() <-chan struct{}
 	WorkersFinished() bool
@@ -92,11 +92,10 @@ func (s *supervisor) livePinger() (dynamicPinger, bool) {
 	return p, ok
 }
 
-// registerTargets adds targets in order and rolls back earlier additions on
-// failure. specs is parallel to targets and supplies each resolution address.
-func registerTargets(p dynamicPinger, targets []*stats.TargetStats, specs []targetSpec) error {
+// registerTargets adds targets in order and rolls back earlier additions on failure.
+func registerTargets(p dynamicPinger, targets []*stats.TargetStats) error {
 	for i, t := range targets {
-		if err := p.AddTarget(t, specs[i].resolveAddr()); err != nil {
+		if err := p.AddTarget(t); err != nil {
 			for _, previous := range targets[:i] {
 				p.RemoveTarget(previous)
 			}
@@ -165,7 +164,7 @@ func (s *supervisor) addHost(host string) error {
 			if !ok {
 				return fmt.Errorf("pinger does not support live target changes")
 			}
-			if err := registerTargets(p, added, specs); err != nil {
+			if err := registerTargets(p, added); err != nil {
 				return err
 			}
 		}

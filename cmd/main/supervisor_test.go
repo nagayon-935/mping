@@ -257,7 +257,7 @@ func newCompletingPinger() *fakePinger {
 
 func TestSupervisorNotifiesEachCountCompletion(t *testing.T) {
 	var created []*fakePinger
-	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: func(int, []*stats.TargetStats, []targetSpec) pingerController {
+	sup := newSupervisor(supervisorConfig{countLimited: true, makePinger: func(int, []*stats.TargetStats) pingerController {
 		p := newCompletingPinger()
 		created = append(created, p)
 		return p

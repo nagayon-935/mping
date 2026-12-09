@@ -131,7 +131,7 @@ func TestReportBoundsArchiveAndKeepsExistingFiles(t *testing.T) {
 
 func TestReportsSerializeWithLiveEditsAndReset(t *testing.T) {
 	base := stats.NewTargetStats("base")
-	s := newSupervisor(supervisorConfig{targets: []*stats.TargetStats{base}, specs: []targetSpec{{Host: "base"}}, makePinger: func(int, []*stats.TargetStats, []targetSpec) pingerController { return newLiveFakePinger() }})
+	s := newSupervisor(supervisorConfig{targets: []*stats.TargetStats{base}, specs: []targetSpec{{Host: "base"}}, makePinger: func(int, []*stats.TargetStats) pingerController { return newLiveFakePinger() }})
 	s.Start()
 	t.Cleanup(s.Shutdown)
 	if err := s.startPinger(); err != nil {

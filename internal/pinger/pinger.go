@@ -115,19 +115,18 @@ type Pinger struct {
 	AsnEnabled      bool          // Enable ASN lookups
 	PtrEnabled      bool          // Enable PTR (reverse DNS) lookups
 
-	connV4           packetConnV4
-	connV6           packetConnV6
-	targetChans      map[int]chan reply
-	mapMu            sync.RWMutex
-	baseID           int
-	ids              *IDAllocator
-	dynamicMu        sync.Mutex // Serializes AddTarget and RemoveTarget.
-	workerStates     map[*stats.TargetStats]*targetWorker
-	workerEvents     chan struct{}
-	activeWorkers    int
-	nextWorkerID     int
-	interval         time.Duration
-	resolveAddresses map[*stats.TargetStats]string
+	connV4        packetConnV4
+	connV6        packetConnV6
+	targetChans   map[int]chan reply
+	mapMu         sync.RWMutex
+	baseID        int
+	ids           *IDAllocator
+	dynamicMu     sync.Mutex // Serializes AddTarget and RemoveTarget.
+	workerStates  map[*stats.TargetStats]*targetWorker
+	workerEvents  chan struct{}
+	activeWorkers int
+	nextWorkerID  int
+	interval      time.Duration
 
 	// probeTimeout mirrors the timeout passed to Start, kept so
 	// handleEchoReply's isPlausibleRTT sanity check has a timeout to
@@ -236,7 +235,6 @@ func NewPingerWithOptions(targets []*stats.TargetStats, opts Options) *Pinger {
 		ids:                opts.IDs,
 		workerStates:       make(map[*stats.TargetStats]*targetWorker),
 		workerEvents:       make(chan struct{}, 1),
-		resolveAddresses:   make(map[*stats.TargetStats]string),
 		targetChans:        make(map[int]chan reply),
 		asnCache:           make(map[string]ASNInfo),
 		asnOrgCache:        make(map[string]string),

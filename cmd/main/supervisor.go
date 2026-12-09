@@ -18,7 +18,7 @@ import (
 // one run() loop iteration. A fresh supervisor is created each time the main
 // loop re-enters on a full YAML reload.
 type supervisorConfig struct {
-	makePinger          func(size int, targets []*stats.TargetStats, specs []targetSpec) pingerController
+	makePinger          func(size int, targets []*stats.TargetStats) pingerController
 	specs               []targetSpec
 	groups              []ui.TargetGroup
 	config              config

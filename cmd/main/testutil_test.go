@@ -308,7 +308,7 @@ var _ dynamicPinger = (*liveFakePinger)(nil)
 func newLiveFakePinger() *liveFakePinger {
 	return &liveFakePinger{events: make(chan struct{}, 1), done: make(chan struct{})}
 }
-func (p *liveFakePinger) AddTarget(*stats.TargetStats, string) error {
+func (p *liveFakePinger) AddTarget(*stats.TargetStats) error {
 	if p.failAdd {
 		return errors.New("ID allocation failed")
 	}
@@ -326,8 +326,8 @@ func (s *supervisor) stateSnapshot() supervisorState {
 	return supervisorState(s.stateSnap.Load())
 }
 
-func fixedPinger(p pingerController) func(int, []*stats.TargetStats, []targetSpec) pingerController {
-	return func(int, []*stats.TargetStats, []targetSpec) pingerController { return p }
+func fixedPinger(p pingerController) func(int, []*stats.TargetStats) pingerController {
+	return func(int, []*stats.TargetStats) pingerController { return p }
 }
 
 // newStateTestSupervisor builds a supervisor whose pinger factory records
@@ -338,7 +338,7 @@ func newStateTestSupervisor(t *testing.T) (*supervisor, *[]*fakePinger) {
 	t.Helper()
 	var created []*fakePinger
 	sup := newSupervisor(supervisorConfig{
-		makePinger: func(int, []*stats.TargetStats, []targetSpec) pingerController {
+		makePinger: func(int, []*stats.TargetStats) pingerController {
 			fp := &fakePinger{}
 			created = append(created, fp)
 			return fp

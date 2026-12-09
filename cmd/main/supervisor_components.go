@@ -18,7 +18,7 @@ func (s *supervisor) onFlap(host, desc string) {
 // been joined. A failed Start is released here and leaves the state stopped.
 func (s *supervisor) startAll() error {
 	s.clearFinished()
-	next := s.cfg.makePinger(s.cfg.packetSize, s.cfg.targets, s.cfg.specs)
+	next := s.cfg.makePinger(s.cfg.packetSize, s.cfg.targets)
 	if err := next.Start(s.cfg.interval, s.cfg.timeout); err != nil {
 		next.Stop()
 		next.Wait()

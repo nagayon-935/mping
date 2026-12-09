@@ -104,7 +104,7 @@ func (p *Pinger) launchTarget(t *stats.TargetStats, id int) {
 
 // AddTarget/RemoveTarget are called by the supervisor command loop. Wait and
 // Stop run only after its final mutation, while the receiver keeps wg nonzero.
-func (p *Pinger) AddTarget(t *stats.TargetStats, address string) error {
+func (p *Pinger) AddTarget(t *stats.TargetStats) error {
 	p.dynamicMu.Lock()
 	defer p.dynamicMu.Unlock()
 	if p.stopped() {
@@ -120,9 +120,6 @@ func (p *Pinger) AddTarget(t *stats.TargetStats, address string) error {
 	if err != nil {
 		return err
 	}
-	p.mapMu.Lock()
-	p.resolveAddresses[t] = address
-	p.mapMu.Unlock()
 	p.launchTarget(t, id)
 	return nil
 }
@@ -145,7 +142,6 @@ func (p *Pinger) RemoveTarget(t *stats.TargetStats) {
 	<-w.done
 	p.mapMu.Lock()
 	delete(p.workerStates, t)
-	delete(p.resolveAddresses, t)
 	p.mapMu.Unlock()
 }
 
