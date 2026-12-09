@@ -75,6 +75,16 @@ func (s *uiSession) Submit(f func()) bool {
 	}
 }
 
+// submitOrLog enqueues f on the callback worker or logs queueFullLog when the
+// queue is full or stopped.
+func (s *uiSession) submitOrLog(vs *viewState, f func()) bool {
+	if s.Submit(f) {
+		return true
+	}
+	vs.appendLog(queueFullLog)
+	return false
+}
+
 func (s *uiSession) runCallbacks() {
 	for {
 		select {

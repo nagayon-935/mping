@@ -117,7 +117,7 @@ func Run(opts RunOptions) error {
 	t := newTUI(opts)
 	t.session = newUISession()
 	defer func() { t.session.Stop(); t.session.Wait() }()
-	wireHostInput(t.app, t.table, t.pages, t.addHostInput, t.vs, t.session, opts.OnAddHost)
+	t.wireHostInput()
 	t.buildLayout()
 	t.buildDialogs()
 	input := newInputHandler(t.inputDeps())

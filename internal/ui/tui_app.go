@@ -38,7 +38,7 @@ type tui struct {
 	deleteConfirmation *deleteDialog
 	webAccess          *webAccessDialog
 	help               *helpDialog
-	reportReturnFocus  tview.Primitive
+	dialogs            []overlayDialog
 }
 
 // newTUI builds the widgets and the table renderer.
@@ -100,7 +100,6 @@ func (t *tui) buildLayout() {
 	t.root = tview.NewPages().AddPage("main", t.controls.view(), true, true)
 	t.details = newHostDetails(t.opts)
 	t.root.AddPage("details", t.details.pane, true, false)
-	t.reportReturnFocus = t.table
 	t.tr.afterUpdate = func() {
 		if t.details.open && !t.details.refresh(t.targets) {
 			t.closeDetails()
@@ -111,27 +110,22 @@ func (t *tui) buildLayout() {
 
 // buildDialogs creates the overlay dialogs.
 func (t *tui) buildDialogs() {
-	t.reportDialog = newSaveDialog(t.app, t.root, t.session, t.opts.OnSaveReport, func() {
-		if t.details.open {
-			t.root.SwitchToPage("details")
-			t.app.SetFocus(t.details.text)
-		} else {
-			t.root.SwitchToPage("main")
-			t.app.SetFocus(t.reportReturnFocus)
-		}
-	}, t.notifyResult)
+	t.reportDialog = newSaveDialog(t.app, t.root, t.session, t.opts.OnSaveReport, t.restoreFocus, t.notifyResult)
 	t.deleteConfirmation = newDeleteDialog(t.app, t.root, t.confirmDelete, t.restoreFocus)
 	t.deleteConfirmation.quit = func() { t.session.Stop(); t.app.Stop() }
-	t.help = &helpDialog{app: t.app, root: t.root, restore: t.restoreFocus}
+	t.help = newHelpDialog(t.app, t.root, t.restoreFocus)
 	t.webAccess = newWebAccessDialog(t.app, t.root, t.opts.WebControlURL, t.session.copyClipboard, t.restoreFocus)
+	t.dialogs = []overlayDialog{t.deleteConfirmation, t.reportDialog, t.webAccess, t.help}
 }
 
 // dialogOpen reports whether a dialog is showing.
 func (t *tui) dialogOpen() bool {
-	return (t.reportDialog != nil && t.reportDialog.open) ||
-		(t.deleteConfirmation != nil && t.deleteConfirmation.open) ||
-		(t.webAccess != nil && t.webAccess.open) ||
-		(t.help != nil && t.help.open)
+	for _, d := range t.dialogs {
+		if d.isOpen() {
+			return true
+		}
+	}
+	return false
 }
 
 // closeDetails leaves the host details page, unless a dialog is still
@@ -173,21 +167,29 @@ func (t *tui) notifyResult(message string, failed bool) {
 	}
 }
 
-// restoreFocus returns focus after a dialog closes, falling back to the
-// table when the details page it came from has closed meanwhile.
+// restoreFocus returns focus after a dialog closes, ensuring the active
+// underlying page is visible and falling back to the table when the details
+// page it came from has closed meanwhile.
 func (t *tui) restoreFocus(focus tview.Primitive) {
-	if !t.details.open && (focus == t.details.text || focus == t.details.graph) {
-		t.root.SwitchToPage("main")
-		t.app.SetFocus(t.table)
-	} else {
+	if t.details.open {
+		t.root.SwitchToPage("details")
+		if focus != t.details.text && focus != t.details.graph {
+			focus = t.details.text
+		}
 		t.app.SetFocus(focus)
+		return
 	}
+	t.root.SwitchToPage("main")
+	if focus == nil || focus == t.details.text || focus == t.details.graph {
+		focus = t.table
+	}
+	t.app.SetFocus(focus)
 }
 
 // confirmDelete runs the confirmed deletion on the session worker and
 // reports the result back on the UI goroutine.
 func (t *tui) confirmDelete(id uint64, host string) {
-	if !t.session.Submit(func() {
+	t.session.submitOrLog(t.vs, func() {
 		err := t.opts.OnDeleteTarget(id)
 		t.session.Post(func() {
 			if err != nil {
@@ -200,9 +202,7 @@ func (t *tui) confirmDelete(id uint64, host string) {
 				t.deleteConfirmation.show(t.targets[0], true)
 			}
 		})
-	}) {
-		t.vs.appendLog(queueFullLog)
-	}
+	})
 }
 
 // deleteSelected asks to confirm deleting the selected target (or the one
@@ -253,15 +253,10 @@ func (t *tui) inputDeps() inputHandlerDeps {
 // handleKey routes a key to the open dialog, the global shortcuts, the
 // details page, the pane controls and finally the main input handler.
 func (t *tui) handleKey(event *tcell.EventKey, input func(*tcell.EventKey) *tcell.EventKey) *tcell.EventKey {
-	switch {
-	case t.deleteConfirmation.open:
-		return t.deleteConfirmation.handle(event)
-	case t.reportDialog.open:
-		return t.reportDialog.handle(event)
-	case t.webAccess.open:
-		return t.webAccess.handle(event)
-	case t.help.open:
-		return t.help.handle(event)
+	for _, d := range t.dialogs {
+		if d.isOpen() {
+			return d.handle(event)
+		}
 	}
 	typing := t.app.GetFocus() == t.addHostInput
 	if event.Rune() == '?' && !typing {
@@ -276,8 +271,6 @@ func (t *tui) handleKey(event *tcell.EventKey, input func(*tcell.EventKey) *tcel
 		id := uint64(0)
 		if t.details.open {
 			id = t.details.targetID
-		} else {
-			t.reportReturnFocus = t.app.GetFocus()
 		}
 		t.reportDialog.show(id)
 		return nil

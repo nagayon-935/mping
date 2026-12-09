@@ -11,25 +11,66 @@ import (
 	"github.com/rivo/tview"
 )
 
+// overlayDialog is a modal or full-screen page shown over the active TUI view.
+type overlayDialog interface {
+	isOpen() bool
+	handle(*tcell.EventKey) *tcell.EventKey
+}
+
+// dialogFrame manages page attachment, open state, and focus restoration shared
+// by all TUI overlay dialogs.
+type dialogFrame struct {
+	app     *tview.Application
+	root    *tview.Pages
+	page    string
+	restore func(tview.Primitive)
+	focus   tview.Primitive
+	open    bool
+}
+
+func (d *dialogFrame) isOpen() bool {
+	return d != nil && d.open
+}
+
+func (d *dialogFrame) present(content, focusTarget tview.Primitive, hideUnderlying bool) {
+	d.focus = d.app.GetFocus()
+	d.open = true
+	d.root.AddPage(d.page, content, true, true)
+	if hideUnderlying {
+		d.root.SwitchToPage(d.page)
+	}
+	d.app.SetFocus(focusTarget)
+}
+
+func (d *dialogFrame) dismiss() {
+	d.open = false
+	d.root.RemovePage(d.page)
+	if d.restore != nil {
+		d.restore(d.focus)
+	}
+}
+
 // saveDialog is owned by the UI loop. The session worker performs capture
 // and file I/O, then delivers its result through the UI mailbox.
 type saveDialog struct {
-	app           *tview.Application
-	root          *tview.Pages
+	dialogFrame
 	session       *uiSession
 	save          func(string, string, uint64) error
-	restore       func()
 	notify        func(string, bool)
 	form          *tview.Form
 	path          *tview.InputField
 	status        *tview.TextView
 	formatPreview *tview.TextView
-	open          bool
 	selectedID    uint64
 }
 
-func newSaveDialog(app *tview.Application, root *tview.Pages, session *uiSession, save func(string, string, uint64) error, restore func(), notify func(string, bool)) *saveDialog {
-	return &saveDialog{app: app, root: root, session: session, save: save, restore: restore, notify: notify}
+func newSaveDialog(app *tview.Application, root *tview.Pages, session *uiSession, save func(string, string, uint64) error, restore func(tview.Primitive), notify func(string, bool)) *saveDialog {
+	return &saveDialog{
+		dialogFrame: dialogFrame{app: app, root: root, page: "saveReport", restore: restore},
+		session:     session,
+		save:        save,
+		notify:      notify,
+	}
 }
 
 func (d *saveDialog) show(selectedID uint64) {
@@ -37,7 +78,6 @@ func (d *saveDialog) show(selectedID uint64) {
 		return
 	}
 	d.selectedID = selectedID
-	d.open = true
 	d.status = tview.NewTextView().SetText("Enter: Save | Tab: Move focus | Esc: Cancel\nExisting files are preserved").SetTextColor(tcell.ColorWhite)
 	d.status.SetBackgroundColor(tcell.ColorBlack)
 	d.formatPreview = tview.NewTextView().SetTextColor(tcell.ColorWhite).SetWrap(false)
@@ -63,8 +103,7 @@ func (d *saveDialog) show(selectedID uint64) {
 	content.SetBackgroundColor(tcell.ColorBlack)
 	content.SetBorder(true).SetBorderPadding(1, 1, 2, 2).SetTitle(title).SetTitleColor(tcell.ColorWhite).SetBorderColor(tcell.ColorWhite)
 	pane := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(content, 0, 1, true).AddItem(d.status, 2, 0, false)
-	d.root.AddPage("saveReport", pane, true, true).SwitchToPage("saveReport")
-	d.app.SetFocus(d.path)
+	d.present(pane, d.path, true)
 }
 
 // configurePathField keeps the format preview and focus styling in sync with the input.
@@ -94,9 +133,7 @@ func (d *saveDialog) configurePathField() {
 }
 
 func (d *saveDialog) close() {
-	d.open = false
-	d.root.RemovePage("saveReport")
-	d.restore()
+	d.dismiss()
 }
 
 func (d *saveDialog) submit() {
@@ -152,17 +189,17 @@ func (d *saveDialog) handle(event *tcell.EventKey) *tcell.EventKey {
 // deleteDialog freezes the identity shown to the user. Refreshes may change
 // the table selection, but confirmation always refers to this same target.
 type deleteDialog struct {
-	app     *tview.Application
-	root    *tview.Pages
-	open    bool
+	dialogFrame
 	last    bool
 	quit    func()
 	confirm func(uint64, string)
-	restore func(tview.Primitive)
 }
 
 func newDeleteDialog(app *tview.Application, root *tview.Pages, confirm func(uint64, string), restore func(tview.Primitive)) *deleteDialog {
-	return &deleteDialog{app: app, root: root, confirm: confirm, restore: restore}
+	return &deleteDialog{
+		dialogFrame: dialogFrame{app: app, root: root, page: "deleteConfirm", restore: restore},
+		confirm:     confirm,
+	}
 }
 
 func (d *deleteDialog) show(target *stats.TargetStats, last bool) {
@@ -171,7 +208,6 @@ func (d *deleteDialog) show(target *stats.TargetStats, last bool) {
 	}
 	v := target.GetViewWindow(0)
 	id, host := v.ID, v.Host
-	focus := d.app.GetFocus()
 	ip := v.IP
 	if ip == "" {
 		ip = "未解決"
@@ -183,21 +219,17 @@ func (d *deleteDialog) show(target *stats.TargetStats, last bool) {
 		message = fmt.Sprintf("最後のホストです。\n\nホスト: %s\nIP: %s\n\n終了するには q キーを押してください。\n\nEsc / Enter: 測定画面へ戻る", tview.Escape(host), tview.Escape(ip))
 		buttons = []string{"戻る"}
 	}
-	d.open = true
 	modal := newStyledModal(" ホスト削除 ", message, buttons, func(index int, label string) {
 		if !d.open {
 			return
 		}
-		d.open = false
-		d.root.RemovePage("deleteConfirm")
-		d.restore(focus)
+		d.dismiss()
 		if !last && index == 1 {
 			d.confirm(id, host)
 		}
 	})
 	// Keep the underlying page visible and refreshing while the dialog is open.
-	d.root.AddPage("deleteConfirm", modal, true, true)
-	d.app.SetFocus(modal)
+	d.present(modal, modal, false)
 }
 
 func (d *deleteDialog) handle(event *tcell.EventKey) *tcell.EventKey {
@@ -212,25 +244,24 @@ func (d *deleteDialog) handle(event *tcell.EventKey) *tcell.EventKey {
 // webAccessDialog shows the control URL only on explicit request, independently
 // of Log retention.
 type webAccessDialog struct {
-	app     *tview.Application
-	root    *tview.Pages
-	url     string
-	copy    func(string)
-	restore func(tview.Primitive)
-	modal   *tview.Modal
-	open    bool
+	dialogFrame
+	url   string
+	copy  func(string)
+	modal *tview.Modal
 }
 
 func newWebAccessDialog(app *tview.Application, root *tview.Pages, url string, copy func(string), restore func(tview.Primitive)) *webAccessDialog {
-	return &webAccessDialog{app: app, root: root, url: url, copy: copy, restore: restore}
+	return &webAccessDialog{
+		dialogFrame: dialogFrame{app: app, root: root, page: "webAccess", restore: restore},
+		url:         url,
+		copy:        copy,
+	}
 }
 
 func (d *webAccessDialog) show() {
 	if d.open || d.url == "" {
 		return
 	}
-	d.open = true
-	focus := d.app.GetFocus()
 	message := "Open this URL to enable browser controls:\n\n" + tview.Escape(d.url) + "\n\nEnter: Copy URL | Tab: Select | Esc: Close"
 	d.modal = newStyledModal(" Web UI access ", message, []string{"Copy URL", "Close"}, func(index int, _ string) {
 		if index == 0 {
@@ -238,12 +269,9 @@ func (d *webAccessDialog) show() {
 			d.modal.SetText(message + "\n\nCopy requested. If blocked by your terminal, select the URL above.")
 			return
 		}
-		d.open = false
-		d.root.RemovePage("webAccess")
-		d.restore(focus)
+		d.dismiss()
 	})
-	d.root.AddPage("webAccess", d.modal, true, true)
-	d.app.SetFocus(d.modal)
+	d.present(d.modal, d.modal, false)
 }
 
 func (d *webAccessDialog) handle(event *tcell.EventKey) *tcell.EventKey {
@@ -271,11 +299,13 @@ q           Quit
 Ctrl+C      Quit`
 
 type helpDialog struct {
-	app     *tview.Application
-	root    *tview.Pages
-	restore func(tview.Primitive)
-	focus   tview.Primitive
-	open    bool
+	dialogFrame
+}
+
+func newHelpDialog(app *tview.Application, root *tview.Pages, restore func(tview.Primitive)) *helpDialog {
+	return &helpDialog{
+		dialogFrame: dialogFrame{app: app, root: root, page: "keyHelp", restore: restore},
+	}
 }
 
 type helpBox struct {
@@ -295,8 +325,6 @@ func (b *helpBox) SetRect(x, y, width, height int) {
 }
 
 func (d *helpDialog) show() {
-	d.focus = d.app.GetFocus()
-	d.open = true
 	help := tview.NewTextView().SetText(keyHelpText).SetWordWrap(true)
 	help.SetBackgroundColor(tcell.ColorBlack)
 	help.SetTitle(" Keyboard help ")
@@ -306,15 +334,12 @@ func (d *helpDialog) show() {
 		box.height++
 	}
 	// Leave the previous page visible around the scrollable help.
-	d.root.AddPage("keyHelp", box, true, true)
-	d.app.SetFocus(help)
+	d.present(box, help, false)
 }
 
 func (d *helpDialog) handle(event *tcell.EventKey) *tcell.EventKey {
 	if event.Key() == tcell.KeyEscape || event.Rune() == '?' {
-		d.open = false
-		d.root.RemovePage("keyHelp")
-		d.restore(d.focus)
+		d.dismiss()
 		return nil
 	}
 	return event

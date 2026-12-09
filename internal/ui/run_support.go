@@ -45,31 +45,25 @@ func refreshTickInterval(interval time.Duration) time.Duration {
 // wireHostInput sets the Enter/Escape behavior for the add-host field:
 // Enter invokes the callback for a non-empty host and logs any error;
 // Escape clears the field. Both return focus to the footer and table.
-func wireHostInput(
-	app *tview.Application, table *tview.Table, pages *tview.Pages,
-	input *tview.InputField, vs *viewState, session *uiSession,
-	onAddHost func(host string) error,
-) {
-	input.SetDoneFunc(func(key tcell.Key) {
+func (t *tui) wireHostInput() {
+	t.addHostInput.SetDoneFunc(func(key tcell.Key) {
 		if key == tcell.KeyEnter {
-			host := strings.TrimSpace(input.GetText())
-			input.SetText("")
-			if host != "" && onAddHost != nil {
-				if !session.Submit(func() {
-					if err := onAddHost(host); err != nil {
-						session.Post(func() {
-							vs.appendLog(fmt.Sprintf("[red][%s] Add host error: %v[-]", time.Now().Format(logTimeLayout), err))
+			host := strings.TrimSpace(t.addHostInput.GetText())
+			t.addHostInput.SetText("")
+			if host != "" && t.opts.OnAddHost != nil {
+				t.session.submitOrLog(t.vs, func() {
+					if err := t.opts.OnAddHost(host); err != nil {
+						t.session.Post(func() {
+							t.vs.appendLog(fmt.Sprintf("[red][%s] Add host error: %v[-]", time.Now().Format(logTimeLayout), err))
 						})
 					}
-				}) {
-					vs.appendLog(queueFullLog)
-				}
+				})
 			}
 		} else if key == tcell.KeyEscape {
-			input.SetText("")
+			t.addHostInput.SetText("")
 		}
-		pages.SwitchToPage("footer")
-		app.SetFocus(table)
+		t.pages.SwitchToPage("footer")
+		t.app.SetFocus(t.table)
 	})
 }
 

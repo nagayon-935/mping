@@ -133,11 +133,7 @@ func (h *inputHandler) showState() {
 }
 
 func (h *inputHandler) submit(f func()) bool {
-	if h.session.Submit(f) {
-		return true
-	}
-	h.vs.appendLog(queueFullLog)
-	return false
+	return h.session.submitOrLog(h.vs, f)
 }
 
 // stop ('s') stops measuring; only from running.

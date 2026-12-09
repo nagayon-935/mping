@@ -36,7 +36,7 @@ func TestKeyboardHelpFitsContentAndScreen(t *testing.T) {
 			screen.SetSize(tt.width, tt.height)
 			app := tview.NewApplication()
 			root := tview.NewPages()
-			dialog := helpDialog{app: app, root: root}
+			dialog := newHelpDialog(app, root, nil)
 			dialog.show()
 			root.SetRect(0, 0, tt.width, tt.height)
 			root.Draw(screen)
