@@ -29,9 +29,7 @@ type column struct {
 	// value across all targets (SRC/DST, DNS, ASN, PTR), rather than staying
 	// fixed at base.
 	dynamic bool
-	// fixed uses base as the reference width even when the value changes.
-	fixed  bool
-	render func(ctx columnRowContext) string
+	render  func(ctx columnRowContext) string
 	// color returns a cell color override for the given row and its already
 	// -rendered text; ok=false means "no override, keep the row's default
 	// color".
@@ -59,7 +57,7 @@ type column struct {
 // affectsLayout reports whether the column's text is used to choose a
 // width, hide an empty column, or display a shared setting in the pane title.
 func (c column) affectsLayout() bool {
-	return (c.dynamic && !c.fixed) || c.hideWhenEmpty || c.setting
+	return c.dynamic || c.hideWhenEmpty || c.setting
 }
 
 // columnOptions says which optional columns exist and which columns the user
@@ -172,33 +170,33 @@ func mainTableColumns(o columnOptions) []column {
 	}
 	cols = append(cols,
 		column{
-			name: "RCV", align: tview.AlignRight, base: 6, fixed: true, hideRank: rankRecv,
+			name: "RCV", align: tview.AlignRight, base: 6, hideRank: rankRecv,
 			render: func(ctx columnRowContext) string { return fmt.Sprintf("%d", ctx.view.Recv) },
 		},
 		column{
-			name: "LOST", align: tview.AlignRight, base: 6, fixed: true, hideRank: rankLost,
+			name: "LOST", align: tview.AlignRight, base: 6, hideRank: rankLost,
 			render: func(ctx columnRowContext) string { return fmt.Sprintf("%d", ctx.view.Loss) },
 		},
 		column{
-			name: "LOSS%", align: tview.AlignRight, base: 6, fixed: true, bold: true,
+			name: "LOSS%", align: tview.AlignRight, base: 6, bold: true,
 			render: func(ctx columnRowContext) string { return fmt.Sprintf("%.1f%%", ctx.lossRate) },
 			color: func(ctx columnRowContext, text string) (tcell.Color, bool) {
 				return levelColor(ctx.view.Levels.Loss), true
 			},
 		},
 		column{
-			name: "RTT", align: tview.AlignRight, base: fixedMsWidth, fixed: true,
+			name: "RTT", align: tview.AlignRight, base: fixedMsWidth,
 			render: func(ctx columnRowContext) string { return formatFixedMs(ctx.view.LastRTT) },
 			color: func(ctx columnRowContext, text string) (tcell.Color, bool) {
 				return levelColor(ctx.view.Levels.LastRTT), true
 			},
 		},
 		column{
-			name: "AVG", align: tview.AlignRight, base: fixedMsWidth, fixed: true, hideRank: rankAvg,
+			name: "AVG", align: tview.AlignRight, base: fixedMsWidth, hideRank: rankAvg,
 			render: func(ctx columnRowContext) string { return formatFixedMs(ctx.view.AvgRTT) },
 		},
 		column{
-			name: "JIT", align: tview.AlignRight, base: fixedMsWidth, fixed: true,
+			name: "JIT", align: tview.AlignRight, base: fixedMsWidth,
 			render: func(ctx columnRowContext) string { return formatFixedMs(ctx.view.Jitter) },
 			color: func(ctx columnRowContext, text string) (tcell.Color, bool) {
 				return levelColor(ctx.view.Levels.Jitter), true
@@ -207,7 +205,7 @@ func mainTableColumns(o columnOptions) []column {
 	)
 	if o.SparkPoints > 0 {
 		cols = append(cols, column{
-			name: sparkColumnName, align: tview.AlignLeft, base: sparkWidth, fixed: true, hideRank: rankSpark,
+			name: sparkColumnName, align: tview.AlignLeft, base: sparkWidth, hideRank: rankSpark,
 			// The layout reserves sparkWidth; the cell then draws the
 			// trend across the column's full width.
 			render: func(ctx columnRowContext) string {
@@ -223,12 +221,12 @@ func mainTableColumns(o columnOptions) []column {
 	}
 	cols = append(cols,
 		column{
-			name: "SIZE", align: tview.AlignRight, base: 6, fixed: true,
+			name: "SIZE", align: tview.AlignRight, base: 6,
 			hideRank: explicitRank(o.SizeExplicit, rankSizeExplicit, rankSize), setting: true,
 			render: func(ctx columnRowContext) string { return fmt.Sprintf("%d", ctx.packetSize) },
 		},
 		column{
-			name: mtuColumnName(o.MTU), align: tview.AlignRight, base: 6, fixed: true,
+			name: mtuColumnName(o.MTU), align: tview.AlignRight, base: 6,
 			hideRank: explicitRank(o.MTU, rankMTUExplicit, rankMTU), setting: !o.MTU,
 			render: func(ctx columnRowContext) string {
 				if o.MTU {
@@ -238,11 +236,11 @@ func mainTableColumns(o columnOptions) []column {
 			},
 		},
 		column{
-			name: "TTL", align: tview.AlignRight, base: 3, fixed: true, hideRank: rankTTL,
+			name: "TTL", align: tview.AlignRight, base: 3, hideRank: rankTTL,
 			render: func(ctx columnRowContext) string { return intOrDash(ctx.view.LastTTL) },
 		},
 		column{
-			name: "ERR", align: tview.AlignLeft, base: 20, fixed: true, hideRank: rankErr,
+			name: "ERR", align: tview.AlignLeft, base: 20, hideRank: rankErr,
 			render: func(ctx columnRowContext) string { return formatTableError(ctx.view.LastError) },
 			color: func(ctx columnRowContext, text string) (tcell.Color, bool) {
 				if text == "-" {

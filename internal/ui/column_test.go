@@ -96,7 +96,7 @@ func TestRenderRowTexts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := columnRowContext{view: tt.view, sourceIP: "10.0.0.2", packetSize: 56, lossRate: calcLossRate(tt.view)}
+			ctx := columnRowContext{view: tt.view, sourceIP: "10.0.0.2", packetSize: 56, lossRate: stats.LossRatio(tt.view.Recv, tt.view.Loss)}
 			texts := renderRowTexts(mainTableColumns(columnOptions{DNS: tt.dns, ASN: tt.asn, PTR: tt.ptr}), ctx)
 			if len(texts) != tt.wantLen {
 				t.Fatalf("texts len = %d, want %d", len(texts), tt.wantLen)
@@ -179,7 +179,7 @@ func TestDSTBeforeTheNameResolves(t *testing.T) {
 func TestRenderErrorCell(t *testing.T) {
 	cols := mainTableColumns(columnOptions{})
 	errCol := cols[columnIndex(cols, "ERR")]
-	if errCol.base != 20 || !errCol.fixed || errCol.hideWhenEmpty {
+	if errCol.base != 20 || errCol.dynamic || errCol.hideWhenEmpty {
 		t.Fatalf("ERR must have a fixed 20-cell reference width and show empty values: %+v", errCol)
 	}
 	for _, tt := range []struct {

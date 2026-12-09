@@ -67,7 +67,6 @@ func newTUI(opts RunOptions) *tui {
 	t.tr = newTableRenderer(t.targets, opts.sources(), opts.PacketSize, opts.columnOptions(), opts.Groups,
 		t.table, t.tablePane, opts.InitialLogs, t.vs)
 	t.tr.sidePanes = t.sidePanes
-	t.tr.selectionEnabled = true
 	if opts.TargetSource != nil {
 		t.tr.beforeUpdate = t.pullTargets
 	}

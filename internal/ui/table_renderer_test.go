@@ -158,7 +158,6 @@ func TestTableRendererUpdate_TallPaneRendersAllVisibleRows(t *testing.T) {
 	tablePane := newTablePane(table)
 	vs := newViewState(newLogView())
 	tr := newTableRenderer(targets, sourceIPs{v4: "10.0.0.1"}, 56, columnOptions{}, nil, table, tablePane, nil, vs)
-	tr.selectionEnabled = true
 
 	graph := newGraphPane(targets, time.Second)
 	header := newHeader(time.Second)
@@ -260,7 +259,6 @@ func TestTableRendererGroupedScrollDrawsLatestSparkline(t *testing.T) {
 
 	targets[0].IncSent()
 	targets[0].OnFailure("Timeout")
-	tr.selectionEnabled = true
 	tr.selectedID = targets[0].ID()
 	tr.scrollToSelection = true
 	tr.update()

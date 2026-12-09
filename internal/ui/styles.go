@@ -39,10 +39,6 @@ func levelTag(level stats.Level) string {
 
 const levelStopped stats.Level = "stopped"
 
-func rttColorTag(level stats.Level) string {
-	return levelTag(level)
-}
-
 func statusColorTag(status string) string {
 	return levelTag(stats.PortStatusLevel(status))
 }

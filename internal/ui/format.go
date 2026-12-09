@@ -27,10 +27,6 @@ func formatFixedMs(d time.Duration) string {
 	return fmt.Sprintf("%.2fms", float64(d.Microseconds())/1000.0)
 }
 
-func calcLossRate(view stats.TargetView) float64 {
-	return stats.LossRatio(view.Recv, view.Loss)
-}
-
 // timeAgoColW fits elapsed times up to "99h59m59s ago" with box padding;
 // anything longer is ellipsized rather than widening the column for every row.
 const timeAgoColW = len(" 99h59m59s ago ")

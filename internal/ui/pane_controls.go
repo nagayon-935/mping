@@ -54,10 +54,11 @@ type paneControls struct {
 	onTableResize func()
 	panes         []*paneControl
 	maximized     *paneControl
-	// graph and log get special treatment in fit: the Log keeps a fixed
+	// ping, graph and log get special treatment in fit: the Log keeps a fixed
 	// height, the open graph takes the spare rows left after the Ping
 	// Monitor holds pingMonitorHosts hosts, and the Log grows into spare
 	// rows only while the graph is folded.
+	ping  *paneControl
 	graph *paneControl
 	log   *paneControl
 }
@@ -76,7 +77,7 @@ func newPaneControls(app *tview.Application, layout *tview.Flex, header *tview.T
 		return pane
 	}
 	// One line per table row (header included) inside the pane's border.
-	add("Ping Monitor", tablePane, table, 3, tcell.ColorWhite, func(color tcell.Color) { tablePane.SetBorderColor(color) },
+	c.ping = add("Ping Monitor", tablePane, table, 3, tcell.ColorWhite, func(color tcell.Color) { tablePane.SetBorderColor(color) },
 		func(int) int { return max(tableRows(), 1) + 2 })
 	active := 0
 	for _, pane := range monitors {
@@ -130,15 +131,9 @@ func (c *paneControls) syncTableRect(width, paneHeight int) {
 // the charts are folded the Log grows into them instead. A maximized pane
 // keeps the whole area.
 func (c *paneControls) fit(width, height int) {
-	for _, pane := range c.panes {
-		if pane.titleFn != nil && pane.folded {
-			if text := stubText(pane.titleFn()); pane.stub.GetText(false) != text {
-				pane.stub.SetText(text)
-			}
-		}
-	}
+	c.refreshFoldedStubs()
 	if c.maximized != nil {
-		if len(c.panes) > 0 && c.maximized == c.panes[0] {
+		if c.maximized == c.ping {
 			c.syncTableRect(width, max(height-headerHeight-footerHeight, 0))
 		}
 		return
@@ -161,56 +156,12 @@ func (c *paneControls) fit(width, height int) {
 		logBase = min(logLines+2, max(avail, 0))
 		avail -= logBase
 	}
-	computeSizes := func() ([]int, int) {
-		logSize := logBase
-		demands := make([]paneDemand, len(others))
-		for i, pane := range others {
-			desired := pane.desired(width)
-			if pane == c.graph {
-				// The graphs only ask for one row of charts here: they take
-				// the spare rows afterwards, so every host row fits first.
-				desired = min(desired, graphMinPaneHeight)
-			}
-			demands[i] = paneDemand{weight: pane.weight, desired: desired}
-		}
-		sizes, spare := fitHeights(avail, demands)
-		// While the RTT charts are open the spare rows go to them and the
-		// Ping Monitor; the Log grows to its content only when they are
-		// folded.
-		graphOpen := slices.Index(others, c.graph) >= 0
-		if logOpen && !graphOpen {
-			grow := min(spare, max(c.log.desired(width)-logSize, 0))
-			logSize += grow
-			spare -= grow
-		}
-		if i := slices.Index(others, c.graph); i >= 0 && spare > 0 {
-			// The Ping Monitor first grows to hold pingMonitorHosts hosts
-			// (blank rows below fewer hosts), then the open graphs take the
-			// rest; the Log stays at its base height.
-			if len(c.panes) > 0 && others[0] == c.panes[0] {
-				grow := min(spare, max(pingMonitorHeight-sizes[0], 0))
-				sizes[0] += grow
-				spare -= grow
-			}
-			sizes[i] += spare
-			spare = 0
-		}
-		if spare > 0 {
-			switch {
-			case logOpen:
-				logSize += spare
-			case len(others) > 0:
-				sizes[len(others)-1] += spare
-			}
-		}
-		return sizes, logSize
-	}
-	sizes, logSize := computeSizes()
-	if len(others) > 0 && len(c.panes) > 0 && others[0] == c.panes[0] {
-		desiredBefore := c.panes[0].desired(width)
+	sizes, logSize := c.computeSizes(width, avail, others, logOpen, logBase)
+	if len(others) > 0 && others[0] == c.ping {
+		desiredBefore := c.ping.desired(width)
 		c.syncTableRect(width, sizes[0])
-		if c.panes[0].desired(width) != desiredBefore {
-			sizes, logSize = computeSizes()
+		if c.ping.desired(width) != desiredBefore {
+			sizes, logSize = c.computeSizes(width, avail, others, logOpen, logBase)
 			c.syncTableRect(width, sizes[0])
 		}
 	}
@@ -220,6 +171,61 @@ func (c *paneControls) fit(width, height int) {
 	if logOpen {
 		c.layout.ResizeItem(c.log.content, logSize, 0)
 	}
+}
+
+func (c *paneControls) refreshFoldedStubs() {
+	for _, pane := range c.panes {
+		if pane.titleFn != nil && pane.folded {
+			if text := stubText(pane.titleFn()); pane.stub.GetText(false) != text {
+				pane.stub.SetText(text)
+			}
+		}
+	}
+}
+
+func (c *paneControls) computeSizes(width, avail int, others []*paneControl, logOpen bool, logBase int) ([]int, int) {
+	logSize := logBase
+	demands := make([]paneDemand, len(others))
+	for i, pane := range others {
+		desired := pane.desired(width)
+		if pane == c.graph {
+			// The graphs only ask for one row of charts here: they take
+			// the spare rows afterwards, so every host row fits first.
+			desired = min(desired, graphMinPaneHeight)
+		}
+		demands[i] = paneDemand{weight: pane.weight, desired: desired}
+	}
+	sizes, spare := fitHeights(avail, demands)
+	// While the RTT charts are open the spare rows go to them and the
+	// Ping Monitor; the Log grows to its content only when they are
+	// folded.
+	graphOpen := slices.Index(others, c.graph) >= 0
+	if logOpen && !graphOpen {
+		grow := min(spare, max(c.log.desired(width)-logSize, 0))
+		logSize += grow
+		spare -= grow
+	}
+	if i := slices.Index(others, c.graph); i >= 0 && spare > 0 {
+		// The Ping Monitor first grows to hold pingMonitorHosts hosts
+		// (blank rows below fewer hosts), then the open graphs take the
+		// rest; the Log stays at its base height.
+		if len(others) > 0 && others[0] == c.ping {
+			grow := min(spare, max(pingMonitorHeight-sizes[0], 0))
+			sizes[0] += grow
+			spare -= grow
+		}
+		sizes[i] += spare
+		spare = 0
+	}
+	if spare > 0 {
+		switch {
+		case logOpen:
+			logSize += spare
+		case len(others) > 0:
+			sizes[len(others)-1] += spare
+		}
+	}
+	return sizes, logSize
 }
 
 // logContentLines is the Log's wrapped line count without the empty line
