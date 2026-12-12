@@ -359,6 +359,25 @@ func (m *MTRStats) Reset() {
 	m.lastErr = ""
 }
 
+// ResetCounters clears per-hop probe counters, the flap history and the last
+// error but keeps the discovered route: hop count, responder addresses and
+// annotations.
+func (m *MTRStats) ResetCounters() {
+	defer bumpGeneration()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, h := range m.hops {
+		m.hops[i] = &hopStats{
+			TTL: h.TTL, IP: h.IP, routeIP: h.routeIP,
+			ASN: h.ASN, Country: h.Country, Org: h.Org, PTR: h.PTR,
+		}
+	}
+	m.flapCount = 0
+	m.lastFlapAt = time.Time{}
+	m.lastFlapDesc = ""
+	m.lastErr = ""
+}
+
 // hopAt returns the hopStats for ttl (1-based), or nil if out of range.
 // Caller must hold m.mu.
 func (m *MTRStats) hopAt(ttl int) *hopStats {

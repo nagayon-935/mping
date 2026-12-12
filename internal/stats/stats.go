@@ -299,6 +299,17 @@ func (t *TargetStats) onFailureLocked(reason string) {
 // Reset starts a new statistics window, invalidating outstanding probes.
 // Target identity, address metadata, port results and health policy are retained.
 func (t *TargetStats) Reset() {
+	t.reset(false)
+}
+
+// ResetKeepingRoute is Reset for a stopped session: ping and per-hop counters
+// are cleared but the last discovered route (hop addresses and annotations)
+// stays visible, since nothing is running to rediscover it.
+func (t *TargetStats) ResetKeepingRoute() {
+	t.reset(true)
+}
+
+func (t *TargetStats) reset(keepRoute bool) {
 	defer bumpGeneration()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -327,7 +338,11 @@ func (t *TargetStats) Reset() {
 	t.health = targetHealth{policy: policy, configured: configured}
 	t.jitter = 0
 	if t.mtrStats != nil {
-		t.mtrStats.Reset()
+		if keepRoute {
+			t.mtrStats.ResetCounters()
+		} else {
+			t.mtrStats.Reset()
+		}
 	}
 }
 
