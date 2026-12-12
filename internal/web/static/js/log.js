@@ -111,8 +111,9 @@ export function createLog(dom) {
       const body = el("tbody");
       for (const event of shown) {
         const health = healthTransition(event);
+        const shownAt = event.last_at || event.at;
         body.append(el("tr", { className: health ? `lvl-${health.level}` : "" },
-          el("td", { className: "mono" }, el("time", { text: formatTime(event.at), attrs: { datetime: event.at } })),
+          el("td", { className: "mono" }, el("time", { text: formatTime(shownAt), attrs: { datetime: shownAt } })),
           el("td", { className: "log-host", text: event.host }),
           health ? el("td", {}, eventKindChip(health.level)) : el("td", { text: event.kind }),
           el("td", { className: "log-message", text: formatEventMessage(event) })));

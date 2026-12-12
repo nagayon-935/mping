@@ -44,8 +44,9 @@ export function createRecentEvents({ isStopped }) {
     status.textContent = "No events recorded for this host.";
     list.replaceChildren(...shown.map((event) => {
       const d = describeEvent(event);
+      const shownAt = event.last_at || event.at;
       return el("li", {},
-        el("time", { className: "event-time", text: formatTime(event.at), attrs: { datetime: event.at } }),
+        el("time", { className: "event-time", text: formatTime(shownAt), attrs: { datetime: shownAt } }),
         el("span", { className: "event-kind" }, d.level ? statusChip(d.level) : el("span", { text: d.kind })),
         el("span", { className: "event-text", text: d.text }));
     }));

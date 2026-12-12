@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createActions } from "../static/js/actions.js";
 import { healthTransition } from "../static/js/health_text.js";
+import { createRecentEvents } from "../static/js/inspect_events.js";
 import { createLog, eventKinds, filterEvents, kindLabel } from "../static/js/log.js";
 import { formatEventMessage, formatTime } from "../static/js/time.js";
 
@@ -103,4 +105,70 @@ test("Log renders health chips and applies and clears in-memory filters", async 
   assert.equal(dom.host.focused, true);
   assert.equal(dom.clear.hidden, true);
   assert.match(dom.status.textContent, /Showing 2 of 2/);
+});
+
+test("Log and Recent events display last_at (falling back to at) in the time column", async (t) => {
+  function node(tag) {
+    return {
+      tag, style: {}, children: [], attrs: {}, listeners: {},
+      setAttribute(key, value) { this.attrs[key] = value; },
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+      querySelector() { return null; },
+      addEventListener(type, listener) { this.listeners[type] = listener; },
+      focus() {},
+    };
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true, value: { hidden: false, createElement: node, addEventListener() {} },
+  });
+  t.after(() => original ? Object.defineProperty(globalThis, "document", original) : delete globalThis.document);
+  t.mock.method(globalThis, "setInterval", () => {});
+  const events = [
+    { kind: "ping", message: "Request timeout", host: "Router-A", at: "2026-11-25T03:00:00Z", last_at: "2026-11-25T03:05:00Z", count: 4 },
+    { kind: "ping", message: "Request timeout", host: "Router-B", at: "2026-11-25T03:02:00Z" },
+  ];
+  t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ events }) }));
+
+  const dom = { body: node("div"), status: node("p"), kind: node("select"), host: node("input"), clear: node("button") };
+  const drawn = new Promise(resolve => { dom.requestRender = resolve; });
+  const log = createLog(dom);
+  log.activate(true);
+  await drawn;
+  log.render();
+  const rows = dom.body.children[0].children[0].children[2].children;
+  assert.equal(rows[0].children[0].children[0].attrs.datetime, "2026-11-25T03:05:00Z");
+  assert.equal(rows[0].children[0].children[0].textContent, formatTime("2026-11-25T03:05:00Z"));
+  assert.equal(rows[1].children[0].children[0].attrs.datetime, "2026-11-25T03:02:00Z");
+
+  const recent = createRecentEvents({ isStopped: () => false });
+  recent.show(1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const items = recent.node.children[2].children;
+  assert.equal(items[0].children[0].attrs.datetime, "2026-11-25T03:05:00Z");
+  assert.equal(items[0].children[0].textContent, formatTime("2026-11-25T03:05:00Z"));
+  assert.equal(items[1].children[0].attrs.datetime, "2026-11-25T03:02:00Z");
+});
+
+test("confirmReset wording distinguishes stopped reset from running reset", () => {
+  let stopped = false;
+  const opened = [];
+  const actions = createActions({
+    control: { allowed: true },
+    confirmation: { open(opts) { opened.push(opts); } },
+    notify() {},
+    button: {},
+    findTarget() {},
+    isStopped: () => stopped,
+    onDeleted() {},
+    async onReset() {},
+    async onMeasurementChange() {},
+    afterChange() {},
+  });
+  actions.confirmReset();
+  assert.match(opened[0].description, /all hosts and enabled monitors/i);
+  stopped = true;
+  actions.confirmReset();
+  assert.match(opened[1].description, /port and HTTP.*kept/i);
 });
