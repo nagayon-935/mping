@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,5 +47,8 @@ func TestRunDurationBoundsInitialPMTUProbe(t *testing.T) {
 	}
 	if code != 0 {
 		t.Errorf("exit code = %d, want 0; stderr=%s", code, errOut.String())
+	}
+	if strings.Contains(errOut.String(), "PMTU discovery failed") {
+		t.Errorf("duration expiry reported per-target PMTU failure: %q", errOut.String())
 	}
 }

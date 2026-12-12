@@ -78,6 +78,9 @@ func setupPMTU(ctx context.Context, makePinger func(size int) pingerController, 
 		startPayload = ifaceMTU - pmtuHeaderBytes
 	}
 	results := probeInitialPMTU(ctx, probe, targets, startPayload, cfg.packetSize)
+	if ctx.Err() != nil {
+		return
+	}
 	allIPv4, minPayload := true, 0
 	var ipv6Targets []int
 	for i, t := range targets {

@@ -34,13 +34,24 @@ func httpOptions(cfg config) (pinger.HTTPOptions, error) {
 	return pinger.HTTPOptions{FollowRedirects: cfg.httpFollowRedirects}, nil
 }
 
+func normalizeSourceAddr(raw string) (string, netip.Addr, error) {
+	address, err := netip.ParseAddr(raw)
+	if err != nil {
+		return "", netip.Addr{}, fmt.Errorf("source: expected an IP address")
+	}
+	if address.Is4In6() && address.Zone() != "" {
+		return "", netip.Addr{}, fmt.Errorf("source: IPv4-mapped address must not include a zone")
+	}
+	address = address.Unmap()
+	return address.String(), address, nil
+}
+
 func validateBinding(cfg config) error {
 	if cfg.sourceAddr != "" {
-		address, err := netip.ParseAddr(cfg.sourceAddr)
+		_, address, err := normalizeSourceAddr(cfg.sourceAddr)
 		if err != nil {
-			return fmt.Errorf("source: expected an IP address")
+			return err
 		}
-		address = address.Unmap() // match resolveNetwork/classifySourceIP/socket family
 		if cfg.ipv4Only && !address.Is4() || cfg.ipv6Only && address.Is4() {
 			return fmt.Errorf("source: address does not match the selected IP family")
 		}

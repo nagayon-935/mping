@@ -2,6 +2,7 @@ package pinger
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -258,5 +259,58 @@ func TestHTTPChecker_RedirectLimitBoundary(t *testing.T) {
 	over := checkOnce(t, 5*time.Second, redirectChain(t, maxRedirects+1).URL)[0].GetView()
 	if over.Status != "Error" || !strings.Contains(over.Reason, "redirect limit") {
 		t.Errorf("%d redirects: Status=%q Reason=%q, want a redirect-limit Error", maxRedirects+1, over.Status, over.Reason)
+	}
+}
+
+func TestHTTPChecker_ClosesDedicatedTransportIdleConnectionsOnWait(t *testing.T) {
+	idle := make(chan struct{}, 4)
+	closed := make(chan struct{}, 4)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateIdle:
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		case http.StateClosed:
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	hc := NewHTTPChecker([]string{srv.URL}, time.Hour, 5*time.Second, BindConfig{Source: "127.0.0.1"})
+	hc.Start()
+
+	select {
+	case <-idle:
+	case <-time.After(2 * time.Second):
+		hc.Stop()
+		hc.Wait()
+		t.Fatal("timed out waiting for keep-alive connection to become idle")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for hc.Results()[0].GetView().UpCount == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if hc.Results()[0].GetView().UpCount == 0 {
+		hc.Stop()
+		hc.Wait()
+		t.Fatal("timed out waiting for HTTP check result")
+	}
+
+	hc.Stop()
+	hc.Wait()
+
+	select {
+	case <-closed:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("dedicated HTTP transport kept idle connection open after Wait")
 	}
 }

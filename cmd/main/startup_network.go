@@ -32,8 +32,13 @@ func resolveNetwork(cfg config) string {
 
 // classifySourceIP returns the bind address and the matching display hint.
 func classifySourceIP(bindIP string) (bind, v4, v6 string) {
-	if ip, err := netip.ParseAddr(bindIP); err == nil && ip.Unmap().Is6() {
-		return bindIP, "", bindIP
+	if ip, err := netip.ParseAddr(bindIP); err == nil {
+		ip = ip.Unmap()
+		norm := ip.String()
+		if ip.Is6() {
+			return norm, "", norm
+		}
+		return norm, norm, ""
 	}
 	return bindIP, bindIP, ""
 }

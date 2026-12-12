@@ -72,6 +72,11 @@ func mergeHostsDocument(cfg config, fs *pflag.FlagSet, doc hostsfile.Document, c
 	if err := validateMergedHosts(cfg, doc.Hosts, doc.Groups, cliHosts); err != nil {
 		return nil, nil, cfg, err
 	}
+	if cfg.sourceAddr != "" {
+		if normalized, _, err := normalizeSourceAddr(cfg.sourceAddr); err == nil {
+			cfg.sourceAddr = normalized
+		}
+	}
 	specs, groups := buildHostsAndGroups(doc.Hosts, doc.Groups, cliHosts)
 	return specs, groups, cfg, nil
 }

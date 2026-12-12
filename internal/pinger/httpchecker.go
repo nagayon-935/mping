@@ -133,6 +133,9 @@ func (hc *HTTPChecker) Stop() {
 // Wait blocks until all check goroutines have exited. Call Stop first.
 func (hc *HTTPChecker) Wait() {
 	hc.wg.Wait()
+	if tr, ok := hc.client.Transport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
 }
 
 func (hc *HTTPChecker) loop(r *stats.HTTPCheckResult) {
