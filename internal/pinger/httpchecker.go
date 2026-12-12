@@ -103,7 +103,7 @@ func (hc *HTTPChecker) checkRedirect(_ *http.Request, via []*http.Request) error
 	if !hc.options.FollowRedirects {
 		return http.ErrUseLastResponse
 	}
-	if len(via) >= maxRedirects {
+	if len(via) > maxRedirects { // via includes the original request
 		return errRedirectLimit
 	}
 	return nil

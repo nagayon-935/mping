@@ -222,12 +222,41 @@ func TestHTTPRedirectLimit(t *testing.T) {
 	}{
 		{false, 1, http.ErrUseLastResponse},
 		{false, maxRedirects, http.ErrUseLastResponse},
-		{true, maxRedirects - 1, nil},
-		{true, maxRedirects, errRedirectLimit},
+		// via counts the requests already made, so via == N is the Nth redirect:
+		// exactly maxRedirects redirects are allowed and the next is refused.
+		{true, maxRedirects, nil},
+		{true, maxRedirects + 1, errRedirectLimit},
 	} {
 		hc := HTTPChecker{options: HTTPOptions{FollowRedirects: tt.follow}}
 		if got := hc.checkRedirect(nil, make([]*http.Request, tt.via)); got != tt.want {
 			t.Errorf("follow=%v, via=%d: got %v, want %v", tt.follow, tt.via, got, tt.want)
 		}
+	}
+}
+
+// redirectChain redirects n times before answering 200.
+func redirectChain(t *testing.T, n int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count := 0
+		fmt.Sscanf(r.URL.Query().Get("c"), "%d", &count)
+		if count < n {
+			http.Redirect(w, r, fmt.Sprintf("/?c=%d", count+1), http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestHTTPChecker_RedirectLimitBoundary(t *testing.T) {
+	ok := checkOnce(t, 5*time.Second, redirectChain(t, maxRedirects).URL)[0].GetView()
+	if ok.Status != "Up" {
+		t.Errorf("%d redirects: Status=%q Reason=%q, want Up", maxRedirects, ok.Status, ok.Reason)
+	}
+	over := checkOnce(t, 5*time.Second, redirectChain(t, maxRedirects+1).URL)[0].GetView()
+	if over.Status != "Error" || !strings.Contains(over.Reason, "redirect limit") {
+		t.Errorf("%d redirects: Status=%q Reason=%q, want a redirect-limit Error", maxRedirects+1, over.Status, over.Reason)
 	}
 }
