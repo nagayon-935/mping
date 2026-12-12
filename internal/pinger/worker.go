@@ -335,7 +335,7 @@ func (p *Pinger) sweepTimeouts(unacked map[int]pendingProbe, hist *recentSeqHist
 	for wireSeq, pend := range unacked {
 		if now.Sub(pend.start) >= timeout {
 			delete(unacked, wireSeq)
-			pend.stats.OnFailure(stats.PingTimeoutReason)
+			pend.stats.OnFailure(p.timeoutReason(pend.dst))
 			// Remember this seq timed out so a reply that shows up
 			// later is classified as a late arrival by settleReply,
 			// instead of silently discarded.
@@ -393,4 +393,18 @@ func unmappedAddr(a *net.IPAddr) netip.Addr {
 // ending in .255, either of which may be answered by other hosts.
 func isBroadcastLike(a netip.Addr) bool {
 	return a.Is4() && a.As4()[3] == 255
+}
+
+// timeoutReason is the loss reason for a probe to dst that got no reply:
+// the receive error while that family's receiver cannot read, else a
+// plain timeout.
+func (p *Pinger) timeoutReason(dst netip.Addr) string {
+	health := &p.recvHealthV6
+	if !dst.IsValid() || dst.Is4() {
+		health = &p.recvHealthV4
+	}
+	if msg := health.failure(); msg != "" {
+		return msg
+	}
+	return stats.PingTimeoutReason
 }

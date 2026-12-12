@@ -27,6 +27,8 @@ const (
 	replyChanBuffer     = 100                    // allow burst of replies without blocking the receiver
 	traceChanBuffer     = 4                      // per-probe buffer: one HopProbe awaits a single matching reply
 	receiverReadTimeout = 1 * time.Second        // poll interval for checking done channel in receiver loop
+	receiverRetryMin    = 10 * time.Millisecond  // first wait after a receive error
+	receiverRetryMax    = 1 * time.Second        // longest wait between retries
 	pmtuProbeTimeout    = 300 * time.Millisecond // generous enough for WAN RTTs, short enough for interactive use
 	payloadSignature    = "MPING"                // identifies our probes in packet captures
 	traceSignature      = "TRC-"                 // 4-byte prefix distinguishing route probes from ping probes
@@ -120,18 +122,20 @@ type Pinger struct {
 	AsnEnabled      bool          // Enable ASN lookups
 	PtrEnabled      bool          // Enable PTR (reverse DNS) lookups
 
-	connV4        packetConnV4
-	connV6        packetConnV6
-	targetChans   map[int]chan reply
-	mapMu         sync.RWMutex
-	baseID        int
-	ids           *IDAllocator
-	dynamicMu     sync.Mutex // Serializes AddTarget and RemoveTarget.
-	workerStates  map[*stats.TargetStats]*targetWorker
-	workerEvents  chan struct{}
-	activeWorkers int
-	nextWorkerID  int
-	interval      time.Duration
+	connV4 packetConnV4
+	connV6 packetConnV6
+	// recvHealthV4 and recvHealthV6 report a receiver that cannot read.
+	recvHealthV4, recvHealthV6 receiverHealth
+	targetChans                map[int]chan reply
+	mapMu                      sync.RWMutex
+	baseID                     int
+	ids                        *IDAllocator
+	dynamicMu                  sync.Mutex // Serializes AddTarget and RemoveTarget.
+	workerStates               map[*stats.TargetStats]*targetWorker
+	workerEvents               chan struct{}
+	activeWorkers              int
+	nextWorkerID               int
+	interval                   time.Duration
 
 	// probeTimeout mirrors the timeout passed to Start, kept so
 	// handleEchoReply's isPlausibleRTT sanity check has a timeout to

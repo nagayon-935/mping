@@ -2,9 +2,11 @@ package pinger
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -123,7 +125,7 @@ func applyICMPv6Filter(conn icmpv6FilterSetter) {
 }
 
 func (p *Pinger) runReceiverV4() {
-	p.runReceiver(receiverV4Config, func(buf []byte) (int, int, net.Addr, error) {
+	p.runReceiver(receiverV4Config, &p.recvHealthV4, func(buf []byte) (int, int, net.Addr, error) {
 		n, cm, src, err := p.connV4.ReadFrom(buf)
 		ttl := 0
 		if cm != nil {
@@ -136,7 +138,7 @@ func (p *Pinger) runReceiverV4() {
 }
 
 func (p *Pinger) runReceiverV6() {
-	p.runReceiver(receiverV6Config, func(buf []byte) (int, int, net.Addr, error) {
+	p.runReceiver(receiverV6Config, &p.recvHealthV6, func(buf []byte) (int, int, net.Addr, error) {
 		n, cm, src, err := p.connV6.ReadFrom(buf)
 		hopLimit := 0
 		if cm != nil {
@@ -156,27 +158,57 @@ func (p *Pinger) runReceiverV6() {
 // on every platform, and raw IPv6 sockets never deliver the IPv6 header.
 func (p *Pinger) runReceiver(
 	cfg receiverConfig,
+	health *receiverHealth,
 	readFrom func(buf []byte) (int, int, net.Addr, error),
 	setDeadline func(time.Time) error,
 ) {
 	buf := make([]byte, receiverBufferSize)
+	backoff := receiverRetryMin
+	// fail records a receive error and waits before retrying; it reports
+	// false when the receiver should stop.
+	fail := func(err error) bool {
+		if errors.Is(err, net.ErrClosed) {
+			return false
+		}
+		health.set(err)
+		select {
+		case <-p.done:
+			return false
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, receiverRetryMax)
+		return true
+	}
 	for {
 		select {
 		case <-p.done:
 			return
 		default:
 			if err := setDeadline(time.Now().Add(receiverReadTimeout)); err != nil {
-				return
+				if !fail(fmt.Errorf("set read deadline: %w", err)) {
+					return
+				}
+				continue
 			}
 			n, ttl, src, err := readFrom(buf)
 			if err != nil {
-				// Only socket-operation timeouts are retried.
+				// A socket timeout only means nothing arrived: the
+				// socket works. Anything else but a closed socket is
+				// retried, so a transient error cannot silently stop
+				// every target of this family.
 				var opErr *net.OpError
 				if errors.As(err, &opErr) && isTimeout(opErr) {
+					health.clear()
+					backoff = receiverRetryMin
 					continue
 				}
-				return
+				if !fail(fmt.Errorf("receive: %w", err)) {
+					return
+				}
+				continue
 			}
+			health.clear()
+			backoff = receiverRetryMin
 
 			msg, err := icmp.ParseMessage(cfg.protocol, buf[:n])
 			if err != nil {
@@ -249,4 +281,23 @@ func addrOf(src net.Addr) netip.Addr {
 	}
 	a, _ := netip.AddrFromSlice(ia.IP)
 	return a.Unmap()
+}
+
+// receiverHealth holds the error that keeps a family's receiver from
+// reading, if any.
+type receiverHealth struct{ err atomic.Pointer[string] }
+
+func (h *receiverHealth) set(err error) {
+	msg := err.Error()
+	h.err.Store(&msg)
+}
+
+func (h *receiverHealth) clear() { h.err.Store(nil) }
+
+// failure returns the current receive error, or "".
+func (h *receiverHealth) failure() string {
+	if msg := h.err.Load(); msg != nil {
+		return *msg
+	}
+	return ""
 }
