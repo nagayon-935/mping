@@ -60,13 +60,16 @@ func Privileged(fn func() error) error {
 // AsRealUser and Privileged must not be nested within each other: doing so
 // can deadlock when privileges need to be dropped.
 func AsRealUser(fn func() error) (err error) {
+	// Read the IDs only under the lock: while another AsRealUser has them
+	// dropped they match, and skipping the lock then would let fn run as
+	// root once that section restores them.
+	mu.Lock()
+	defer mu.Unlock()
 	uid, euid := sys.getuid(), sys.geteuid()
 	gid, egid := sys.getgid(), sys.getegid()
 	if uid == euid && gid == egid {
 		return fn()
 	}
-	mu.Lock()
-	defer mu.Unlock()
 
 	// Drop the group first: changing it requires the privileges the
 	// user switch gives up.

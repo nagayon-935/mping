@@ -352,3 +352,52 @@ func TestDropTo_RefusesWhatItCannotDrop(t *testing.T) {
 		}
 	})
 }
+
+// A second AsRealUser that starts while the first has privileges dropped
+// must still wait for the first to finish: otherwise it sees matching IDs,
+// skips the lock, and its fn runs as root once the first one restores them.
+func TestAsRealUser_ConcurrentCallsBothRunAsRealUser(t *testing.T) {
+	f := newFakeIDs(501, 0, 20, 0)
+	installFake(t, f)
+	inside, release := make(chan struct{}), make(chan struct{})
+	firstDone := make(chan struct{})
+	go func() {
+		_ = AsRealUser(func() error { close(inside); <-release; return nil })
+		close(firstDone)
+	}()
+	<-inside
+
+	secondEUID := make(chan int, 1)
+	secondEntered, secondRelease := make(chan struct{}), make(chan struct{})
+	secondDone := make(chan struct{})
+	t.Cleanup(func() { <-firstDone; <-secondDone })
+	go func() {
+		defer close(secondDone)
+		_ = AsRealUser(func() error {
+			close(secondEntered)
+			<-secondRelease
+			secondEUID <- sys.geteuid()
+			return nil
+		})
+	}()
+
+	select {
+	case <-secondEntered:
+		// Entered while the first section is still active: let the first
+		// restore root, then observe what the second fn runs as.
+		close(release)
+		<-firstDone
+		close(secondRelease)
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+		close(secondRelease)
+	}
+	select {
+	case euid := <-secondEUID:
+		if euid != 501 {
+			t.Fatalf("second AsRealUser ran fn with euid %d, want 501", euid)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second AsRealUser never ran")
+	}
+}
