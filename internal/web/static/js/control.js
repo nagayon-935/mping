@@ -54,6 +54,44 @@ export function createControl() {
   let token = readStored();
   let allowed = false;
   let revision = 0;
+  let refreshChain = Promise.resolve(false);
+
+  const runRefresh = async () => {
+    const version = revision;
+    if (pending) {
+      const candidate = pending;
+      try {
+        const resp = await fetch("api/v1/session", { headers: authHeaders(candidate) });
+        const body = resp.ok ? await resp.json() : null;
+        if (version !== revision) return allowed;
+        if (body?.control === true) {
+          pending = null;
+          token = candidate;
+          allowed = true;
+          store(token);
+          return true;
+        }
+        // A definite rejection drops the candidate; transient failures
+        // (such as 503 while starting) keep it for the next refresh.
+        if (resp.ok || resp.status === 403) pending = null;
+        else return (allowed = false);
+      } catch {
+        // Unreachable: keep the candidate for the next refresh.
+        return (allowed = false);
+      }
+    }
+    if (!token) return (allowed = false);
+    try {
+      const resp = await fetch("api/v1/session", { headers: authHeaders(token) });
+      const valid = resp.ok && (await resp.json()).control === true;
+      if (version !== revision) return allowed;
+      allowed = valid;
+      if (resp.ok && !valid) { token = null; store(null); }
+    } catch {
+      if (version === revision) allowed = false;
+    }
+    return allowed;
+  };
 
   const parseErrorResponse = async (resp) => {
     let error = `HTTP ${resp.status}`;
@@ -88,39 +126,9 @@ export function createControl() {
   return {
     get allowed() { return allowed; },
     /** Asks the server whether this page may make changes. */
-    async refresh() {
-      const version = revision;
-      if (pending) {
-        const candidate = pending;
-        try {
-          const resp = await fetch("api/v1/session", { headers: authHeaders(candidate) });
-          const body = resp.ok ? await resp.json() : null;
-          if (version !== revision) return allowed;
-          if (body?.control === true) {
-            pending = null;
-            token = candidate;
-            allowed = true;
-            store(token);
-            return true;
-          }
-          // A definite rejection drops the candidate; transient failures
-          // keep it for the next refresh.
-          if (resp.ok || resp.status === 403) pending = null;
-        } catch {
-          // Unreachable: keep the candidate and fall back to the stored token.
-        }
-      }
-      if (!token) return (allowed = false);
-      try {
-        const resp = await fetch("api/v1/session", { headers: authHeaders(token) });
-        const valid = resp.ok && (await resp.json()).control === true;
-        if (version !== revision) return allowed;
-        allowed = valid;
-        if (resp.ok && !valid) { token = null; store(null); }
-      } catch {
-        if (version === revision) allowed = false;
-      }
-      return allowed;
+    refresh() {
+      refreshChain = refreshChain.then(runRefresh, runRefresh);
+      return refreshChain;
     },
     async authenticate(raw, signal) {
       const candidate = controlToken(raw, location.origin);
@@ -132,6 +140,7 @@ export function createControl() {
         const body = await resp.json();
         if (signal?.aborted || version !== revision) return { ok: false, cancelled: true };
         if (!body.control) return { ok: false, error: "Token not accepted by this mping session. Copy the current URL from the TUI's b menu." };
+        pending = null;
         token = candidate;
         allowed = true;
         store(token);

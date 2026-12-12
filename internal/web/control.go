@@ -163,6 +163,10 @@ func hasToken(r *http.Request, token string) bool {
 func handleSession(src *Source, token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, _, _ := src.load()
+		if p == nil {
+			writeError(w, http.StatusServiceUnavailable, errNoProvider.Error())
+			return
+		}
 		_, canControl := p.(Controller)
 		writeJSON(w, SessionResponse{Control: canControl && hasToken(r, token)})
 	}

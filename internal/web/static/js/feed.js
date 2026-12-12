@@ -15,12 +15,16 @@ export function createLiveFeed(view, {
   function applySnapshot(body) {
     // The window choices depend on the probe interval, which a hosts-file
     // reload can change.
+    const hadSnapshot = Boolean(view.snapshot);
     const intervalChanged = view.meta?.interval_ms !== body.meta.interval_ms;
     const hadData = [...view.series.values()].some((s) => s?.length > 0);
     view.snapshot = body.snapshot;
     view.meta = body.meta;
     view.state = body.state;
     renderControls();
+    if (!hadSnapshot && !control.allowed && typeof control.refresh === "function") {
+      control.refresh().then(afterControlChange);
+    }
     if (intervalChanged) {
       graphTools.updateWindows(view.meta.interval_ms);
       refreshHistory();

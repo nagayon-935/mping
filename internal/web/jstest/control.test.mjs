@@ -59,3 +59,45 @@ test("a fragment token that cannot be verified is not persisted", async (t) => {
   assert.equal(await control.refresh(), false);
   assert.equal(storage.has("mping.token"), false);
 });
+
+test("a 503 from /session keeps the candidate fragment token and succeeds on retry", async (t) => {
+  let calls = 0;
+  const seen = [];
+  const storage = mockBrowser(t, {
+    hash: `#token=${GOOD}`,
+    session: (tok) => {
+      seen.push(tok);
+      calls++;
+      return calls === 1 ? reply(503, { error: "starting" }) : reply(200, { control: tok === GOOD });
+    },
+  });
+  const control = createControl();
+  assert.equal(await control.refresh(), false);
+  assert.equal(storage.has("mping.token"), false);
+  assert.equal(await control.refresh(), true);
+  assert.equal(storage.get("mping.token"), GOOD);
+  assert.deepEqual(seen, [GOOD, GOOD]);
+});
+
+test("concurrent refresh calls are serialized so an older response cannot clear a verified token", async (t) => {
+  const pending = [];
+  const storage = mockBrowser(t, {
+    hash: `#token=${GOOD}`,
+    stored: STORED,
+    session: (tok) => new Promise((resolve) => pending.push({ tok, resolve })),
+  });
+  const control = createControl();
+  const first = control.refresh();
+  const second = control.refresh();
+  await Promise.resolve();
+  assert.equal(pending.length, 1, "second refresh waits for the first /session check");
+  pending[0].resolve(reply(503, { error: "starting" }));
+  assert.equal(await first, false);
+  await Promise.resolve();
+  assert.equal(pending.length, 2, "second refresh runs after the first completes");
+  assert.equal(pending[1].tok, GOOD, "candidate token was preserved across 503");
+  pending[1].resolve(reply(200, { control: true }));
+  assert.equal(await second, true);
+  assert.equal(control.allowed, true);
+  assert.equal(storage.get("mping.token"), GOOD);
+});
