@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -152,7 +153,8 @@ func reflectValue(v reflect.Value) any {
 		}
 		return out
 	}
-	return nil
+	// Never let a future field of an unhandled kind compare equal silently.
+	panic(fmt.Sprintf("diffProbeConfig: unsupported kind %s", v.Kind()))
 }
 
 // routeModeNotice tells the user which route mode a reload switched to.

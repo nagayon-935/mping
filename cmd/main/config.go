@@ -13,6 +13,10 @@ import (
 // discovers the path only, mtr (-M) also probes every hop.
 func (c config) routeEnabled() bool { return c.trace || c.mtr }
 
+// config holds the resolved runtime settings. When adding a field, classify
+// it (rebuild / excluded / route) in TestDiffProbeConfigAllFieldsClassified
+// (probe_config_diff_test.go) and, if it must not trigger a rebuild, zero it
+// in probeConfig (live_reload.go).
 type config struct {
 	intervalMs int
 	timeoutMs  int
