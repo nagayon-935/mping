@@ -329,3 +329,41 @@ func TestRunWorker_StopEndsUnlimitedRunWithoutLeaks(t *testing.T) {
 		t.Errorf("goroutine leak after runWorker stopped: before=%d after=%d", before, after)
 	}
 }
+
+// A reply is checked against the address its probe was sent to, not the
+// worker's current one: after DNS moves the target from A to B, A's answer
+// to a probe still in flight is a genuine reply, not another host's.
+func TestSettleReply_MatchesTheAddressTheProbeWasSentTo(t *testing.T) {
+	p := NewPingerWithOptions(nil, Options{})
+	ts := stats.NewTargetStats("example.com")
+	probe := ts.NewProbe()
+	probe.IncSent()
+	unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr("192.0.2.1")}}
+	hist := newRecentSeqHistory()
+
+	other := reply{Seq: 1, Src: netip.MustParseAddr("198.51.100.9")}
+	if p.settleReply(other, unacked, hist) {
+		t.Fatal("a reply from an address the probe was not sent to settled it")
+	}
+	sentTo := reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.1")}
+	if !p.settleReply(sentTo, unacked, hist) {
+		t.Fatal("the reply from the probed address did not settle the probe")
+	}
+	if v := ts.GetViewWindow(0); v.Recv != 1 {
+		t.Fatalf("Recv = %d, want 1", v.Recv)
+	}
+}
+
+// Multicast and broadcast probes are answered from unicast addresses, so
+// they are not held to the send-time address.
+func TestSettleReply_AcceptsUnicastAnswersToMulticastAndBroadcast(t *testing.T) {
+	for _, dst := range []string{"224.0.0.1", "192.0.2.255", "ff02::1"} {
+		p := NewPingerWithOptions(nil, Options{})
+		probe := stats.NewTargetStats(dst).NewProbe()
+		probe.IncSent()
+		unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr(dst)}}
+		if !p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.7")}, unacked, newRecentSeqHistory()) {
+			t.Errorf("%s: a unicast answer was rejected", dst)
+		}
+	}
+}

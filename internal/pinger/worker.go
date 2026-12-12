@@ -81,6 +81,8 @@ func (p *Pinger) sendProbeWithStats(probe stats.Probe, id, seq int, payload []by
 type pendingProbe struct {
 	start time.Time
 	stats stats.Probe
+	// dst is the address the probe was sent to; zero when unknown.
+	dst netip.Addr
 }
 
 // nextExpiry returns the earliest deadline among unacked's entries, and
@@ -231,7 +233,7 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			probe := t.NewProbe()
 			start, ok := p.sendProbeWithStats(probe, id, seq, payload, dstAddr)
 			if ok {
-				unacked[seq&seqMask] = pendingProbe{start: start, stats: probe}
+				unacked[seq&seqMask] = pendingProbe{start: start, stats: probe, dst: unmappedAddr(dstAddr)}
 				if len(unacked) == 1 {
 					rearmSweepTimer(sweepTimer, unacked, timeout)
 				}
@@ -245,9 +247,6 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			}
 
 		case reply := <-replyCh:
-			if fromOtherHost(reply, dstAddr) {
-				break // another process's echo that shares this ID and Seq
-			}
 			if p.settleReply(reply, unacked, hist) {
 				rearmSweepTimer(sweepTimer, unacked, timeout)
 			}
@@ -270,6 +269,15 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 // owns unacked and hist.
 func (p *Pinger) settleReply(rep reply, unacked map[int]pendingProbe, hist *recentSeqHistory) bool {
 	if pend, found := unacked[rep.Seq]; found {
+		// Raw ICMP sockets see every echo reply on the host: an echo from
+		// an address this probe was not sent to is another process's that
+		// shares the ID and Seq. Comparing with the address at send time
+		// keeps a genuine reply valid after DNS moves the target.
+		// Multicast and broadcast probes are answered from unicast addresses.
+		if rep.Src.IsValid() && pend.dst.IsValid() && !pend.dst.IsMulticast() &&
+			pend.dst != netip.IPv4Unspecified() && rep.Src != pend.dst && !isBroadcastLike(pend.dst) {
+			return false
+		}
 		delete(unacked, rep.Seq)
 		if rep.Err != "" {
 			pend.stats.OnFailure(rep.Err)
@@ -372,12 +380,17 @@ func marshalProbe(msg *icmp.Message) ([]byte, error) {
 // exercise the failure path that a well-formed echo never takes.
 var marshalSendProbe = marshalProbe
 
-// fromOtherHost reports an echo reply whose sender is known and is not the
-// address this worker probes. ICMP errors carry no Src and always pass.
-func fromOtherHost(rep reply, dst *net.IPAddr) bool {
-	if !rep.Src.IsValid() || dst == nil {
-		return false
+// unmappedAddr returns a's IP, unmapped, or the zero Addr for nil.
+func unmappedAddr(a *net.IPAddr) netip.Addr {
+	if a == nil {
+		return netip.Addr{}
 	}
-	want, ok := netip.AddrFromSlice(dst.IP)
-	return ok && want.Unmap() != rep.Src
+	ip, _ := netip.AddrFromSlice(a.IP)
+	return ip.Unmap()
+}
+
+// isBroadcastLike reports the limited broadcast address or an IPv4 address
+// ending in .255, either of which may be answered by other hosts.
+func isBroadcastLike(a netip.Addr) bool {
+	return a.Is4() && a.As4()[3] == 255
 }
