@@ -129,3 +129,52 @@ func TestListenWebSocketIgnoresTMPDIRAsRoot(t *testing.T) {
 		t.Fatalf("socket directory created in %q, want /tmp", got)
 	}
 }
+
+// Once the socket directory is the user's, root must not delete by path in
+// it: the user can swap the directory for a symlink, and root's unlink of
+// .../api.sock (the listener's unlink-on-close) or RemoveAll would follow it.
+// The listener therefore keeps the file, and cleanup runs as the real user.
+func TestWebSocketCleanupNeverRunsAsRootThroughTheUsersDirectory(t *testing.T) {
+	origEUID, origChown, origAs := webGeteuid, webChown, asRealUser
+	t.Cleanup(func() { webGeteuid, webChown, asRealUser = origEUID, origChown, origAs })
+	webGeteuid = func() int { return 0 }
+	webChown = func(string, int, int) error { return nil }
+	asUser := 0
+	asRealUser = func(fn func() error) error { asUser++; return fn() }
+
+	dir, socket, ln, err := listenWebSocket(webProcessIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	ln.Close()
+	if _, err := os.Lstat(socket); err != nil {
+		t.Fatalf("closing the listener as root unlinked %s: %v", socket, err)
+	}
+
+	removeWebDir(dir)
+	if asUser != 1 {
+		t.Fatalf("removeWebDir ran %d sections as the real user, want 1", asUser)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("directory %s still exists (err %v)", dir, err)
+	}
+}
+
+// A relative $TMPDIR must not yield a relative socket path: the web process
+// only cleans up absolute mping-web-*/api.sock paths.
+func TestListenWebSocketUsesAnAbsolutePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("rel", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "rel")
+	dir, socket, ln, err := listenWebSocket(webProcessIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close(); os.RemoveAll(dir) })
+	if _, _, ok := webSocketCleanupPaths(socket); !ok {
+		t.Fatalf("socket %q is not one the web process would clean up", socket)
+	}
+}

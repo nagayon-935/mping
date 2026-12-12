@@ -52,7 +52,7 @@ func (w *webUI) ControlURL() string { return w.URL() + "#token=" + w.token }
 // final state from the backend, then the backend.
 func (w *webUI) Close() error {
 	err := errors.Join(w.frontend.Close(), w.backend.Close())
-	_ = os.RemoveAll(w.dir)
+	removeWebDir(w.dir)
 	return err
 }
 
@@ -75,13 +75,13 @@ func startSplitWebUI(opts web.Options) (webServer, error) {
 	backend, err := web.ServeBackend(ln, opts.Source, token)
 	if err != nil {
 		ln.Close()
-		os.RemoveAll(dir)
+		removeWebDir(dir)
 		return nil, err
 	}
 	frontend, err := startWebFrontend(socket, opts.Port, id)
 	if err != nil {
 		_ = backend.Close()
-		os.RemoveAll(dir)
+		removeWebDir(dir)
 		return nil, err
 	}
 	return &webUI{backend: backend, dir: dir, frontend: frontend, token: token}, nil
@@ -124,7 +124,9 @@ func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err erro
 	// As root, $TMPDIR is the caller's to set (a setuid run keeps it), and
 	// root then creates and chowns a directory there: always use the
 	// sticky /tmp instead.
-	if len(base) > 60 || webGeteuid() == 0 {
+	// A relative $TMPDIR would give the web process a relative socket path,
+	// which it refuses to clean up.
+	if len(base) > 60 || webGeteuid() == 0 || !filepath.IsAbs(base) {
 		base = "/tmp"
 	}
 	if dir, err = os.MkdirTemp(base, webSocketDirPrefix+"*"); err != nil {
@@ -136,6 +138,11 @@ func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err erro
 		return "", "", nil, fmt.Errorf("web: %w", err)
 	}
 	if webGeteuid() == 0 {
+		// Never unlink by path as root once the directory is the user's;
+		// removeWebDir cleans up as the real user instead.
+		if ul, ok := ln.(*net.UnixListener); ok {
+			ul.SetUnlinkOnClose(false)
+		}
 		// The socket first, while the directory is still root's: once the
 		// directory is the user's they could replace api.sock with a
 		// symlink. Lchown never follows one either way.
@@ -348,4 +355,15 @@ func webSocketCleanupPaths(socket string) (sock, dir string, ok bool) {
 		return "", "", false
 	}
 	return socket, dir, true
+}
+
+// removeWebDir removes the socket directory. As root it does so as the real
+// user: the directory is theirs by then, and root must not follow a path
+// they can redirect.
+func removeWebDir(dir string) {
+	if webGeteuid() != 0 {
+		_ = os.RemoveAll(dir)
+		return
+	}
+	_ = asRealUser(func() error { return os.RemoveAll(dir) })
 }
