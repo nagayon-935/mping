@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -62,4 +64,43 @@ func TestWebProcessCleanupOnlyTouchesItsOwnSocket(t *testing.T) {
 			t.Errorf("webSocketCleanupPaths(%q) ok = %v, want %v", tt.socket, ok, tt.ok)
 		}
 	}
+}
+
+// As root, listenWebSocket must hand the socket to the user before the
+// directory: once the directory is the user's, they could swap api.sock for
+// a symlink and have root chown its target. The chown must also not follow
+// a symlink.
+func TestListenWebSocketChownsSocketBeforeDirectory(t *testing.T) {
+	origEUID, origChown := webGeteuid, webChown
+	t.Cleanup(func() { webGeteuid, webChown = origEUID, origChown })
+	webGeteuid = func() int { return 0 }
+	var order []string
+	webChown = func(path string, _, _ int) error {
+		if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			t.Errorf("chown on %q that is missing or a symlink", path)
+		}
+		order = append(order, filepath.Base(path))
+		return nil
+	}
+	dir, socket, ln, err := listenWebSocket(webProcessIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close(); os.RemoveAll(dir) })
+
+	want := []string{filepath.Base(socket), filepath.Base(dir)}
+	if len(order) != 2 || order[0] != want[0] || order[1] != want[1] {
+		t.Fatalf("chown order = %v, want %v", order, want)
+	}
+}
+
+// The real chown seam must not follow symlinks.
+func TestWebChownDoesNotFollowSymlinks(t *testing.T) {
+	if reflectFuncName(webChown) != reflectFuncName(os.Lchown) {
+		t.Fatalf("webChown is %s, want os.Lchown", reflectFuncName(webChown))
+	}
+}
+
+func reflectFuncName(f any) string {
+	return runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name()
 }

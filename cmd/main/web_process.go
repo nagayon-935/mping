@@ -132,9 +132,12 @@ func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err erro
 		os.RemoveAll(dir)
 		return "", "", nil, fmt.Errorf("web: %w", err)
 	}
-	if os.Geteuid() == 0 {
-		for _, path := range []string{dir, socket} {
-			if err = os.Chown(path, id.uid, id.gid); err != nil {
+	if webGeteuid() == 0 {
+		// The socket first, while the directory is still root's: once the
+		// directory is the user's they could replace api.sock with a
+		// symlink. Lchown never follows one either way.
+		for _, path := range []string{socket, dir} {
+			if err = webChown(path, id.uid, id.gid); err != nil {
 				ln.Close()
 				os.RemoveAll(dir)
 				return "", "", nil, fmt.Errorf("web: %w", err)
@@ -320,6 +323,12 @@ func runWebProcess(args []string, in io.Reader, out io.Writer) int {
 	}
 	return 0
 }
+
+// webGeteuid and webChown are os.Geteuid and os.Lchown; seams for tests.
+var (
+	webGeteuid = os.Geteuid
+	webChown   = os.Lchown
+)
 
 // dropWebProcess is privilege.DropTo; a seam for tests.
 var dropWebProcess = privilege.DropTo
