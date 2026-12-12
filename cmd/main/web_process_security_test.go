@@ -104,3 +104,28 @@ func TestWebChownDoesNotFollowSymlinks(t *testing.T) {
 func reflectFuncName(f any) string {
 	return runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name()
 }
+
+// A setuid-root mping must not let $TMPDIR choose where root creates and
+// chowns the socket directory: that would hand the caller a directory of
+// their own inside any root-owned path (e.g. TMPDIR=/etc/sudoers.d).
+func TestListenWebSocketIgnoresTMPDIRAsRoot(t *testing.T) {
+	short, err := os.MkdirTemp("/tmp", "tmpd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	t.Setenv("TMPDIR", short)
+	origEUID, origChown := webGeteuid, webChown
+	t.Cleanup(func() { webGeteuid, webChown = origEUID, origChown })
+	webGeteuid = func() int { return 0 }
+	webChown = func(string, int, int) error { return nil }
+
+	dir, _, ln, err := listenWebSocket(webProcessIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close(); os.RemoveAll(dir) })
+	if got := filepath.Dir(dir); got != "/tmp" {
+		t.Fatalf("socket directory created in %q, want /tmp", got)
+	}
+}

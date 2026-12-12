@@ -121,7 +121,10 @@ func webProcessIdentity() identity {
 func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err error) {
 	base := os.TempDir()
 	// A socket path longer than sun_path (104 bytes on macOS) cannot bind.
-	if len(base) > 60 {
+	// As root, $TMPDIR is the caller's to set (a setuid run keeps it), and
+	// root then creates and chowns a directory there: always use the
+	// sticky /tmp instead.
+	if len(base) > 60 || webGeteuid() == 0 {
 		base = "/tmp"
 	}
 	if dir, err = os.MkdirTemp(base, webSocketDirPrefix+"*"); err != nil {
