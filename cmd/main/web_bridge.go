@@ -91,17 +91,20 @@ type webProvider struct {
 	webController
 	// snapshot returns the supervisor's latest published targetSnapshot (nil
 	// before the first publish). Each Frame reads it exactly once.
-	snapshot    func() *targetSnapshot
-	httpResults func() []*stats.HTTPCheckResult
-	base        web.Meta
+	snapshot func() *targetSnapshot
+	// publishVersion counts targetSnapshot publishes (nil: no versioning).
+	publishVersion func() uint64
+	httpResults    func() []*stats.HTTPCheckResult
+	base           web.Meta
 }
 
 func newWebProvider(sup *supervisor, cfg config, portCount int, logCh chan<- string) webProvider {
 	return webProvider{
-		webController: webController{sup: sup, logCh: logCh},
-		snapshot:      sup.targetSnap.Load,
-		httpResults:   sup.httpResults,
-		base:          webMeta(cfg, portCount),
+		webController:  webController{sup: sup, logCh: logCh},
+		snapshot:       sup.targetSnap.Load,
+		publishVersion: sup.targetPub.Load,
+		httpResults:    sup.httpResults,
+		base:           webMeta(cfg, portCount),
 	}
 }
 
@@ -165,6 +168,14 @@ func (c webController) CaptureReport() (report.Report, error) {
 // are escaped so a host like "[red]x" cannot inject tview colour tags.
 func (c webController) logf(format string, args ...any) {
 	postLog(c.logCh, logLine("blue", "web: "+tview.Escape(fmt.Sprintf(format, args...))))
+}
+
+// PublishVersion lets the web snapshot cache key on target-list publishes.
+func (p webProvider) PublishVersion() uint64 {
+	if p.publishVersion == nil {
+		return 0
+	}
+	return p.publishVersion()
 }
 
 func (p webProvider) Targets() []*stats.TargetStats         { return p.snapshot().targetSet().Targets }

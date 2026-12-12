@@ -45,6 +45,8 @@ func (s *supervisor) publishTargets() {
 		config:           s.cfg.config,
 		measurementState: s.currentMeasurementState(),
 	})
+	// After the Store: a reader that saw the old version then rebuilds.
+	s.targetPub.Add(1)
 }
 
 // currentMeasurementState runs on the command loop. A completed target does

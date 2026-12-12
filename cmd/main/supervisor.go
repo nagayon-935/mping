@@ -144,6 +144,7 @@ type supervisor struct {
 	routeEngine    *mtr.Engine
 	state          supervisorState
 	targetSnap     atomic.Pointer[targetSnapshot]
+	targetPub      atomic.Uint64 // bumped after each targetSnap publish
 	removed        []report.Target
 	removedDropped int
 

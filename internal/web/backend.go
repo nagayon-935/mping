@@ -82,7 +82,15 @@ var errNoProvider = errors.New("statistics are not available yet")
 // snapshotKey identifies one state of the world: a stats generation plus a
 // Source version (provider swap or reload flag change).
 type snapshotKey struct {
-	gen, version uint64
+	gen, version, publish uint64
+}
+
+// publishVersioner is implemented by a Provider whose target list, settings
+// and state are published separately from the stats generation. The version
+// must be bumped after the new data is visible, so a build that read the old
+// version can only be rebuilt, never cached under the new one.
+type publishVersioner interface {
+	PublishVersion() uint64
 }
 
 // snapshotCache encodes one snapshot per snapshotKey and hands the same
@@ -112,6 +120,9 @@ func (c *snapshotCache) get() ([]byte, snapshotKey, error) {
 	// Read the generation before building: a change racing with the build
 	// then shows up as a new key on the next call instead of being lost.
 	key := snapshotKey{gen: c.generation(), version: version}
+	if pv, ok := p.(publishVersioner); ok {
+		key.publish = pv.PublishVersion()
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

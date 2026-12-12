@@ -59,10 +59,7 @@ func TestStreamBoundsEachWriteWithADeadline(t *testing.T) {
 	go func() { defer close(done); h(w, req) }()
 
 	deadline := time.After(2 * time.Second)
-	for {
-		if strings.Count(strings.Join(w.snapshot(), ","), "write") >= 2 { // event + heartbeat
-			break
-		}
+	for strings.Count(strings.Join(w.snapshot(), ","), "write") < 2 { // event + heartbeat
 		select {
 		case <-deadline:
 			t.Fatalf("no event and heartbeat written: %v", w.snapshot())
