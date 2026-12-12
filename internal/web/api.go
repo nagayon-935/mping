@@ -81,7 +81,7 @@ func handleSnapshot(cache *snapshotCache) http.HandlerFunc {
 		case err != nil:
 			writeError(w, http.StatusInternalServerError, "failed to encode snapshot")
 		default:
-			tag := fmt.Sprintf(`"%d.%d"`, key.gen, key.version)
+			tag := fmt.Sprintf(`"%d.%d.%d"`, key.gen, key.version, key.publish)
 			w.Header().Set("ETag", tag)
 			if r.Header.Get("If-None-Match") == tag {
 				w.WriteHeader(http.StatusNotModified)
