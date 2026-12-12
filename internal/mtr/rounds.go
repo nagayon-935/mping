@@ -98,16 +98,24 @@ func routeRound(ctx context.Context, prober HopProber, sock HopSocket, dest stri
 	}
 	var extension []pinger.HopReply
 	var reachability pinger.HopReply
+	// laterSent records that the reachability check or the extension got at
+	// least one probe out, so a first phase that sent nothing is not "no
+	// probe could be sent".
+	var laterSent bool
 	probeExtension := func() {
 		if ctx.Err() != nil {
 			return
 		}
 		const reachabilityTTL = 255
-		check, _ := fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, reachabilityTTL, reachabilityTTL, nil)
+		check, checkErr := fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, reachabilityTTL, reachabilityTTL, nil)
 		reachability = check[0]
+		sent := checkErr == nil
 		if reachability.ReachedDest && ctx.Err() == nil {
-			extension, _ = fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, firstLimit+1, lastTTL, record)
+			var extErr error
+			extension, extErr = fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, firstLimit+1, lastTTL, record)
+			sent = sent || extErr == nil
 		}
+		laterSent = sent
 	}
 	var wg sync.WaitGroup
 	if firstLimit < lastTTL && record != nil {
@@ -135,7 +143,7 @@ func routeRound(ctx context.Context, prober HopProber, sock HopSocket, dest stri
 	if err == nil && reachability.UnreachableReason != "" && !replies[hopCount-1].ReachedDest {
 		err = unreachableError(dest, reachability)
 	}
-	if err == nil && sendErr != nil {
+	if err == nil && sendErr != nil && !laterSent {
 		// Keep every slot so later probes can fill the path, but report
 		// that this round sent nothing.
 		err = sendErr
@@ -152,6 +160,13 @@ func discover(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.
 	var sendErr *routeSendError
 	if err != nil && !errors.As(err, &sendErr) {
 		return 0, err
+	}
+	// A round that sent nothing learned nothing: keep a known route as it is
+	// and only lay out empty slots when there is none yet.
+	if sendErr != nil {
+		if known := len(mtr.View()); known > 0 {
+			return known, err
+		}
 	}
 
 	// Resize the path, including TTLs that failed to send or got no reply.

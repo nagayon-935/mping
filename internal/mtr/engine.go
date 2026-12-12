@@ -180,6 +180,9 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 	hopCount := 0
 	waitingForRoute := false
 
+	// sendFailed marks an error shown because no probe could be sent; the
+	// next round that sends clears it.
+	var sendFailed bool
 	rediscover := func() {
 		// Reopen the socket when the target's address changed after DNS
 		// re-resolution.
@@ -209,14 +212,17 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		}
 		waitingForRoute = false
 		// A round where nothing could be sent keeps its slots for later
-		// probes but must not look like a clean, silent route.
-		if sendErr != nil {
-			mtr.SetError(err.Error())
-		} else {
-			mtr.SetError("")
-		}
+		// probes but must not look like a clean, silent route, and it has
+		// no new path to compare for flaps.
 		first := hopCount == 0
 		hopCount = newHopCount
+		if sendErr != nil {
+			sendFailed = true
+			mtr.SetError(err.Error())
+			return
+		}
+		sendFailed = false
+		mtr.SetError("")
 		if first {
 			return
 		}
@@ -243,9 +249,21 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			rediscover()
 		case <-probeC:
 			if hopCount > 0 && !waitingForRoute {
-				if err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann); err != nil && ctx.Err() == nil {
+				err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
+				var sendErr *routeSendError
+				switch {
+				case ctx.Err() != nil:
+				case errors.As(err, &sendErr):
+					// Nothing could be sent this round: show it, but keep
+					// probing so the route resumes as soon as sends work.
+					sendFailed = true
+					mtr.SetError(err.Error())
+				case err != nil:
 					waitingForRoute = true
 					mtr.SetError(err.Error())
+				case sendFailed:
+					sendFailed = false
+					mtr.SetError("")
 				}
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -556,5 +557,103 @@ func TestEngine_AllSendsFailingIsReported(t *testing.T) {
 	}
 	if got := target.MTR().Error(); !strings.Contains(got, "temporary send error") {
 		t.Fatalf("MTR error = %q, want it to carry the send error", got)
+	}
+}
+
+// switchableProber fails every send while failing is set.
+type switchableProber struct {
+	*fakeProber
+	failing atomic.Bool
+}
+
+func (p *switchableProber) ProbeHop(ctx context.Context, s HopSocket, dest string, ttl, traceID int, timeout time.Duration) (pinger.HopReply, error) {
+	if p.failing.Load() {
+		return pinger.HopReply{}, errors.New("temporary send error")
+	}
+	return p.fakeProber.ProbeHop(ctx, s, dest, ttl, traceID, timeout)
+}
+
+// A send outage during regular probing is reported, but probing keeps going
+// and the error clears once sends work again: it must not park the target
+// until the next rediscovery (10 minutes by default).
+func TestEngine_ProbingRecoversAfterASendOutage(t *testing.T) {
+	target := newTestTarget("1.1.1.1")
+	prober := &switchableProber{fakeProber: newFakeProber(map[int]pinger.HopReply{
+		1: {SrcIP: "1.1.1.1", Responded: true, ReachedDest: true},
+	})}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	waitForSent(t, target, 1, 2*time.Second)
+
+	prober.failing.Store(true)
+	waitFor(t, 2*time.Second, "send error shown", func() bool { return target.MTR().Error() != "" })
+	sent := firstHopSent(target)
+	prober.failing.Store(false)
+	waitFor(t, 2*time.Second, "probing resumed and error cleared", func() bool {
+		return firstHopSent(target) > sent && target.MTR().Error() == ""
+	})
+}
+
+// A rediscovery round in which nothing could be sent keeps the known route.
+func TestDiscover_SendOutageKeepsTheKnownRoute(t *testing.T) {
+	prober := &switchableProber{fakeProber: newFakeProber(map[int]pinger.HopReply{
+		1: {SrcIP: "10.0.0.1", Responded: true},
+		2: {SrcIP: "8.8.8.8", Responded: true, ReachedDest: true},
+	})}
+	m := stats.NewTargetStats("8.8.8.8").MTR()
+	cfg := (&Config{MaxHops: 5}).withDefaults()
+	if n, err := discover(context.Background(), prober, &fakeHopSocket{}, m, "8.8.8.8", cfg, nil, nil); err != nil || n != 2 {
+		t.Fatalf("first discovery = %d, %v", n, err)
+	}
+	prober.failing.Store(true)
+	n, err := discover(context.Background(), prober, &fakeHopSocket{}, m, "8.8.8.8", cfg, nil, nil)
+	var sendErr *routeSendError
+	if !errors.As(err, &sendErr) {
+		t.Fatalf("err = %v, want a *routeSendError", err)
+	}
+	if v := m.View(); n != 2 || len(v) != 2 || v[0].IP != "10.0.0.1" || v[1].IP != "8.8.8.8" {
+		t.Fatalf("route after the outage = %d hops %+v, want the known 2-hop route", n, v)
+	}
+}
+
+// ttlFailingProber cannot send at or below failUpTo but can above it.
+type ttlFailingProber struct {
+	*fakeProber
+	failUpTo int
+}
+
+func (p ttlFailingProber) ProbeHop(ctx context.Context, s HopSocket, dest string, ttl, traceID int, timeout time.Duration) (pinger.HopReply, error) {
+	if ttl <= p.failUpTo {
+		return pinger.HopReply{}, errors.New("temporary send error")
+	}
+	return p.fakeProber.ProbeHop(ctx, s, dest, ttl, traceID, timeout)
+}
+
+// Sends that fail only in the first phase are not "nothing could be sent"
+// when the reachability check and the extension went out.
+func TestRouteRound_SendErrorOnlyWhenEveryPhaseFailed(t *testing.T) {
+	prober := ttlFailingProber{fakeProber: newFakeProber(map[int]pinger.HopReply{
+		255: {SrcIP: "8.8.8.8", Responded: true, ReachedDest: true},
+		22:  {SrcIP: "8.8.8.8", Responded: true, ReachedDest: true},
+	}), failUpTo: unresponsiveMaxHops}
+	cfg := (&Config{}).withDefaults() // limits unresponsive hops
+	_, _, err := routeRound(context.Background(), prober, &fakeHopSocket{}, "8.8.8.8", cfg, nil, cfg.MaxHops, nil)
+	var sendErr *routeSendError
+	if errors.As(err, &sendErr) {
+		t.Fatalf("err = %v although the later phases were sent", err)
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
