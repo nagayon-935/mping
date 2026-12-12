@@ -3,6 +3,7 @@ package mtr
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -655,5 +656,86 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 			t.Fatalf("timed out waiting for: %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// destProber records the destination of every probe and can refuse to open
+// a socket for chosen destinations.
+type destProber struct {
+	*fakeProber
+	mu       sync.Mutex
+	dests    []string
+	failOpen map[string]bool
+}
+
+func (p *destProber) OpenHopSocket(ctx context.Context, dest string) (HopSocket, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failOpen[dest] {
+		return nil, errors.New("cannot open socket for " + dest)
+	}
+	return &fakeHopSocket{}, nil
+}
+
+func (p *destProber) ProbeHop(ctx context.Context, s HopSocket, dest string, ttl, traceID int, timeout time.Duration) (pinger.HopReply, error) {
+	p.mu.Lock()
+	p.dests = append(p.dests, dest)
+	p.mu.Unlock()
+	return pinger.HopReply{SrcIP: dest, Responded: true, ReachedDest: true}, nil
+}
+
+func (p *destProber) probedSince(n int) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.dests[n:]...)
+}
+
+func (p *destProber) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.dests)
+}
+
+// When DNS moves the target, probing follows at the next probe tick rather
+// than at the next rediscovery, and the move is not a route flap.
+func TestEngine_FollowsADestinationChangePromptly(t *testing.T) {
+	target := newTestTarget("192.0.2.1")
+	prober := &destProber{fakeProber: newFakeProber(nil), failOpen: map[string]bool{}}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	waitFor(t, 2*time.Second, "first probes", func() bool { return prober.count() > 3 })
+
+	target.SetIP("198.51.100.1")
+	waitFor(t, 2*time.Second, "probes to the new address", func() bool {
+		return slices.Contains(prober.probedSince(0), "198.51.100.1")
+	})
+	if n, _, desc := target.MTR().FlapInfo(); n != 0 {
+		t.Fatalf("destination change counted as %d flap(s): %s", n, desc)
+	}
+}
+
+// If no socket can be opened for the new address, the old one is not
+// probed any more and the error is shown.
+func TestEngine_StopsProbingTheOldDestinationWhenTheNewOneCannotOpen(t *testing.T) {
+	target := newTestTarget("192.0.2.1")
+	prober := &destProber{fakeProber: newFakeProber(nil), failOpen: map[string]bool{"198.51.100.1": true}}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	waitFor(t, 2*time.Second, "first probes", func() bool { return prober.count() > 3 })
+
+	target.SetIP("198.51.100.1")
+	waitFor(t, 2*time.Second, "open error shown", func() bool {
+		return strings.Contains(target.MTR().Error(), "cannot open socket")
+	})
+	n := prober.count()
+	time.Sleep(100 * time.Millisecond)
+	if got := prober.probedSince(n); len(got) > 0 {
+		t.Fatalf("kept probing after the destination moved: %v", got)
 	}
 }

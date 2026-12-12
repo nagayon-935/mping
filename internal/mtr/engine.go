@@ -186,9 +186,19 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 	rediscover := func() {
 		// Reopen the socket when the target's address changed after DNS
 		// re-resolution.
+		// A new destination's route is not a flap of the old one.
+		moved := false
 		if current := ts.EffectiveAddress(); sock == nil || current != dest {
+			moved = sock != nil
 			next, err := prober.OpenHopSocket(ctx, current)
 			if err != nil {
+				// Never keep probing the old address: stop until a
+				// socket for the current one opens.
+				if sock != nil {
+					sock.Close()
+					sock, dest = nil, ""
+				}
+				waitingForRoute = true
 				if ctx.Err() == nil {
 					mtr.SetError(err.Error())
 				}
@@ -214,7 +224,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		// A round where nothing could be sent keeps its slots for later
 		// probes but must not look like a clean, silent route, and it has
 		// no new path to compare for flaps.
-		first := hopCount == 0
+		first := hopCount == 0 || moved
 		hopCount = newHopCount
 		if sendErr != nil {
 			sendFailed = true
@@ -248,6 +258,12 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		case <-rediscoverTicker.C:
 			rediscover()
 		case <-probeC:
+			// Follow a DNS change (or retry a socket that failed to
+			// open) at the probe tick, not at the next rediscovery.
+			if sock == nil || ts.EffectiveAddress() != dest {
+				rediscover()
+				continue
+			}
 			if hopCount > 0 && !waitingForRoute {
 				err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
 				var sendErr *routeSendError
