@@ -1,0 +1,158 @@
+[yellow::b]router.[example[][-::-]  Target #<ID>
+IP: 192.0.2.2
+Source: Auto
+Started: <DATETIME>  (<ELAPSED> elapsed)
+Ping statistics window: <DATETIME>
+Measurements: running | Health: warn — Recent loss 33.3% > 20.0%
+Recent loss (60s): 33.3% | Consecutive failures / replies: 1 / 0
+Last probe: <DATETIME> | Last reply: <DATETIME>
+Interval: 1s | Timeout: 2s | Payload: 56 bytes
+
+[yellow]Ping[-]
+Sent: 5 | Received: 2 | Loss: 1 | Cancelled: 0
+Loss ratio (completed attempts): 33.3% | DUP: 1 | Late: 1
+RTT last/min/avg/max: 18.00ms / 12.00ms / 15.00ms / 18.00ms
+Jitter: 0.38ms | TTL: 57 | Last loss: <AGO>
+Error: timeout [x[]
+ASN: AS64500 Example [Org[] | PTR: router.[ptr[] | Interface MTU: 1500 | PMTU: 1450 (estimated) | PMTU payload: 1402
+[yellow]Destination IP changed 1 times during this measurement.[-]
+  <CLOCK>  IP 192.0.2.1
+  <CLOCK>  IP 192.0.2.2
+
+[yellow]Route[-]
+10.0.0.1 → 198.51.100.[9[]
+
+[yellow]Ports[-]
+443/tcp  Open  RTT 4.00ms  Open 1  Closed/Filtered 0
+53/udp  Closed [filtered[]  RTT -  Open 0  Closed/Filtered 0
+
+[yellow]Target Events[-]
+7 older events omitted.
+<CLOCK>  ping: event [tag[] c
+<CLOCK>  ping: event [tag[] d
+<CLOCK>  ping: event [tag[] e
+<CLOCK>  ping: event [tag[] f
+<CLOCK>  ping: event [tag[] g
+<CLOCK>  ping: event [tag[] h
+<CLOCK>  ping: event [tag[] i
+<CLOCK>  ping: event [tag[] j
+<CLOCK>  ping: event [tag[] k
+<CLOCK>  ping: event [tag[] l
+<CLOCK>  ping: event [tag[] m
+<CLOCK>  ping: event [tag[] n
+<CLOCK>  ping: event [tag[] o
+<CLOCK>  ping: event [tag[] p
+<CLOCK>  ping: event [tag[] q
+<CLOCK>  ping: event [tag[] r
+<CLOCK>  ping: event [tag[] s
+<CLOCK>  ping: event [tag[] t
+<CLOCK>  ping: event [tag[] u
+<CLOCK>  ping: event [tag[] v
+<CLOCK>  ping: event [tag[] w
+<CLOCK>  ping: event [tag[] x
+<CLOCK>  ping: event [tag[] y
+<CLOCK>  ping: event [tag[] z
+<CLOCK>  ping: event [tag[] a
+<CLOCK>  ping: event [tag[] b
+<CLOCK>  ping: event [tag[] c
+<CLOCK>  ping: event [tag[] d
+<CLOCK>  ping: event [tag[] e
+<CLOCK>  ping: event [tag[] f
+<CLOCK>  ping: event [tag[] g
+<CLOCK>  ping: event [tag[] h
+<CLOCK>  ping: event [tag[] i
+<CLOCK>  ping: event [tag[] j
+<CLOCK>  ping: event [tag[] k
+<CLOCK>  ping: event [tag[] l
+<CLOCK>  ping: event [tag[] m
+<CLOCK>  ping: event [tag[] n
+<CLOCK>  ping: event [tag[] o
+<CLOCK>  ping: event [tag[] p
+<CLOCK>  ping: event [tag[] q
+<CLOCK>  ping: event [tag[] r
+<CLOCK>  ping: event [tag[] s
+<CLOCK>  ping: event [tag[] t
+<CLOCK>  ping: event [tag[] u
+<CLOCK>  ping: event [tag[] v
+<CLOCK>  ping: event [tag[] w
+<CLOCK>  ping: event [tag[] x
+<CLOCK>  ping: event [tag[] y
+<CLOCK>  ping: event [tag[] z
+<CLOCK>  ping: event [tag[] a
+<CLOCK>  ping: event [tag[] b
+<CLOCK>  ping: event [tag[] c
+<CLOCK>  ping: event [tag[] d
+<CLOCK>  ping: event [tag[] e
+<CLOCK>  ping: event [tag[] f
+<CLOCK>  ping: event [tag[] g
+<CLOCK>  ping: event [tag[] h
+<CLOCK>  ping: event [tag[] i
+<CLOCK>  ping: event [tag[] j
+<CLOCK>  ping: event [tag[] k
+<CLOCK>  ping: event [tag[] l
+<CLOCK>  ping: event [tag[] m
+<CLOCK>  ping: event [tag[] n
+<CLOCK>  ping: event [tag[] o
+<CLOCK>  ping: event [tag[] p
+<CLOCK>  ping: event [tag[] q
+<CLOCK>  ping: event [tag[] r
+<CLOCK>  ping: event [tag[] s
+<CLOCK>  ping: event [tag[] t
+<CLOCK>  ping: event [tag[] u
+<CLOCK>  ping: event [tag[] v
+<CLOCK>  ping: event [tag[] w
+<CLOCK>  ping: event [tag[] x
+<CLOCK>  ping: event [tag[] y
+<CLOCK>  ping: event [tag[] z
+<CLOCK>  ping: event [tag[] a
+<CLOCK>  ping: event [tag[] b
+<CLOCK>  ping: event [tag[] c
+<CLOCK>  ping: event [tag[] d
+<CLOCK>  ping: event [tag[] e
+<CLOCK>  ping: event [tag[] f
+<CLOCK>  ping: event [tag[] g
+<CLOCK>  ping: event [tag[] h
+<CLOCK>  ping: event [tag[] i
+<CLOCK>  ping: event [tag[] j
+<CLOCK>  ping: event [tag[] k
+<CLOCK>  ping: event [tag[] l
+<CLOCK>  ping: event [tag[] m
+<CLOCK>  ping: event [tag[] n
+<CLOCK>  ping: event [tag[] o
+<CLOCK>  ping: event [tag[] p
+<CLOCK>  ping: event [tag[] q
+<CLOCK>  ping: event [tag[] r
+<CLOCK>  ping: event [tag[] s
+<CLOCK>  ping: event [tag[] t
+<CLOCK>  ping: event [tag[] u
+<CLOCK>  ping: event [tag[] v
+<CLOCK>  ping: event [tag[] w
+<CLOCK>  ping: event [tag[] x
+<CLOCK>  ping: event [tag[] y
+<CLOCK>  ping: event [tag[] z
+<CLOCK>  ping: event [tag[] a
+<CLOCK>  ping: event [tag[] b
+<CLOCK>  ping: event [tag[] c
+<CLOCK>  ping: event [tag[] d
+<CLOCK>  ping: event [tag[] e
+<CLOCK>  ping: event [tag[] f
+<CLOCK>  ping: event [tag[] g
+<CLOCK>  ping: event [tag[] h
+<CLOCK>  ping: event [tag[] i
+<CLOCK>  ping: event [tag[] j
+<CLOCK>  ping: event [tag[] k
+<CLOCK>  ping: event [tag[] l
+<CLOCK>  ping: event [tag[] m
+<CLOCK>  ping: event [tag[] n
+<CLOCK>  ping: event [tag[] o
+<CLOCK>  ping: event [tag[] p
+<CLOCK>  ping: event [tag[] q
+<CLOCK>  ping: event [tag[] r
+<CLOCK>  ping: event [tag[] s
+<CLOCK>  ping: event [tag[] t
+<CLOCK>  ping: event [tag[] u
+<CLOCK>  ping: event [tag[] v
+<CLOCK>  ping: event [tag[] w
+<CLOCK>  ping: event [tag[] x
+<CLOCK>  ping: event [tag[] y
+<CLOCK>  ping: event [tag[] z
