@@ -80,27 +80,41 @@ func (a *rttAccumulator) stddev() time.Duration {
 
 // appendHistory pushes rtt (which may be 0, e.g. to mark a failed probe)
 // into the ring buffer, lazily allocating it at size capacity on first use.
-func (a *rttAccumulator) appendHistory(rtt time.Duration, capacity int) {
+// It returns the physical index the sample was written to.
+func (a *rttAccumulator) appendHistory(rtt time.Duration, capacity int) int {
 	if a.history == nil {
 		a.history = make([]time.Duration, capacity)
 	}
-	a.history[a.historyIdx%capacity] = rtt
+	idx := a.historyIdx % capacity
+	a.history[idx] = rtt
 	a.historyIdx++
 	if a.historyLen < capacity {
 		a.historyLen++
 	}
+	return idx
+}
+
+// historyBounds resolves a request for the n trailing samples into the
+// physical index of the oldest one and the number actually available.
+// n is clamped to the retained sample count; n <= 0 yields (0, 0).
+// historyIdx counts writes, so the tail starts count slots before the next
+// write; the window spans at most two contiguous parts of the buffer
+// (start to the end, then from 0), wrapping modulo len(history).
+func (a *rttAccumulator) historyBounds(n int) (start, count int) {
+	count = min(n, a.historyLen)
+	if count <= 0 {
+		return 0, 0
+	}
+	return (a.historyIdx - count) % len(a.history), count
 }
 
 // historySnapshotWindow copies up to n trailing samples in chronological order.
-// historyIdx counts writes, so the tail starts n slots before the next write
-// and spans at most two contiguous parts of the buffer.
 func (a *rttAccumulator) historySnapshotWindow(n int) []time.Duration {
-	n = min(n, a.historyLen)
-	if n <= 0 {
+	start, count := a.historyBounds(n)
+	if count == 0 {
 		return nil
 	}
-	start := (a.historyIdx - n) % len(a.history)
-	out := make([]time.Duration, n)
+	out := make([]time.Duration, count)
 	copied := copy(out, a.history[start:])
 	copy(out[copied:], a.history)
 	return out
@@ -109,17 +123,16 @@ func (a *rttAccumulator) historySnapshotWindow(n int) []time.Duration {
 // windowMax returns the maximum RTT across up to n trailing samples in the
 // ring buffer without copying, or 0 when the window is empty.
 func (a *rttAccumulator) windowMax(n int) time.Duration {
-	n = min(n, a.historyLen)
-	if n <= 0 {
+	start, count := a.historyBounds(n)
+	if count == 0 {
 		return 0
 	}
-	start := (a.historyIdx - n) % len(a.history)
-	end := min(start+n, len(a.history))
+	end := min(start+count, len(a.history))
 	var peak time.Duration
 	for _, sample := range a.history[start:end] {
 		peak = max(peak, sample)
 	}
-	for _, sample := range a.history[:n-(end-start)] {
+	for _, sample := range a.history[:count-(end-start)] {
 		peak = max(peak, sample)
 	}
 	return peak

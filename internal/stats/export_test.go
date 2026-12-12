@@ -309,7 +309,7 @@ func BenchmarkBuildSnapshotWithPortHistory(b *testing.B) {
 		target := NewTargetStats("host")
 		ports := []*PortCheckResult{NewPortCheckResult(80, "tcp"), NewPortCheckResult(443, "tcp")}
 		target.SetPortResults(ports)
-		for range historySize {
+		for range HistoryCapacity {
 			target.IncSent()
 			target.OnSuccess(time.Millisecond, 64)
 			for _, port := range ports {

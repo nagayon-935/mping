@@ -134,9 +134,9 @@ func (t *TargetStats) pingViewLocked(n int) TargetView {
 }
 
 // GetView returns a thread-safe snapshot of the current statistics,
-// including the full RTT history ring (up to historySize entries).
+// including the full RTT history ring (up to HistoryCapacity entries).
 func (t *TargetStats) GetView() TargetView {
-	return t.GetViewWindow(historySize)
+	return t.GetViewWindow(HistoryCapacity)
 }
 
 // GetViewWindow copies at most n trailing RTT samples for the target and

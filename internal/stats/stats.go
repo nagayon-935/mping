@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	historySize   = 3000 // Ping samples: about 5 minutes at the minimum ping interval (100ms).
-	jitterDivisor = 16   // RFC 1889 §A.8 smoothing factor: J = J + (|D| - J) / 16
+	// HistoryCapacity is the depth of each target's RTT ring: about 5 minutes
+	// of ping samples at the minimum ping interval (100ms).
+	HistoryCapacity = 3000
+	jitterDivisor   = 16 // RFC 1889 §A.8 smoothing factor: J = J + (|D| - J) / 16
 )
 
 // targetIDs allocates TargetStats.ID() values.

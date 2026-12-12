@@ -173,20 +173,20 @@ func TestTargetStatsSuccessStatsAndView(t *testing.T) {
 
 func TestTargetStatsHistoryRing(t *testing.T) {
 	tgt := NewTargetStats("example.com")
-	for i := 1; i <= historySize+1; i++ {
+	for i := 1; i <= HistoryCapacity+1; i++ {
 		tgt.IncSent()
 		tgt.OnSuccess(time.Duration(i)*time.Millisecond, 64)
 	}
 
 	view := tgt.GetView()
-	if len(view.History) != historySize {
-		t.Fatalf("History size: got %d, want %d", len(view.History), historySize)
+	if len(view.History) != HistoryCapacity {
+		t.Fatalf("History size: got %d, want %d", len(view.History), HistoryCapacity)
 	}
 	if view.History[0] != 2*time.Millisecond {
 		t.Fatalf("History[0]: got %v, want %v", view.History[0], 2*time.Millisecond)
 	}
-	if view.History[len(view.History)-1] != time.Duration(historySize+1)*time.Millisecond {
-		t.Fatalf("History[last]: got %v, want %v", view.History[len(view.History)-1], time.Duration(historySize+1)*time.Millisecond)
+	if view.History[len(view.History)-1] != time.Duration(HistoryCapacity+1)*time.Millisecond {
+		t.Fatalf("History[last]: got %v, want %v", view.History[len(view.History)-1], time.Duration(HistoryCapacity+1)*time.Millisecond)
 	}
 }
 
@@ -457,20 +457,20 @@ func TestPortCheckResult_GetView_History(t *testing.T) {
 		}
 	})
 
-	t.Run("history wraps at historySize", func(t *testing.T) {
+	t.Run("history wraps at HistoryCapacity", func(t *testing.T) {
 		r := &PortCheckResult{port: 80, protocol: "tcp", status: "Checking..."}
-		for i := 1; i <= historySize+1; i++ {
+		for i := 1; i <= HistoryCapacity+1; i++ {
 			r.SetResult("Open", time.Duration(i)*time.Millisecond)
 		}
 		view := r.GetView()
-		if len(view.History) != historySize {
-			t.Fatalf("History len: got %d, want %d", len(view.History), historySize)
+		if len(view.History) != HistoryCapacity {
+			t.Fatalf("History len: got %d, want %d", len(view.History), HistoryCapacity)
 		}
 		if view.History[0] != 2*time.Millisecond {
 			t.Errorf("History[0] after wrap: got %v, want 2ms", view.History[0])
 		}
-		if view.History[historySize-1] != time.Duration(historySize+1)*time.Millisecond {
-			t.Errorf("History[last] after wrap: got %v, want %v", view.History[historySize-1], time.Duration(historySize+1)*time.Millisecond)
+		if view.History[HistoryCapacity-1] != time.Duration(HistoryCapacity+1)*time.Millisecond {
+			t.Errorf("History[last] after wrap: got %v, want %v", view.History[HistoryCapacity-1], time.Duration(HistoryCapacity+1)*time.Millisecond)
 		}
 	})
 
@@ -593,7 +593,7 @@ func TestGetPingViewWindowSkipsMonitorDetails(t *testing.T) {
 
 func TestPingWindowMaxAcrossHistoryWrap(t *testing.T) {
 	target := NewTargetStats("example.com")
-	for i := range historySize - 2 {
+	for i := range HistoryCapacity - 2 {
 		target.IncSent()
 		target.OnSuccess(time.Duration(i+1)*time.Millisecond, 64)
 	}
@@ -612,7 +612,7 @@ func TestPingWindowMaxAcrossHistoryWrap(t *testing.T) {
 		{2, time.Millisecond},
 		{4, time.Millisecond},
 		{5, 50 * time.Second},
-		{historySize + 1, 50 * time.Second},
+		{HistoryCapacity + 1, 50 * time.Second},
 	} {
 		if got := target.PingWindowMax(tc.points); got != tc.want {
 			t.Errorf("PingWindowMax(%d) = %v, want %v", tc.points, got, tc.want)
@@ -648,5 +648,5 @@ func TestTargetStats_SetIPChangeClearsStaleMetadataAndSkipsNoOpBumps(t *testing.
 }
 
 func (r *PortCheckResult) GetView() PortCheckView {
-	return r.getViewWindow(historySize)
+	return r.getViewWindow(HistoryCapacity)
 }

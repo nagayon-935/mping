@@ -77,11 +77,11 @@ func TestHistorySnapshotWindow_Empty(t *testing.T) {
 
 func TestRttAccumulator_HistorySnapshotWindow_MatchesFullSnapshotTail(t *testing.T) {
 	var a rttAccumulator
-	for i := 1; i <= historySize+50; i++ {
-		a.appendHistory(time.Duration(i)*time.Millisecond, historySize)
+	for i := 1; i <= HistoryCapacity+50; i++ {
+		a.appendHistory(time.Duration(i)*time.Millisecond, HistoryCapacity)
 	}
 
-	full := a.historySnapshotWindow(historySize)
+	full := a.historySnapshotWindow(HistoryCapacity)
 	window := a.historySnapshotWindow(30)
 
 	if len(window) != 30 {
@@ -93,8 +93,8 @@ func TestRttAccumulator_HistorySnapshotWindow_MatchesFullSnapshotTail(t *testing
 
 func TestRttAccumulator_HistorySnapshotWindow_FewerSamplesThanWindow(t *testing.T) {
 	var a rttAccumulator
-	a.appendHistory(1*time.Millisecond, historySize)
-	a.appendHistory(2*time.Millisecond, historySize)
+	a.appendHistory(1*time.Millisecond, HistoryCapacity)
+	a.appendHistory(2*time.Millisecond, HistoryCapacity)
 
 	got := a.historySnapshotWindow(30)
 	assertDurationsEqual(t, got, durs(1, 2))

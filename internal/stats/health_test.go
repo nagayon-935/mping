@@ -72,12 +72,12 @@ func TestTimestampedHistoryRingResetAndMeasurementState(t *testing.T) {
 	target := NewTargetStats("router")
 	start := time.Now().Add(-time.Hour)
 	target.mu.Lock()
-	for i := range historySize + 10 {
+	for i := range HistoryCapacity + 10 {
 		target.appendHistoryLocked(time.Millisecond, start.Add(time.Duration(i)*time.Second))
 	}
 	target.mu.Unlock()
-	samples := target.HistorySamples(historySize)
-	if len(samples) != historySize || !samples[0].At.Equal(start.Add(10*time.Second)) || *samples[len(samples)-1].RTTMS != 1 {
+	samples := target.HistorySamples(HistoryCapacity)
+	if len(samples) != HistoryCapacity || !samples[0].At.Equal(start.Add(10*time.Second)) || *samples[len(samples)-1].RTTMS != 1 {
 		t.Fatal("timestamp ring not aligned")
 	}
 	target.OnFailure("timeout")

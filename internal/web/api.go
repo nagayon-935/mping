@@ -15,7 +15,7 @@ import (
 
 // maxHistoryPoints caps ?n= on the history endpoint; it matches the depth of
 // the RTT ring each target keeps.
-const maxHistoryPoints = 3000
+const maxHistoryPoints = stats.HistoryCapacity
 
 const defaultHistoryPoints = 300
 

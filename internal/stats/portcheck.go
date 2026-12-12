@@ -69,7 +69,7 @@ func (r *PortCheckResult) recordRTT(rtt time.Duration) {
 		return
 	}
 	r.rtt.record(rtt)
-	r.rtt.appendHistory(rtt, historySize)
+	r.rtt.appendHistory(rtt, HistoryCapacity)
 }
 
 // CurrentStatus returns the current port status string without copying the
