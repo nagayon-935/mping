@@ -40,6 +40,7 @@ func validateBinding(cfg config) error {
 		if err != nil {
 			return fmt.Errorf("source: expected an IP address")
 		}
+		address = address.Unmap() // match resolveNetwork/classifySourceIP/socket family
 		if cfg.ipv4Only && !address.Is4() || cfg.ipv6Only && address.Is4() {
 			return fmt.Errorf("source: address does not match the selected IP family")
 		}
