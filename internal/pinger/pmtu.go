@@ -94,10 +94,11 @@ func (p *Pinger) discoverIPv4MaxPayload(ctx context.Context, dstAddr *net.IPAddr
 	}
 	defer release()
 	ok, hop, err := canSendPayloadFn(ctx, p, dstAddr, low, id)
-	if err != nil {
-		return 0, hop, err
+	// Cancellation closes the socket; report it rather than the read error.
+	if cerr := ctx.Err(); cerr != nil {
+		return 0, hop, cerr
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return 0, hop, err
 	}
 	if !ok {
@@ -116,10 +117,10 @@ func (p *Pinger) discoverIPv4MaxPayload(ctx context.Context, dstAddr *net.IPAddr
 		}
 		mid := (low + high + 1) / 2
 		ok, hopIP, err := canSendPayloadFn(ctx, p, dstAddr, mid, id)
-		if err != nil {
-			return 0, "", err
+		if cerr := ctx.Err(); cerr != nil {
+			return 0, "", cerr
 		}
-		if err := ctx.Err(); err != nil {
+		if err != nil {
 			return 0, "", err
 		}
 		if ok {
@@ -212,7 +213,7 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		return false, "", err
 	}
 
-	return waitIPv4PMTUReply(rc, id)
+	return waitIPv4PMTUReply(rc, id, payloadLen)
 }
 
 // openIPv4PMTUSocket selects the source and opens a socket for header-included
@@ -233,8 +234,12 @@ func (p *Pinger) openIPv4PMTUSocket() (net.PacketConn, string, error) {
 }
 
 // waitIPv4PMTUReply accepts a matching echo or fragmentation-needed response.
-// All read errors remain equivalent to no reply.
-func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
+// An echo matches only with this probe's payload size: every probe of one
+// discovery shares ID and Seq, so a late reply to an earlier, smaller probe
+// must not count as this one getting through. A read timeout is no reply;
+// any other read or deadline failure is returned, not mistaken for a path
+// that drops the size.
+func waitIPv4PMTUReply(rc pmtuRawConn, id, payloadLen int) (bool, string, error) {
 	deadline := time.Now().Add(pmtuProbeTimeout)
 	// The receive buffer must be large enough to hold a full ICMP Echo Reply
 	// for any probe size we send. Using probeBufferSize (1500) would cause
@@ -242,12 +247,15 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
 	// and producing false-positive OK results.
 	buf := make([]byte, receiverBufferSize)
 	for time.Now().Before(deadline) {
-		_ = rc.SetReadDeadline(deadline)
+		if err := rc.SetReadDeadline(deadline); err != nil {
+			return false, "", fmt.Errorf("PMTU read deadline: %w", err)
+		}
 		hdr, pld, _, err := rc.ReadFrom(buf)
 		if err != nil {
-			// A read timeout or any other read error (e.g. socket closed) is
-			// treated as no reply.
-			return false, "", nil
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				return false, "", nil
+			}
+			return false, "", fmt.Errorf("PMTU read: %w", err)
 		}
 		parsed, err := icmp.ParseMessage(protoICMP, pld)
 		if err != nil {
@@ -256,7 +264,7 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
 		switch parsed.Type {
 		case ipv4.ICMPTypeEchoReply:
 			if echo, ok := parsed.Body.(*icmp.Echo); ok {
-				if echo.ID == id && echo.Seq == 0 {
+				if echo.ID == id && echo.Seq == 0 && len(echo.Data) == payloadLen {
 					return true, "", nil
 				}
 			}

@@ -255,8 +255,13 @@ func TestCanSendPayload_ClassifiesTheProbe(t *testing.T) {
 	reply := func(typ icmp.Type, code int, body icmp.MessageBody) rawRead {
 		return rawRead{hdr: router, payload: mustMarshal(t, &icmp.Message{Type: typ, Code: code, Body: body})}
 	}
+	// echoReply answers the 100-byte probe; staleReply is a late answer to an
+	// earlier, smaller probe that reused the ID.
 	echoReply := func(id int) rawRead {
-		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id})
+		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id, Data: make([]byte, 100)})
+	}
+	staleReply := func(id int) rawRead {
+		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id, Data: make([]byte, 10)})
 	}
 	fragNeeded := func(code, id int) rawRead {
 		return reply(ipv4.ICMPTypeDestinationUnreachable, code, &icmp.DstUnreach{Data: ipPacketWithEcho(false, id, 0)})
@@ -278,6 +283,9 @@ func TestCanSendPayload_ClassifiesTheProbe(t *testing.T) {
 		{"another probe's fragmentation needed is ignored", &fakeRawConn{reads: []rawRead{fragNeeded(4, id+1)}}, false, "", false},
 		{"other unreachable codes are ignored", &fakeRawConn{reads: []rawRead{fragNeeded(1, id)}}, false, "", false},
 		{"no reply before the deadline", &fakeRawConn{}, false, "", false},
+		{"a smaller probe's late reply is not this probe's", &fakeRawConn{reads: []rawRead{staleReply(id)}}, false, "", false},
+		{"a read failure other than timeout is returned", &fakeRawConn{readErr: errors.New("socket broke")}, false, "", true},
+		{"failing to set the read deadline is returned", &fakeRawConn{deadlineErr: errors.New("no deadline")}, false, "", true},
 		{"EMSGSIZE on send means too large", &fakeRawConn{writeErr: syscall.EMSGSIZE}, false, "", false},
 		{"other send errors are returned", &fakeRawConn{writeErr: errors.New("boom")}, false, "", true},
 	}
