@@ -9,6 +9,7 @@ package pinger
 // passing unmodified across any further rewrite of the loop.
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
@@ -365,5 +366,39 @@ func TestSettleReply_AcceptsUnicastAnswersToMulticastAndBroadcast(t *testing.T) 
 		if !p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.7")}, unacked, newRecentSeqHistory()) {
 			t.Errorf("%s: a unicast answer was rejected", dst)
 		}
+	}
+}
+
+// A slow DNS re-resolution must not stall the worker: replies are still
+// settled and probes still sent while the lookup is outstanding.
+func TestRunWorker_KeepsProbingWhileReResolving(t *testing.T) {
+	r := newWorkerRig(t, 3)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var calls atomic.Int32
+	r.p.resolveWithContext = func(ctx context.Context, _, _ string) (*net.IPAddr, error) {
+		if calls.Add(1) > 1 { // every re-resolution hangs
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)}, nil
+	}
+	r.p.ResolveInterval = 5 * time.Millisecond
+	for n := 1; n <= 3; n++ {
+		r.replyOnWrite(n, reply{TTL: 64, Seq: n})
+	}
+
+	done := r.runAsync(30*time.Millisecond, 100*time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		r.stopAndJoin(done)
+		t.Fatalf("worker stalled behind a hanging DNS re-resolution: %+v", r.target.GetView())
+	}
+	if v := r.target.GetView(); v.Sent != 3 || v.Recv != 3 {
+		t.Fatalf("Sent=%d Recv=%d, want 3 and 3", v.Sent, v.Recv)
 	}
 }

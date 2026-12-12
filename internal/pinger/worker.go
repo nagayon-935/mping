@@ -163,6 +163,13 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 	}
 	dnsTicker := time.NewTicker(resInterval)
 	defer dnsTicker.Stop()
+	// Re-resolution runs beside the loop: a lookup can take up to
+	// resolveTimeout, and replies and timeouts must be handled meanwhile.
+	// The buffer lets a lookup finishing after the worker returned exit.
+	resolveCtx, cancelResolve := context.WithCancel(ctx)
+	defer cancelResolve()
+	resolved := make(chan *net.IPAddr, 1)
+	resolving := false
 
 	// sweepTimer is created stopped: it's only armed once the first probe
 	// is sent (rearmSweepTimer no-ops while unacked is empty).
@@ -211,7 +218,14 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			return
 
 		case <-dnsTicker.C:
-			if newAddr := p.resolveTargetContext(ctx, t); newAddr != nil {
+			if !resolving {
+				resolving = true
+				p.wg.Go(func() { resolved <- p.resolveTargetContext(resolveCtx, t) })
+			}
+
+		case newAddr := <-resolved:
+			resolving = false
+			if newAddr != nil {
 				dstAddr = newAddr
 			}
 
