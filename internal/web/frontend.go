@@ -90,8 +90,14 @@ func (f *snapshotFetcher) get(fresh bool) ([]byte, string, error) {
 	case http.StatusNotModified:
 		f.err = nil
 	case http.StatusOK:
-		f.body, f.err = io.ReadAll(resp.Body)
-		f.tag = resp.Header.Get("ETag")
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			// Never keep a partial body or its ETag: a later 304 would
+			// otherwise bless the truncated snapshot.
+			f.body, f.tag, f.err = nil, "", fmt.Errorf("backend snapshot: read body: %w", err)
+			break
+		}
+		f.body, f.tag, f.err = body, resp.Header.Get("ETag"), nil
 	default:
 		f.body, f.tag, f.err = nil, "", fmt.Errorf("backend snapshot: %s", resp.Status)
 	}
