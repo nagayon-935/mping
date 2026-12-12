@@ -77,39 +77,6 @@ func validateHostEntries(hosts []hostsfile.Entry, location string) error {
 	return nil
 }
 
-// validateHostNames rejects display names that would make two targets
-// indistinguishable: a name used twice, or a name equal to another entry's
-// host. A name is the target's identity in the UI, so either collision would
-// make two rows visually ambiguous.
-func validateHostNames(doc hostsfile.Document) error {
-	all := append([]hostsfile.Entry(nil), doc.Hosts...)
-	for _, g := range doc.Groups {
-		all = append(all, g.Hosts...)
-	}
-	hostCount := make(map[string]int, len(all))
-	for _, h := range all {
-		hostCount[h.Host]++
-	}
-	seen := make(map[string]bool)
-	for _, h := range all {
-		if h.Name == "" {
-			continue
-		}
-		if seen[h.Name] {
-			return fmt.Errorf("duplicate name %q: names must be unique", h.Name)
-		}
-		seen[h.Name] = true
-		others := hostCount[h.Name]
-		if h.Host == h.Name {
-			others--
-		}
-		if others > 0 {
-			return fmt.Errorf("name %q is also used as a host by another entry", h.Name)
-		}
-	}
-	return nil
-}
-
 // validateHostsDoc checks a hostsfile.Document for semantic errors.
 // Returns a non-nil error if any field is out of range or logically invalid.
 func validateHostsDoc(doc hostsfile.Document) error {
@@ -134,7 +101,7 @@ func validateHostsDoc(doc hostsfile.Document) error {
 			return err
 		}
 	}
-	if err := validateHostNames(doc); err != nil {
+	if err := hostsfile.ValidateNames(doc); err != nil {
 		return err
 	}
 	if doc.IntervalMs != nil && (*doc.IntervalMs < minIntervalMs || *doc.IntervalMs > maxIntervalMs) {

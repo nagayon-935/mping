@@ -223,7 +223,7 @@ func resolveNetBoxNames(rows []netBoxRow, reserved []Entry) []Entry {
 	if len(rows) == 0 {
 		return []Entry{}
 	}
-	hostCount := make(map[string]int, len(rows))
+	hostCount := make(hostCounts, len(rows))
 	baseCount := make(map[string]int, len(rows))
 	reservedNames := make(map[string]bool, len(reserved))
 	for _, h := range reserved {
@@ -239,11 +239,7 @@ func resolveNetBoxNames(rows []netBoxRow, reserved []Entry) []Entry {
 		}
 	}
 	collidesWithIdentity := func(name, ownHost string) bool {
-		n := hostCount[name]
-		if name == ownHost {
-			n--
-		}
-		return n > 0 || reservedNames[name]
+		return hostCount.matchesOtherHost(name, ownHost) || reservedNames[name]
 	}
 
 	cand := make([]string, len(rows))
