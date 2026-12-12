@@ -2,9 +2,10 @@ package hostsfile
 
 import "fmt"
 
-// hostCounts counts how many entries use each host string. It backs the one
-// collision rule shared by validation and NetBox name generation, so a name
-// the generator accepts can never be rejected by the validator.
+// hostCounts counts how many entries use each host string. It backs the
+// name-versus-host collision rule shared by ValidateNames and NetBox name
+// generation, so both apply the same per-entry check. It does not cover the
+// duplicate-name check or hosts merged in later (e.g. from the CLI).
 type hostCounts map[string]int
 
 // matchesOtherHost reports whether name equals the host of any entry other

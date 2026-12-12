@@ -385,3 +385,11 @@ func TestHistoryIncludesActualSampleTimesAndNullLoss(t *testing.T) {
 		t.Fatal("history timestamps were synthesized incorrectly")
 	}
 }
+
+// The history depth is part of the API contract: a change to
+// stats.HistoryCapacity must not silently move the ?n= cap.
+func TestHistoryAPICapRemains3000(t *testing.T) {
+	if maxHistoryPoints != 3000 {
+		t.Fatalf("maxHistoryPoints = %d, want 3000 (API contract)", maxHistoryPoints)
+	}
+}
