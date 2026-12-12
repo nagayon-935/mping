@@ -15,11 +15,11 @@ import (
 
 func TestPinger_ASNLookupDirect(t *testing.T) {
 	mockLookup := func(query string) ([]string, error) {
-		if strings.Contains(query, "8.8.8.8") || strings.Contains(query, "15169.asn") {
+		if strings.Contains(query, "8.8.8.8") || query == "AS15169.asn.cymru.com" {
 			if strings.Contains(query, "origin") {
 				return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
 			}
-			return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+			return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 		}
 		if strings.Contains(query, "1.1.1.1") {
 			return []string{"NA | 1.1.1.0/24 | US | arin | 1992-12-01"}, nil
@@ -73,8 +73,8 @@ func TestGetASNInfo_ExtractsCountryAndOrg(t *testing.T) {
 		switch {
 		case strings.Contains(query, "origin"):
 			return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
-		case strings.Contains(query, "15169.asn"):
-			return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+		case query == "AS15169.asn.cymru.com":
+			return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 		}
 		return nil, fmt.Errorf("not found")
 	}
@@ -306,7 +306,7 @@ func TestGetASNInfo_StopDuringOrgLookupDoesNotCache(t *testing.T) {
 		// still in flight when Stop() fires below.
 		close(orgEntered)
 		<-release
-		return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+		return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 	}
 
 	p := NewPingerWithOptions(nil, Options{LookupTXT: mockLookup})
@@ -397,8 +397,8 @@ func TestGetASNInfoForContext(t *testing.T) {
 			switch {
 			case strings.Contains(query, "origin"):
 				return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
-			case strings.Contains(query, "15169.asn"):
-				return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+			case query == "AS15169.asn.cymru.com":
+				return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 			}
 			return nil, fmt.Errorf("not found")
 		}
@@ -470,9 +470,9 @@ func TestGetASNInfo_SkipsPrivateAndCGNATByDefaultAndCachesOrgByASN(t *testing.T)
 		p := NewPingerWithOptions(nil, Options{
 			AsnEnabled: true,
 			LookupTXT: func(q string) ([]string, error) {
-				if strings.HasSuffix(q, ".asn.cymru.com") && !strings.Contains(q, "origin") {
+				if q == "AS15169.asn.cymru.com" {
 					orgQueries++
-					return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+					return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 				}
 				return []string{"15169 | 8.8.0.0/16 | US | arin | 1992-12-01"}, nil
 			},
