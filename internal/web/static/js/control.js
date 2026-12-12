@@ -47,13 +47,11 @@ function store(token) {
  * localStorage is per origin, i.e. per mping port.
  */
 export function createControl() {
-  let token = tokenFromHash(location.hash);
-  if (token) {
-    store(token);
-    history.replaceState(null, "", location.pathname + location.search);
-  } else {
-    token = readStored();
-  }
+  // A fragment token is only a candidate: it replaces the stored token once
+  // /session confirms it, so a wrong URL cannot clobber a valid stored one.
+  let pending = tokenFromHash(location.hash);
+  if (pending) history.replaceState(null, "", location.pathname + location.search);
+  let token = readStored();
   let allowed = false;
   let revision = 0;
 
@@ -91,8 +89,28 @@ export function createControl() {
     get allowed() { return allowed; },
     /** Asks the server whether this page may make changes. */
     async refresh() {
-      if (!token) return (allowed = false);
       const version = revision;
+      if (pending) {
+        const candidate = pending;
+        try {
+          const resp = await fetch("api/v1/session", { headers: authHeaders(candidate) });
+          const body = resp.ok ? await resp.json() : null;
+          if (version !== revision) return allowed;
+          if (body?.control === true) {
+            pending = null;
+            token = candidate;
+            allowed = true;
+            store(token);
+            return true;
+          }
+          // A definite rejection drops the candidate; transient failures
+          // keep it for the next refresh.
+          if (resp.ok || resp.status === 403) pending = null;
+        } catch {
+          // Unreachable: keep the candidate and fall back to the stored token.
+        }
+      }
+      if (!token) return (allowed = false);
       try {
         const resp = await fetch("api/v1/session", { headers: authHeaders(token) });
         const valid = resp.ok && (await resp.json()).control === true;
