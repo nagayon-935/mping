@@ -63,10 +63,7 @@ type TargetView struct {
 func (t *TargetStats) viewLocked(n int) TargetView {
 	view := t.pingViewLocked(n)
 	view.IPHistory = append([]IPChange(nil), t.ipHistory...)
-	view.PortResults = make([]PortCheckView, len(t.portResults))
-	for i, result := range t.portResults {
-		view.PortResults[i] = result.getViewWindow(n)
-	}
+	view.PortResults = t.portViewsLocked(n)
 	// MTRStats carries its own lock; snapshot it while the target reference
 	// is protected by TargetStats.mu.
 	if t.mtrStats != nil {
@@ -75,6 +72,17 @@ func (t *TargetStats) viewLocked(n int) TargetView {
 		view.MTRError = t.mtrStats.Error()
 	}
 	return view
+}
+
+// portViewsLocked snapshots every port result with up to n RTT samples. The
+// caller holds t.mu for reading (TargetStats.mu is taken before each
+// PortCheckResult.mu).
+func (t *TargetStats) portViewsLocked(n int) []PortCheckView {
+	views := make([]PortCheckView, len(t.portResults))
+	for i, result := range t.portResults {
+		views[i] = result.getViewWindow(n)
+	}
+	return views
 }
 
 func (t *TargetStats) pingViewLocked(n int) TargetView {
@@ -182,4 +190,13 @@ func FormatHop(ip, asn, org, ptr string) string {
 		out += " " + ptr
 	}
 	return out
+}
+
+// GetPortView returns a snapshot limited to what the port monitor shows: the
+// target's ID, display name and port results (without RTT history). It skips
+// the IP history, MTR hops, flap info and ping statistics a full view copies.
+func (t *TargetStats) GetPortView() TargetView {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return TargetView{ID: t.id, Host: t.displayNameLocked(), PortResults: t.portViewsLocked(0)}
 }
