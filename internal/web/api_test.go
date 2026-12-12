@@ -406,3 +406,24 @@ func TestHistoryAPICapRemains3000(t *testing.T) {
 		t.Fatalf("maxHistoryPoints = %d, want 3000 (API contract)", maxHistoryPoints)
 	}
 }
+
+func TestHistoryAPIAcceptsCapAndRejectsAboveIt(t *testing.T) {
+	src := NewSource()
+	p, ts := providerWithTarget("a.example")
+	ts.OnSuccess(time.Millisecond, 64)
+	src.Set(p)
+	base := newTestServer(t, src, defaultTestConfig()).URL
+	paths := map[string]string{
+		"per-target": fmt.Sprintf("%s/api/v1/targets/%d/history", base, ts.ID()),
+		"bulk":       base + "/api/v1/history",
+	}
+	for name, path := range paths {
+		for n, want := range map[int]int{3000: http.StatusOK, 3001: http.StatusBadRequest} {
+			resp := get(t, fmt.Sprintf("%s?n=%d", path, n))
+			resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("%s n=%d: status = %d, want %d", name, n, resp.StatusCode, want)
+			}
+		}
+	}
+}

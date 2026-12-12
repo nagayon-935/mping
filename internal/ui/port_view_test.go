@@ -71,4 +71,21 @@ func TestPortMonitorMultiplePortsShowHostOnce(t *testing.T) {
 	if n := strings.Count(got, "multi.example"); n != 1 {
 		t.Fatalf("host shown %d times, want 1:\n%s", n, got)
 	}
+	var rows []string
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "/tcp") {
+			rows = append(rows, line)
+		}
+	}
+	if len(rows) != 3 {
+		t.Fatalf("got %d port rows, want 3:\n%s", len(rows), got)
+	}
+	if !strings.Contains(rows[0], "multi.example") || !strings.Contains(rows[0], "22/tcp") {
+		t.Errorf("first port row lacks host/port 22: %q", rows[0])
+	}
+	for i, row := range rows[1:] {
+		if strings.Contains(row, "multi.example") {
+			t.Errorf("row %d repeats the host: %q", i+1, row)
+		}
+	}
 }

@@ -85,3 +85,24 @@ func TestHistoryBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryZeroWindowIsNilSnapshotAndEmptyNonNilSamples(t *testing.T) {
+	// Arrange
+	target := NewTargetStats("router")
+	now := time.Unix(1_700_000_000, 0)
+	target.mu.Lock()
+	for i := 1; i <= 3; i++ {
+		target.appendHistoryLocked(time.Duration(i)*time.Millisecond, now.Add(time.Duration(i)*time.Second))
+	}
+	got := target.rtt.historySnapshotWindow(0)
+	target.mu.Unlock()
+
+	// Assert
+	if got != nil {
+		t.Errorf("historySnapshotWindow(0) = %#v, want nil", got)
+	}
+	samples := target.HistorySamples(0)
+	if samples == nil || len(samples) != 0 {
+		t.Errorf("HistorySamples(0) = %#v, want non-nil empty", samples)
+	}
+}

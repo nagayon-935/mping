@@ -53,6 +53,14 @@ func TestDiffProbeConfigAllFieldsSupported(t *testing.T) {
 }
 
 func TestDiffProbeConfigAllFieldsClassified(t *testing.T) {
+	wantNames := map[string]string{
+		"intervalMs": "interval", "timeoutMs": "timeout", "hostsFile": "hostsFile",
+		"ifaceName": "interface", "sourceAddr": "source", "packetSize": "size",
+		"count": "count", "mtuEnabled": "discovery-mtu", "asnEnabled": "asn",
+		"ptrEnabled": "ptr", "ipv4Only": "ipv4", "ipv6Only": "ipv6",
+		"portSpecs": "port", "httpURLs": "http", "dnsServer": "dns-server",
+		"resolveAll": "resolve-all", "httpFollowRedirects": "http-follow-redirects",
+	}
 	classes := map[string]string{
 		"intervalMs": "rebuild", "timeoutMs": "rebuild", "hostsFile": "rebuild",
 		"ifaceName": "rebuild", "sourceAddr": "rebuild", "packetSize": "rebuild",
@@ -84,15 +92,24 @@ func TestDiffProbeConfigAllFieldsClassified(t *testing.T) {
 		got := diffProbeConfig(config{}, changedCfg)
 		switch class {
 		case "excluded":
-			if len(got) != 0 {
-				t.Errorf("excluded field %q produced diff %v", name, got)
+			if got != nil {
+				t.Errorf("excluded field %q produced diff %v, want nil", name, got)
 			}
 		case "rebuild":
-			if !slices.Contains(got, settingName(name)) {
-				t.Errorf("rebuild field %q: diff %v lacks %q", name, got, settingName(name))
+			want, ok := wantNames[name]
+			if !ok {
+				t.Fatalf("rebuild field %q has no literal expected name", name)
+			}
+			if !slices.Equal(got, []string{want}) {
+				t.Errorf("rebuild field %q: diff = %v, want [%q]", name, got, want)
 			}
 		default:
 			t.Errorf("field %q has unknown class %q", name, class)
+		}
+	}
+	for name := range wantNames {
+		if classes[name] != "rebuild" {
+			t.Errorf("wantNames lists %q which is not a rebuild field", name)
 		}
 	}
 	for name := range classes {
@@ -106,10 +123,10 @@ func TestDiffProbeConfigNilAndEmptySlices(t *testing.T) {
 	// Pins current behavior: nil and empty slices compare equal.
 	nilCfg := config{}
 	emptyCfg := config{portSpecs: []string{}, httpURLs: []string{}}
-	if got := diffProbeConfig(nilCfg, emptyCfg); len(got) != 0 {
+	if got := diffProbeConfig(nilCfg, emptyCfg); got != nil {
 		t.Errorf("nil vs empty slices: diff = %v, want none", got)
 	}
-	if got := diffProbeConfig(emptyCfg, nilCfg); len(got) != 0 {
+	if got := diffProbeConfig(emptyCfg, nilCfg); got != nil {
 		t.Errorf("empty vs nil slices: diff = %v, want none", got)
 	}
 	a := config{portSpecs: []string{"80", "443"}, httpURLs: []string{"u1", "u2"}}
@@ -136,6 +153,9 @@ func TestDiffProbeConfigRouteModeTransitions(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := diffProbeConfig(tc.from, tc.to)
+			if tc.want == nil && got != nil {
+				t.Errorf("diff = %#v, want nil", got)
+			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("diff = %v, want %v", got, tc.want)
 			}
@@ -145,8 +165,35 @@ func TestDiffProbeConfigRouteModeTransitions(t *testing.T) {
 
 func TestDiffProbeConfigStableOrder(t *testing.T) {
 	a := config{}
-	b := config{intervalMs: 1, timeoutMs: 2, ifaceName: "e", packetSize: 3, httpURLs: []string{"u"}, httpFollowRedirects: true}
-	want := []string{"interval", "timeout", "interface", "size", "http", "http-follow-redirects"}
+	var b config
+	// Every rebuild field, in config struct declaration order.
+	order := []string{"intervalMs", "timeoutMs", "hostsFile", "ifaceName", "sourceAddr", "packetSize",
+		"count", "mtuEnabled", "asnEnabled", "ptrEnabled", "ipv4Only", "ipv6Only",
+		"portSpecs", "httpURLs", "dnsServer", "resolveAll", "httpFollowRedirects"}
+	names := map[string]string{
+		"intervalMs": "interval", "timeoutMs": "timeout", "hostsFile": "hostsFile",
+		"ifaceName": "interface", "sourceAddr": "source", "packetSize": "size",
+		"count": "count", "mtuEnabled": "discovery-mtu", "asnEnabled": "asn",
+		"ptrEnabled": "ptr", "ipv4Only": "ipv4", "ipv6Only": "ipv6",
+		"portSpecs": "port", "httpURLs": "http", "dnsServer": "dns-server",
+		"resolveAll": "resolve-all", "httpFollowRedirects": "http-follow-redirects",
+	}
+	// The order list must follow the struct's declaration order.
+	typ := reflect.TypeOf(config{})
+	var declared []string
+	for i := 0; i < typ.NumField(); i++ {
+		if _, ok := names[typ.Field(i).Name]; ok {
+			declared = append(declared, typ.Field(i).Name)
+		}
+	}
+	if !slices.Equal(declared, order) {
+		t.Fatalf("struct order = %v, test order = %v", declared, order)
+	}
+	var want []string
+	for _, f := range order {
+		mutateField(t, &b, f)
+		want = append(want, names[f])
+	}
 	for i := 0; i < 20; i++ {
 		if got := diffProbeConfig(a, b); !slices.Equal(got, want) {
 			t.Fatalf("diff = %v, want %v", got, want)
