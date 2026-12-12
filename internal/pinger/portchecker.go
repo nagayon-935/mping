@@ -66,9 +66,24 @@ type PortChecker struct {
 // checks leave the host by the same path as the ICMP probes; a zero BindConfig
 // leaves dialling to the OS defaults.
 func NewPortChecker(targets []*stats.TargetStats, specs []PortSpec, interval, timeout time.Duration, bind BindConfig) *PortChecker {
+	return newPortChecker(targets, specs, interval, timeout, bind, false)
+}
+
+// NewPortCheckerReusingResults is NewPortChecker for a restart: a target's
+// existing result for the same port and protocol is kept, so cumulative
+// statistics survive Stop and Start. Specs without a match start fresh.
+func NewPortCheckerReusingResults(targets []*stats.TargetStats, specs []PortSpec, interval, timeout time.Duration, bind BindConfig) *PortChecker {
+	return newPortChecker(targets, specs, interval, timeout, bind, true)
+}
+
+func newPortChecker(targets []*stats.TargetStats, specs []PortSpec, interval, timeout time.Duration, bind BindConfig, reuse bool) *PortChecker {
 	results := make([][]*stats.PortCheckResult, len(targets))
 	for i, t := range targets {
-		results[i] = newPortResults(specs)
+		if reuse {
+			results[i] = reusePortResults(t.PortResults(), specs)
+		} else {
+			results[i] = newPortResults(specs)
+		}
 		t.SetPortResults(results[i])
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -266,6 +281,26 @@ func (pc *PortChecker) RemoveTarget(t *stats.TargetStats) {
 		r.cancel()
 		<-r.done
 	}
+}
+
+// reusePortResults pairs each spec with an unused existing result of the same
+// port and protocol, creating a fresh one when none matches.
+func reusePortResults(existing []*stats.PortCheckResult, specs []PortSpec) []*stats.PortCheckResult {
+	used := make([]bool, len(existing))
+	results := make([]*stats.PortCheckResult, len(specs))
+	for i, spec := range specs {
+		for j, r := range existing {
+			if !used[j] && r.Matches(spec.Port, spec.Protocol) {
+				used[j] = true
+				results[i] = r
+				break
+			}
+		}
+		if results[i] == nil {
+			results[i] = stats.NewPortCheckResult(spec.Port, spec.Protocol)
+		}
+	}
+	return results
 }
 
 // newPortResults keeps initial and dynamically added targets identical.

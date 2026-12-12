@@ -386,6 +386,13 @@ func (t *TargetStats) CurrentIP() string {
 	return t.ip
 }
 
+// PortResults returns a copy of the live port check result slice.
+func (t *TargetStats) PortResults() []*PortCheckResult {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return append([]*PortCheckResult(nil), t.portResults...)
+}
+
 // PortCount returns the number of port check results without copying them.
 func (t *TargetStats) PortCount() int {
 	t.mu.RLock()

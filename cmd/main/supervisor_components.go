@@ -29,8 +29,9 @@ func (s *supervisor) startAll() error {
 	if s.cfg.config.routeEnabled() {
 		s.restartRoute()
 	}
-	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind)
-	s.httpChecker = s.setupHTTPChecker()
+	// A restart keeps the previous port/HTTP results; only Reset clears them.
+	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, true)
+	s.httpChecker = s.setupHTTPChecker(s.previousHTTPResults())
 	s.state = stateRunning
 	for _, t := range s.cfg.targets {
 		t.SetMeasurementState("running")
@@ -57,7 +58,16 @@ func (s *supervisor) setTargetEventSink(t *stats.TargetStats) {
 	})
 }
 
-func (s *supervisor) setupHTTPChecker() *pinger.HTTPChecker {
+// previousHTTPResults returns the results of the last HTTP checker, kept
+// after a stop so a restart can continue their statistics.
+func (s *supervisor) previousHTTPResults() []*stats.HTTPCheckResult {
+	if s.httpChecker == nil {
+		return nil
+	}
+	return s.httpChecker.Results()
+}
+
+func (s *supervisor) setupHTTPChecker(previous []*stats.HTTPCheckResult) *pinger.HTTPChecker {
 	if len(s.cfg.httpURLs) == 0 {
 		return nil
 	}
@@ -66,7 +76,7 @@ func (s *supervisor) setupHTTPChecker() *pinger.HTTPChecker {
 		// Validation precedes supervisor construction.
 		return nil
 	}
-	hc := pinger.NewHTTPCheckerWithOptions(s.cfg.httpURLs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, opts)
+	hc := pinger.NewHTTPCheckerReusingResults(s.cfg.httpURLs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, opts, previous)
 	hc.Start()
 	return hc
 }
@@ -124,7 +134,7 @@ func (s *supervisor) stopPortChecker() {
 // freshly configured one.
 func (s *supervisor) restartPortChecker() {
 	s.stopPortChecker()
-	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind)
+	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, false)
 }
 
 func (s *supervisor) stopHTTPChecker() {
@@ -138,5 +148,5 @@ func (s *supervisor) stopHTTPChecker() {
 // freshly configured one.
 func (s *supervisor) restartHTTPChecker() {
 	s.stopHTTPChecker()
-	s.httpChecker = s.setupHTTPChecker()
+	s.httpChecker = s.setupHTTPChecker(nil)
 }

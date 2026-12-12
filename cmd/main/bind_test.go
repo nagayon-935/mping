@@ -71,7 +71,7 @@ func TestResolverBindConfig(t *testing.T) {
 
 func TestSetupHTTPChecker_NoURLs(t *testing.T) {
 	sup := newSupervisor(supervisorConfig{interval: time.Second, timeout: time.Second})
-	if hc := sup.setupHTTPChecker(); hc != nil {
+	if hc := sup.setupHTTPChecker(nil); hc != nil {
 		t.Error("expected nil HTTPChecker for empty URL list")
 	}
 }

@@ -58,9 +58,26 @@ type HTTPChecker struct {
 // the host by the same path as the ICMP probes; a zero BindConfig leaves
 // http.DefaultTransport in place.
 func NewHTTPCheckerWithOptions(urls []string, interval, timeout time.Duration, bind BindConfig, options HTTPOptions) *HTTPChecker {
+	return NewHTTPCheckerReusingResults(urls, interval, timeout, bind, options, nil)
+}
+
+// NewHTTPCheckerReusingResults is NewHTTPCheckerWithOptions for a restart: a
+// result in previous with the same URL is kept so cumulative statistics
+// survive Stop and Start. Duplicate URLs pair up in order.
+func NewHTTPCheckerReusingResults(urls []string, interval, timeout time.Duration, bind BindConfig, options HTTPOptions, previous []*stats.HTTPCheckResult) *HTTPChecker {
+	used := make([]bool, len(previous))
 	results := make([]*stats.HTTPCheckResult, len(urls))
 	for i, u := range urls {
-		results[i] = stats.NewHTTPCheckResult(u)
+		for j, r := range previous {
+			if !used[j] && r.URL() == u {
+				used[j] = true
+				results[i] = r
+				break
+			}
+		}
+		if results[i] == nil {
+			results[i] = stats.NewHTTPCheckResult(u)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	hc := &HTTPChecker{

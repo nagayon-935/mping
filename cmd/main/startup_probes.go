@@ -180,11 +180,15 @@ func deferredIPv6PMTU(makePinger func(int) pingerController, targets []*stats.Ta
 // setupPortChecker starts a PortChecker for the parsed specs, or returns nil
 // when there are none. bind is the source/interface pair used by ICMP probes,
 // so port checks use the same egress path.
-func setupPortChecker(targets []*stats.TargetStats, portSpecs []pinger.PortSpec, interval, timeout time.Duration, bind pinger.BindConfig) *pinger.PortChecker {
+func setupPortChecker(targets []*stats.TargetStats, portSpecs []pinger.PortSpec, interval, timeout time.Duration, bind pinger.BindConfig, reuse bool) *pinger.PortChecker {
 	if len(portSpecs) == 0 {
 		return nil
 	}
-	pc := pinger.NewPortChecker(targets, portSpecs, interval, timeout, bind)
+	newChecker := pinger.NewPortChecker
+	if reuse {
+		newChecker = pinger.NewPortCheckerReusingResults
+	}
+	pc := newChecker(targets, portSpecs, interval, timeout, bind)
 	pc.Start()
 	return pc
 }
