@@ -3,6 +3,7 @@ package mtr
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -228,8 +229,14 @@ func TestDiscover_SendErrorsLeaveProbeableSlots(t *testing.T) {
 	ctx := context.Background()
 	sock := &fakeHopSocket{}
 	n, err := discover(ctx, failedDiscoveryProber{prober}, sock, m, "8.8.8.8", cfg, nil, nil)
-	if err != nil || n != 3 || len(m.View()) != 3 {
+	if n != 3 || len(m.View()) != 3 {
 		t.Fatalf("failed discovery must retain all TTL slots: count=%d, hops=%+v, err=%v", n, m.View(), err)
+	}
+	// Every probe failed to send: that must be reported, not look like a
+	// silent route.
+	var sendErr *routeSendError
+	if !errors.As(err, &sendErr) {
+		t.Fatalf("discover err = %v, want a *routeSendError", err)
 	}
 	probe(ctx, prober, sock, m, "8.8.8.8", n, cfg, nil, nil)
 	if h := m.View()[2]; h.IP != "8.8.8.8" || h.Recv != 1 {
@@ -527,5 +534,27 @@ func TestEngine_AddAndRemoveTargetBeforeStart(t *testing.T) {
 	waitForSent(t, a, 2, 500*time.Millisecond)
 	if len(b.MTR().View()) != 0 {
 		t.Fatalf("removed pre-start target was still probed: %+v", b.MTR().View())
+	}
+}
+
+// When no probe of a discovery round could be sent, the engine shows the
+// send error instead of clearing it, while still probing the kept slots.
+func TestEngine_AllSendsFailingIsReported(t *testing.T) {
+	target := newTestTarget("1.1.1.1")
+	prober := failedDiscoveryProber{newFakeProber(nil)}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	deadline := time.Now().Add(2 * time.Second)
+	for target.MTR().Error() == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("MTR error stayed empty although every probe failed to send")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := target.MTR().Error(); !strings.Contains(got, "temporary send error") {
+		t.Fatalf("MTR error = %q, want it to carry the send error", got)
 	}
 }

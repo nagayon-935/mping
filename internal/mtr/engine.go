@@ -4,6 +4,7 @@ package mtr
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -200,13 +201,20 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
+		var sendErr *routeSendError
+		if err != nil && !errors.As(err, &sendErr) {
 			waitingForRoute = true
 			mtr.SetError(err.Error())
 			return
 		}
 		waitingForRoute = false
-		mtr.SetError("")
+		// A round where nothing could be sent keeps its slots for later
+		// probes but must not look like a clean, silent route.
+		if sendErr != nil {
+			mtr.SetError(err.Error())
+		} else {
+			mtr.SetError("")
+		}
 		first := hopCount == 0
 		hopCount = newHopCount
 		if first {
