@@ -54,10 +54,20 @@ export function createLiveFeed(view, {
     });
   }
 
+  // Only the newest history request may update the view: an older one that
+  // finishes last (or was issued before a range change or reset) is aborted
+  // and its response ignored.
+  let historyGeneration = 0;
+  let historyAbort = null;
+
   async function refreshHistory() {
     if (document.hidden || !view.snapshot || !view.window || view.state === "stopped") return;
+    const generation = ++historyGeneration;
+    historyAbort?.abort();
+    const abort = (historyAbort = new AbortController());
     try {
-      const body = await fetchJSON(`api/v1/history?n=${view.window.points}`);
+      const body = await fetchJSON(`api/v1/history?n=${view.window.points}`, abort.signal);
+      if (generation !== historyGeneration) return;
       view.series = new Map(body.targets.map((s) => [s.id, s.samples?.length ? s.samples : s.rtt_ms]));
       const captured = body.captured_at || body.targets[0]?.captured_at;
       view.historyNow = captured ? Date.parse(captured) : Date.now();
