@@ -6,6 +6,23 @@ import (
 	"time"
 )
 
+func TestTargetSummaryLossRateStaysWithinBoundsWithUnsentFailures(t *testing.T) {
+	ts := NewTargetStats("example.com")
+	ts.OnFailure("dns error")
+	ts.OnFailure("dns error")
+	ts.IncSent()
+	ts.OnSuccess(10*time.Millisecond, 64)
+
+	st := BuildSnapshot([]*TargetStats{ts}, nil).Targets[0]
+
+	if st.LossRatePct < 0 || st.LossRatePct > 100 {
+		t.Fatalf("loss_rate_pct = %f, want within [0,100]", st.LossRatePct)
+	}
+	if want := LossRatio(st.Recv, st.Loss); st.LossRatePct != want {
+		t.Errorf("loss_rate_pct = %f, want TUI LossRatio %f", st.LossRatePct, want)
+	}
+}
+
 func TestBuildSnapshot_Empty(t *testing.T) {
 	snap := BuildSnapshot(nil, nil)
 	if snap.Targets == nil {

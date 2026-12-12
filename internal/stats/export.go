@@ -119,10 +119,9 @@ func BuildSnapshot(targets []*TargetStats, httpResults []*HTTPCheckResult) Expor
 
 // TargetSummaryFromView converts one immutable target view without reading live state.
 func TargetSummaryFromView(v TargetView) TargetSummary {
-	var lossRatePct float64
-	if v.Sent > 0 {
-		lossRatePct = float64(v.Loss) / float64(v.Sent) * 100
-	}
+	// Same definition as the TUI: completed attempts (recv+loss). Sent is not
+	// the denominator because unsent failures (DNS/write errors) add to Loss only.
+	lossRatePct := LossRatio(v.Recv, v.Loss)
 
 	var lastLossTime *time.Time
 	if !v.LastLossTime.IsZero() {
