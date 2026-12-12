@@ -3,6 +3,7 @@ package pinger
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -29,7 +30,9 @@ func (a *IDAllocator) echoID() (int, error) {
 	if a.echo >= idPartitionSize {
 		return 0, fmt.Errorf("session echo IDs exhausted; restart mping")
 	}
-	id := a.echo
+	// Offset by the process ID: raw ICMP sockets see every echo reply on the
+	// host, so two mping processes numbering from 0 would share IDs.
+	id := (os.Getpid() + a.echo) % idPartitionSize
 	a.echo++
 	return id, nil
 }

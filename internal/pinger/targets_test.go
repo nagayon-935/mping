@@ -3,6 +3,7 @@ package pinger
 import (
 	"context"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func TestLiveTargetRemovalRejectsOldRepliesAndPreservesSurvivor(t *testing.T) {
 	old := p.workerStates[a].id
 	survivor := p.workerStates[b]
 	p.mapMu.RUnlock()
-	p.handleEchoReply(echoReply(survivor.id, 1), 64)
+	p.handleEchoReply(echoReply(survivor.id, 1), 64, nil)
 	awaitTarget(t, b, func(v stats.TargetView) bool { return v.Recv == 1 })
 	p.RemoveTarget(a)
 	if v := a.GetView(); v.Cancelled != 1 || v.Loss != 0 {
@@ -72,8 +73,8 @@ func TestLiveTargetRemovalRejectsOldRepliesAndPreservesSurvivor(t *testing.T) {
 	if newID == old || still != survivor {
 		t.Fatal("worker or wire identity reused")
 	}
-	p.handleEchoReply(echoReply(old, 1), 64)
-	p.handleEchoReply(echoReply(newID, 1), 64)
+	p.handleEchoReply(echoReply(old, 1), 64, nil)
+	p.handleEchoReply(echoReply(newID, 1), 64, nil)
 	awaitTarget(t, readded, func(v stats.TargetView) bool { return v.Recv == 1 })
 	p.RemoveTarget(readded)
 	if v := readded.GetView(); v.Recv != 1 || v.Duplicates != 0 {
@@ -226,5 +227,18 @@ func TestPingerDone_ClosesOnStop(t *testing.T) {
 	case <-p.Done():
 	case <-time.After(time.Second):
 		t.Fatal("Done not closed after Stop")
+	}
+}
+
+// Every mping process used to hand out echo IDs from 0, so two processes
+// pinging at once shared IDs. The first ID now depends on the process.
+func TestEchoIDsStartFromAProcessSpecificOffset(t *testing.T) {
+	ids := &IDAllocator{}
+	first, err := ids.echoID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := os.Getpid() % idPartitionSize; first != want {
+		t.Fatalf("first echo ID = %d, want %d (pid-based)", first, want)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -244,6 +245,9 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			}
 
 		case reply := <-replyCh:
+			if fromOtherHost(reply, dstAddr) {
+				break // another process's echo that shares this ID and Seq
+			}
 			if p.settleReply(reply, unacked, hist) {
 				rearmSweepTimer(sweepTimer, unacked, timeout)
 			}
@@ -367,3 +371,13 @@ func marshalProbe(msg *icmp.Message) ([]byte, error) {
 // marshalSendProbe is the ping worker's marshaller, swappable in tests to
 // exercise the failure path that a well-formed echo never takes.
 var marshalSendProbe = marshalProbe
+
+// fromOtherHost reports an echo reply whose sender is known and is not the
+// address this worker probes. ICMP errors carry no Src and always pass.
+func fromOtherHost(rep reply, dst *net.IPAddr) bool {
+	if !rep.Src.IsValid() || dst == nil {
+		return false
+	}
+	want, ok := netip.AddrFromSlice(dst.IP)
+	return ok && want.Unmap() != rep.Src
+}

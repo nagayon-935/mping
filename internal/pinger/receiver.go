@@ -3,6 +3,7 @@ package pinger
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -185,7 +186,7 @@ func (p *Pinger) runReceiver(
 			p.broadcastTrace(msg, src)
 
 			if msg.Type == cfg.echoReply {
-				p.handleEchoReply(msg, ttl)
+				p.handleEchoReply(msg, ttl, src)
 			} else if isErrorType(msg.Type, cfg.errorTypes) {
 				p.handleICMPError(msg, cfg.errorStringFn)
 			}
@@ -197,7 +198,7 @@ func isErrorType(t icmp.Type, errorTypes []icmp.Type) bool {
 	return slices.Contains(errorTypes, t)
 }
 
-func (p *Pinger) handleEchoReply(msg *icmp.Message, ttl int) {
+func (p *Pinger) handleEchoReply(msg *icmp.Message, ttl int, src net.Addr) {
 	echo, ok := msg.Body.(*icmp.Echo)
 	if !ok {
 		return
@@ -206,7 +207,7 @@ func (p *Pinger) handleEchoReply(msg *icmp.Message, ttl int) {
 	ch, exists := p.targetChans[echo.ID]
 	p.mapMu.RUnlock()
 	if exists {
-		rep := reply{TTL: ttl, Seq: echo.Seq}
+		rep := reply{TTL: ttl, Seq: echo.Seq, Src: addrOf(src)}
 		if rtt, ok := extractSendTimestamp(echo.Data, p.now(), p.probeTimeout); ok {
 			rep.RTT = rtt
 		}
@@ -238,4 +239,14 @@ func (p *Pinger) handleICMPError(msg *icmp.Message, errorStringFn func(icmp.Type
 		default:
 		}
 	}
+}
+
+// addrOf returns src's IP, unmapped, or the zero Addr when it has none.
+func addrOf(src net.Addr) netip.Addr {
+	ia, ok := src.(*net.IPAddr)
+	if !ok || ia == nil {
+		return netip.Addr{}
+	}
+	a, _ := netip.AddrFromSlice(ia.IP)
+	return a.Unmap()
 }

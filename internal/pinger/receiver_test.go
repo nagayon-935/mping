@@ -175,7 +175,7 @@ func TestHandleEchoReply(t *testing.T) {
 		ch := make(chan reply, 1)
 		p.targetChans[id] = ch
 
-		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 5}}, 64)
+		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 5}}, 64, nil)
 
 		select {
 		case reply := <-ch:
@@ -194,7 +194,7 @@ func TestHandleEchoReply(t *testing.T) {
 		ch <- reply{Seq: 1}
 		p.targetChans[id] = ch
 
-		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 2}}, 64)
+		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 2}}, 64, nil)
 
 		if got := <-ch; got.Seq != 1 {
 			t.Fatalf("channel head = %+v, want the original queued reply", got)
@@ -212,7 +212,7 @@ func TestHandleEchoReply(t *testing.T) {
 			ch := make(chan reply, 1)
 			p.targetChans[p.baseID&0xffff] = ch
 
-			p.handleEchoReply(msg, 64)
+			p.handleEchoReply(msg, 64, nil)
 
 			if len(ch) != 0 {
 				t.Fatalf("unexpected reply delivered: %+v", <-ch)

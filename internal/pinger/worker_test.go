@@ -11,6 +11,7 @@ package pinger
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -104,6 +105,21 @@ func TestRunWorker_SingleProbeOutcomes(t *testing.T) {
 			setup:    func(r *workerRig) { r.replyOnWrite(1, reply{TTL: 55, Seq: 1}) },
 			timeout:  200 * time.Millisecond,
 			wantSent: 1, wantRecv: 1,
+		},
+		{
+			name:     "reply from the target's address",
+			setup:    func(r *workerRig) { r.replyOnWrite(1, reply{TTL: 55, Seq: 1, Src: netip.MustParseAddr("1.1.1.1")}) },
+			timeout:  200 * time.Millisecond,
+			wantSent: 1, wantRecv: 1,
+		},
+		{
+			// Raw ICMP sockets see every echo reply on the host: another
+			// mping using the same ID and Seq must not answer this probe.
+			name:     "reply from another address is not this probe's",
+			setup:    func(r *workerRig) { r.replyOnWrite(1, reply{TTL: 55, Seq: 1, Src: netip.MustParseAddr("9.9.9.9")}) },
+			timeout:  20 * time.Millisecond,
+			wantSent: 1, wantLoss: 1,
+			wantErr: "Timeout",
 		},
 		{
 			name:     "timeout",

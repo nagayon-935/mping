@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -81,6 +82,10 @@ type reply struct {
 	TTL int
 	Seq int
 	Err string
+	// Src is the echo reply's sender (ICMP errors come
+	// from routers, so they leave it zero). Another process's echo with the
+	// same ID and Seq is told apart by it. Zero when unknown.
+	Src netip.Addr
 }
 
 type traceMsg struct {
