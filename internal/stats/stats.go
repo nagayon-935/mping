@@ -207,6 +207,26 @@ func (t *TargetStats) SetPathMTU(info PathMTUInfo) {
 	}
 }
 
+// SetPathMTUForIP stores info only when ip is still the target's current IP
+// (or the target has none yet; SetIP then discards a mismatching estimate).
+// A probe that finishes after DNS moved the target must not resurrect the
+// previous address's estimate that SetIP just cleared. It reports whether
+// info was applied.
+func (t *TargetStats) SetPathMTUForIP(ip string, info PathMTUInfo) bool {
+	t.mu.Lock()
+	if t.ip != "" && t.ip != ip {
+		t.mu.Unlock()
+		return false
+	}
+	changed := t.pathMTU != info
+	t.pathMTU = info
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+	return true
+}
+
 // SetPortResults replaces the port check results slice atomically.
 func (t *TargetStats) SetPortResults(results []*PortCheckResult) {
 	defer bumpGeneration()

@@ -172,7 +172,7 @@ func deferredIPv6PMTU(makePinger func(int) pingerController, targets []*stats.Ta
 				}
 				info.Status = "estimated"
 			}
-			targets[i].SetPathMTU(info)
+			targets[i].SetPathMTUForIP(results[i].addr.String(), info)
 		})
 	}
 }
