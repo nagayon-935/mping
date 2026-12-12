@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// sseWriteTimeout bounds one event or heartbeat write (including its flush),
+// so a client that stops reading cannot pin the handler goroutine forever.
+const sseWriteTimeout = 15 * time.Second
+
 // handleStream pushes a "snapshot" event on connect and then whenever the
 // backend's snapshot tag moves, polling at cfg.streamInterval so a busy
 // pinger never produces more than one event per interval.
@@ -33,6 +37,15 @@ func handleStream(ctx context.Context, snapshots *snapshotFetcher, cfg handlerCo
 		heartbeat := time.NewTicker(cfg.heartbeatInterval)
 		defer heartbeat.Stop()
 
+		// bounded runs one write under its own deadline and clears it after.
+		// Writers without deadline support (tests) run unbounded.
+		bounded := func(write func() error) error {
+			_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+			err := write()
+			_ = rc.SetWriteDeadline(time.Time{})
+			return err
+		}
+
 		var sent bool
 		var last string
 		send := func(fresh bool) error {
@@ -42,11 +55,16 @@ func handleStream(ctx context.Context, snapshots *snapshotFetcher, cfg handlerCo
 				// retried on the next poll rather than ending the stream.
 				return nil
 			}
-			if _, err := fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", body); err != nil {
+			if err := bounded(func() error {
+				if _, err := fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", body); err != nil {
+					return err
+				}
+				return rc.Flush()
+			}); err != nil {
 				return err
 			}
 			sent, last = true, key
-			return rc.Flush()
+			return nil
 		}
 
 		if send(false) != nil {
@@ -69,10 +87,12 @@ func handleStream(ctx context.Context, snapshots *snapshotFetcher, cfg handlerCo
 					return
 				}
 			case <-heartbeat.C:
-				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
-					return
-				}
-				if rc.Flush() != nil {
+				if bounded(func() error {
+					if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+						return err
+					}
+					return rc.Flush()
+				}) != nil {
 					return
 				}
 			}
