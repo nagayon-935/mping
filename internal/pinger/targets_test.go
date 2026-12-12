@@ -242,3 +242,12 @@ func TestEchoIDsStartFromAProcessSpecificOffset(t *testing.T) {
 		t.Fatalf("first echo ID = %d, want %d (pid-based)", first, want)
 	}
 }
+
+// Route-probe IDs are offset per process too, so two mping processes do not
+// hand out the same trace IDs from the start of their partition.
+func TestTraceIDsStartFromAProcessSpecificOffset(t *testing.T) {
+	ids := &IDAllocator{}
+	if got, want := ids.traceID(), idPartitionSize+os.Getpid()%idPartitionSize; got != want {
+		t.Fatalf("first trace ID = %d, want %d (pid-based)", got, want)
+	}
+}

@@ -44,7 +44,9 @@ func (a *IDAllocator) traceID() int {
 		a.traces = make(map[int]bool)
 	}
 	for range idPartitionSize {
-		id := idPartitionSize + a.trace%idPartitionSize
+		// Offset by the process ID, like echo IDs: other mping processes
+		// see these replies too.
+		id := idPartitionSize + (os.Getpid()+a.trace)%idPartitionSize
 		a.trace++
 		if !a.traces[id] {
 			a.traces[id] = true
