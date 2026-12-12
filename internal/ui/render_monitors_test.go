@@ -116,7 +116,7 @@ func TestRenderTracerouteTable(t *testing.T) {
 	t.Run("hop names are escaped", func(t *testing.T) {
 		target := stats.NewTargetStats("example.com")
 		setRouteHops(target, "10.0.0.1")
-		target.MTR().SetPTR(1, "10.0.0.1", "gw[red]")
+		target.MTR().AnnotateIP("10.0.0.1", "", "", "", "gw[red]")
 		got := renderTracerouteTable([]*stats.TargetStats{target}, 120)
 		if !strings.Contains(got, "10.0.0.1 gw[red[]") {
 			t.Fatalf("expected an escaped PTR name, got: %s", got)

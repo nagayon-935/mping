@@ -185,7 +185,7 @@ func TestBuildSnapshot_CopiesPathFields(t *testing.T) {
 	ts := NewTargetStats("host.local")
 	ts.MTR().EnsureLen(1)
 	ts.MTR().SetIP(1, "1.1.1.1", HopAnnotation{ASN: "AS13335", Org: "Cloudflare"})
-	ts.MTR().SetPTR(1, "1.1.1.1", "one.one.one.one")
+	ts.MTR().AnnotateIP("1.1.1.1", "", "", "", "one.one.one.one")
 	ts.MTR().SetError("resolve host.local: timeout")
 	ts.SetPathMTU(PathMTUInfo{Payload: 1400, BottleneckIP: "10.0.0.1"})
 

@@ -189,21 +189,6 @@ func (m *MTRStats) SetIP(ttl int, ip string, a HopAnnotation) {
 	}
 }
 
-// SetPTR records the reverse DNS name of the hop at ttl, provided ip is
-// still that hop's responder. ttl is 1-based.
-func (m *MTRStats) SetPTR(ttl int, ip, name string) {
-	m.mu.Lock()
-	changed := false
-	if h := m.hopAt(ttl); h != nil && h.IP == ip && h.PTR != name {
-		h.PTR = name
-		changed = true
-	}
-	m.mu.Unlock()
-	if changed {
-		bumpGeneration()
-	}
-}
-
 // AnnotateIP applies lookup results to every hop still answering from ip.
 // Results for an IP no hop uses any more are dropped, so a late lookup can
 // never label a different router. Empty values leave fields unchanged.
