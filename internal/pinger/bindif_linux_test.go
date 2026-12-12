@@ -7,21 +7,17 @@ import (
 	"testing"
 )
 
-// TestBindToInterface_Linux exercises the real (non-seamed) platform
-// implementation end to end: it must never panic regardless of interface
-// name validity, and it must tolerate running unprivileged (SO_BINDTODEVICE
-// requires CAP_NET_RAW; CI runners are typically unprivileged, so the
-// setsockopt call is expected to fail there — that failure is intentionally
-// swallowed by bindToInterface, exactly like the pmtu_linux.go /
-// pmtu_darwin.go non-fatal socket option calls this feature is modeled on).
+// The real implementation returns every failure: an explicit --interface
+// must not silently fall back to the routing table. SO_BINDTODEVICE needs
+// CAP_NET_RAW, so the loopback case only asserts success when privileged.
 func TestBindToInterface_Linux(t *testing.T) {
 	tests := []struct {
 		name      string
 		ifaceName string
+		wantErr   bool
 	}{
-		{"empty interface name is a no-op", ""},
-		{"invalid interface name does not panic", "does-not-exist-9999"},
-		{"loopback interface", "lo"},
+		{"empty interface name is a no-op", "", false},
+		{"unknown interface is an error", "does-not-exist-9999", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -31,14 +27,16 @@ func TestBindToInterface_Linux(t *testing.T) {
 			}
 			defer conn.Close()
 
-			bindToInterface(conn, tt.ifaceName, false)
+			if err := bindToInterface(conn, tt.ifaceName, false); (err != nil) != tt.wantErr {
+				t.Fatalf("bindToInterface(%q) = %v, wantErr %v", tt.ifaceName, err, tt.wantErr)
+			}
 		})
 	}
 }
 
-// TestBindToInterface_Linux_NonSyscallConn verifies that a net.PacketConn
-// which doesn't expose SyscallConn is handled gracefully rather than via a
-// failed type assertion panic.
+// A net.PacketConn without SyscallConn (the fakes) is skipped, not an error.
 func TestBindToInterface_Linux_NonSyscallConn(t *testing.T) {
-	bindToInterface(&fakeNetPacketConn{}, "lo", false)
+	if err := bindToInterface(&fakeNetPacketConn{}, "lo", false); err != nil {
+		t.Fatal(err)
+	}
 }

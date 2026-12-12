@@ -166,16 +166,20 @@ func (p *Pinger) openHopSocketAddr(dstAddr *net.IPAddr) (*HopSocket, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open MTR send socket (v4): %w", err)
 		}
-		// Non-fatal: see the equivalent call in Start() for rationale.
-		bindToInterfaceFn(c, p.Interface, false)
+		if err := bindToInterfaceFn(c, p.Interface, false); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("open MTR send socket (v4): %w", err)
+		}
 		sock.sendV4 = ipv4.NewPacketConn(c)
 	} else {
 		c, err := p.listenICMP(true)
 		if err != nil {
 			return nil, fmt.Errorf("open MTR send socket (v6): %w", err)
 		}
-		// Non-fatal: see the equivalent call in Start() for rationale.
-		bindToInterfaceFn(c, p.Interface, true)
+		if err := bindToInterfaceFn(c, p.Interface, true); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("open MTR send socket (v6): %w", err)
+		}
 		v6conn := ipv6.NewPacketConn(c)
 		// Non-fatal: hop limit control message may not be available on all platforms.
 		_ = v6conn.SetControlMessage(ipv6.FlagHopLimit, true)

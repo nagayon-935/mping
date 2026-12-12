@@ -54,9 +54,10 @@ func stubPrivilegedIPv6Dial(t *testing.T, dialResult func(s *privilegedDialStub)
 		defer func() { s.inside = false }()
 		return fn()
 	}
-	bindRawConnToInterfaceHeldFn = func(_ syscall.RawConn, iface string, _ bool) {
+	bindRawConnToInterfaceHeldFn = func(_ syscall.RawConn, iface string, _ bool) error {
 		s.heldBinds = append(s.heldBinds, iface)
 		s.bindInside = append(s.bindInside, s.inside)
+		return nil
 	}
 	setIPv6PMTUDiscoveryFn = func(int) error { return nil }
 	dialIPv6PMTUConn = func(_ context.Context, d *net.Dialer, address string) (net.Conn, error) {

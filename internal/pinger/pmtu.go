@@ -178,7 +178,9 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		return false, "", err
 	}
 	defer func() { _ = c.Close() }()
-	bindToInterfaceFn(c, p.Interface, false)
+	if err := bindToInterfaceFn(c, p.Interface, false); err != nil {
+		return false, "", err
+	}
 	defer closeOnCancel(ctx, func() { _ = c.Close() })()
 
 	rc, err := newRawConnFn(c)

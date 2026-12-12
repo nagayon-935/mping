@@ -79,8 +79,7 @@ func NewBoundDialer(network string, timeout time.Duration, bc BindConfig) *net.D
 				}
 				return bindRawConnToSourceFn(c, source, v6)
 			}
-			bindRawConnToInterfaceFn(c, bc.Interface, v6)
-			return nil
+			return bindRawConnToInterfaceFn(c, bc.Interface, v6)
 		}
 	}
 	return d
