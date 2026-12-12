@@ -98,6 +98,35 @@ func TestNewCustomResolver(t *testing.T) {
 	})
 }
 
+func TestNewCustomResolverHonorsNetwork(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	r := newCustomResolver(ln.Addr().String(), pinger.BindConfig{})
+	for _, network := range []string{"tcp", "udp"} {
+		conn, err := r.Dial(context.Background(), network, "ignored:53")
+		if err != nil {
+			t.Fatalf("Dial(%q): %v", network, err)
+		}
+		_, isTCP := conn.RemoteAddr().(*net.TCPAddr)
+		conn.Close()
+		if isTCP != (network == "tcp") {
+			t.Errorf("Dial(%q) returned remote addr type %T", network, conn.RemoteAddr())
+		}
+	}
+}
+
 func TestDetermineSourceIPsAutomaticInterfaceDoesNotPinFamily(t *testing.T) {
 	interfaces, err := net.Interfaces()
 	if err != nil {

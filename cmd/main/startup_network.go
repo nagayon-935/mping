@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/pinger"
@@ -93,11 +94,16 @@ func newCustomResolver(dnsServer string, bind pinger.BindConfig) *net.Resolver {
 		port = "53"
 	}
 	dnsAddress := net.JoinHostPort(host, port)
-	dialer := pinger.NewBoundDialer("udp", 2*time.Second, bind)
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "udp", dnsAddress)
+			// Go retries over TCP when a UDP answer is truncated, so the
+			// requested network must be honored rather than forced to UDP.
+			nw := "udp"
+			if strings.HasPrefix(network, "tcp") {
+				nw = "tcp"
+			}
+			return pinger.NewBoundDialer(nw, 2*time.Second, bind).DialContext(ctx, nw, dnsAddress)
 		},
 	}
 }
