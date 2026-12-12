@@ -205,10 +205,19 @@ func handleBulkEvents(src *Source) http.HandlerFunc {
 }
 
 func compareTargetEventsNewestFirst(a, b TargetEvent) int {
-	if order := b.At.Compare(a.At); order != 0 {
+	if order := eventRecency(b).Compare(eventRecency(a)); order != 0 {
 		return order
 	}
 	return cmp.Compare(b.Sequence, a.Sequence)
+}
+
+// eventRecency is when the event last occurred: coalesced repeats only
+// advance LastAt, so ordering by At would drop ongoing failures.
+func eventRecency(e TargetEvent) time.Time {
+	if e.LastAt.IsZero() {
+		return e.At
+	}
+	return e.LastAt
 }
 
 func handleEvents(src *Source) http.HandlerFunc {

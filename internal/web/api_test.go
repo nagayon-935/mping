@@ -308,6 +308,19 @@ func TestCompareTargetEventsNewestFirst(t *testing.T) {
 	}
 }
 
+func TestCompareTargetEventsNewestFirstUsesLastOccurrence(t *testing.T) {
+	at := time.Unix(100, 0)
+	ongoing := TargetEvent{Event: stats.Event{At: at, LastAt: at.Add(time.Minute), Sequence: 1}}
+	recentSingle := TargetEvent{Event: stats.Event{At: at.Add(10 * time.Second), Sequence: 2}}
+
+	if got := compareTargetEventsNewestFirst(ongoing, recentSingle); got >= 0 {
+		t.Errorf("coalesced event with recent LastAt compared = %d, want it first", got)
+	}
+	if got := compareTargetEventsNewestFirst(recentSingle, ongoing); got <= 0 {
+		t.Errorf("single event compared = %d, want it after the ongoing one", got)
+	}
+}
+
 func TestBulkEventsMergesTargetsNewestFirstWithHosts(t *testing.T) {
 	src := NewSource()
 	p, a := providerWithTarget("a.example") // SetIP records a "dns" event on a
