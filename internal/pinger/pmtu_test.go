@@ -257,15 +257,18 @@ func TestCanSendPayload_ClassifiesTheProbe(t *testing.T) {
 	}
 	// echoReply answers the 100-byte probe; staleReply is a late answer to an
 	// earlier, smaller probe that reused the ID.
+	// Each probe's Seq is its payload size (100 here), so answers to an
+	// earlier probe of the same discovery are told apart.
 	echoReply := func(id int) rawRead {
-		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id, Data: make([]byte, 100)})
+		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id, Seq: 100, Data: make([]byte, 100)})
 	}
 	staleReply := func(id int) rawRead {
-		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id, Data: make([]byte, 10)})
+		return reply(ipv4.ICMPTypeEchoReply, 0, &icmp.Echo{ID: id, Seq: 10, Data: make([]byte, 10)})
 	}
-	fragNeeded := func(code, id int) rawRead {
-		return reply(ipv4.ICMPTypeDestinationUnreachable, code, &icmp.DstUnreach{Data: ipPacketWithEcho(false, id, 0)})
+	fragNeededSeq := func(code, id, seq int) rawRead {
+		return reply(ipv4.ICMPTypeDestinationUnreachable, code, &icmp.DstUnreach{Data: ipPacketWithEcho(false, id, seq)})
 	}
+	fragNeeded := func(code, id int) rawRead { return fragNeededSeq(code, id, 100) }
 	tests := []struct {
 		name           string
 		conn           *fakeRawConn
@@ -283,6 +286,7 @@ func TestCanSendPayload_ClassifiesTheProbe(t *testing.T) {
 		{"another probe's fragmentation needed is ignored", &fakeRawConn{reads: []rawRead{fragNeeded(4, id+1)}}, false, "", false},
 		{"other unreachable codes are ignored", &fakeRawConn{reads: []rawRead{fragNeeded(1, id)}}, false, "", false},
 		{"no reply before the deadline", &fakeRawConn{}, false, "", false},
+		{"an earlier probe's late fragmentation needed is not this probe's", &fakeRawConn{reads: []rawRead{fragNeededSeq(4, id, 1400)}}, false, "", false},
 		{"a smaller probe's late reply is not this probe's", &fakeRawConn{reads: []rawRead{staleReply(id)}}, false, "", false},
 		{"a read failure other than timeout is returned", &fakeRawConn{readErr: errors.New("socket broke")}, false, "", true},
 		{"failing to set the read deadline is returned", &fakeRawConn{deadlineErr: errors.New("no deadline")}, false, "", true},
@@ -310,8 +314,8 @@ func TestCanSendPayload_ClassifiesTheProbe(t *testing.T) {
 			if perr != nil {
 				t.Fatalf("written payload is not ICMP: %v", perr)
 			}
-			if echo, isEcho := msg.Body.(*icmp.Echo); !isEcho || echo.ID != id || len(echo.Data) != 100 {
-				t.Fatalf("written probe = %+v, want an echo with ID %d and 100 data bytes", msg.Body, id)
+			if echo, isEcho := msg.Body.(*icmp.Echo); !isEcho || echo.ID != id || echo.Seq != 100 || len(echo.Data) != 100 {
+				t.Fatalf("written probe = %+v, want an echo with ID %d, Seq 100 and 100 data bytes", msg.Body, id)
 			}
 		})
 	}

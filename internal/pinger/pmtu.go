@@ -164,7 +164,7 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		Code: 0,
 		Body: &icmp.Echo{
 			ID:   id,
-			Seq:  0,
+			Seq:  pmtuProbeSeq(payloadLen),
 			Data: payload,
 		},
 	}
@@ -234,9 +234,10 @@ func (p *Pinger) openIPv4PMTUSocket() (net.PacketConn, string, error) {
 }
 
 // waitIPv4PMTUReply accepts a matching echo or fragmentation-needed response.
-// An echo matches only with this probe's payload size: every probe of one
-// discovery shares ID and Seq, so a late reply to an earlier, smaller probe
-// must not count as this one getting through. A read timeout is no reply;
+// Every probe of one discovery shares its ID, so each carries its payload
+// size as Seq (sizes never repeat within a discovery): a late echo or
+// Fragmentation Needed for an earlier probe must not count for this one.
+// An echo must also carry this probe's payload size. A read timeout is no reply;
 // any other read or deadline failure is returned, not mistaken for a path
 // that drops the size.
 func waitIPv4PMTUReply(rc pmtuRawConn, id, payloadLen int) (bool, string, error) {
@@ -252,7 +253,7 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id, payloadLen int) (bool, string, error)
 		}
 		hdr, pld, _, err := rc.ReadFrom(buf)
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			if isTimeout(err) {
 				return false, "", nil
 			}
 			return false, "", fmt.Errorf("PMTU read: %w", err)
@@ -264,14 +265,14 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id, payloadLen int) (bool, string, error)
 		switch parsed.Type {
 		case ipv4.ICMPTypeEchoReply:
 			if echo, ok := parsed.Body.(*icmp.Echo); ok {
-				if echo.ID == id && echo.Seq == 0 && len(echo.Data) == payloadLen {
+				if echo.ID == id && echo.Seq == pmtuProbeSeq(payloadLen) && len(echo.Data) == payloadLen {
 					return true, "", nil
 				}
 			}
 		case ipv4.ICMPTypeDestinationUnreachable:
 			if parsed.Code == 4 { // Fragmentation Needed
 				replyID, seq, ok := extractEchoIDSeq(parsed)
-				if ok && replyID == id && seq == 0 {
+				if ok && replyID == id && seq == pmtuProbeSeq(payloadLen) {
 					var srcIP string
 					if hdr != nil && hdr.Src != nil {
 						srcIP = hdr.Src.String()
@@ -292,3 +293,6 @@ func isMTUTooLarge(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "message too long") || strings.Contains(msg, "EMSGSIZE")
 }
+
+// pmtuProbeSeq is the Seq of the IPv4 PMTU probe with payloadLen bytes.
+func pmtuProbeSeq(payloadLen int) int { return payloadLen & 0xffff }
