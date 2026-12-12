@@ -10,9 +10,14 @@ function setup(t) {
     t.after(() => (original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]));
   };
   define("document", { hidden: false, addEventListener() {} });
-  define("fetch", (url, { signal } = {}) => new Promise((resolve, reject) => {
-    const entry = { url, resolve: (body) => resolve({ ok: true, json: async () => body }) };
-    signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+  define("fetch", (url, { signal } = {}) => new Promise((resolve) => {
+    const entry = {
+      url,
+      aborted: false,
+      resolve: (body) => resolve({ ok: true, json: async () => body }),
+    };
+    // Record abort without rejecting so late responses still exercise the generation check.
+    signal?.addEventListener("abort", () => { entry.aborted = true; });
     pending.push(entry);
   }));
   const view = {
@@ -27,10 +32,25 @@ function setup(t) {
 
 const history = (captured, rtt) => ({ captured_at: captured, targets: [{ id: 1, rtt_ms: [rtt] }] });
 
-test("an older history response finishing last does not overwrite the newer view", async (t) => {
+test("a same-range refresh shares the in-flight history request instead of aborting it", async (t) => {
   const { view, feed, pending } = setup(t);
   const first = feed.refreshHistory();
   const second = feed.refreshHistory();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].aborted, false);
+  pending[0].resolve(history("2026-01-01T00:00:01Z", 1));
+  await Promise.all([first, second]);
+  assert.equal(view.historyNow, Date.parse("2026-01-01T00:00:01Z"));
+  assert.deepEqual(view.series.get(1), [1]);
+});
+
+test("an older history response finishing last does not overwrite the newer view", async (t) => {
+  const { view, feed, pending } = setup(t);
+  const first = feed.refreshHistory();
+  view.window = { points: 20 };
+  const second = feed.refreshHistory();
+  assert.equal(pending.length, 2);
+  assert.equal(pending[0].aborted, true);
   pending[1].resolve(history("2026-01-01T00:00:02Z", 2));
   await second;
   pending[0].resolve(history("2026-01-01T00:00:00Z", 1));
@@ -42,12 +62,26 @@ test("an older history response finishing last does not overwrite the newer view
 test("a history response issued before a series reset is discarded", async (t) => {
   const { view, feed, pending } = setup(t);
   const stale = feed.refreshHistory();
-  view.series = new Map();
-  const fresh = feed.refreshHistory();
+  const fresh = feed.resetHistory();
+  assert.equal(pending.length, 2);
+  assert.equal(pending[0].aborted, true);
   pending[1].resolve(history("2026-01-01T00:00:05Z", 5));
   await fresh;
   assert.deepEqual(view.series.get(1), [5]);
   pending[0].resolve(history("2026-01-01T00:00:00Z", 1));
   await stale;
   assert.deepEqual(view.series.get(1), [5]);
+});
+
+test("resetting while the tab is hidden still invalidates an in-flight history request", async (t) => {
+  const { view, feed, pending } = setup(t);
+  const stale = feed.refreshHistory();
+  globalThis.document.hidden = true;
+  await feed.resetHistory();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].aborted, true);
+  pending[0].resolve(history("2026-01-01T00:00:00Z", 1));
+  await stale;
+  assert.equal(view.series.size, 0);
+  assert.equal(view.historyNow, 0);
 });
