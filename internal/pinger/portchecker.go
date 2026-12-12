@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -185,13 +186,25 @@ func checkTCP(ctx context.Context, dialer *net.Dialer, addr string) (string, tim
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	rtt := time.Since(start)
 	if err != nil {
-		if isTimeout(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return "Filtered", rtt
-		}
-		return "Closed", rtt
+		return classifyTCPError(err), rtt
 	}
 	conn.Close()
 	return "Open", replyRTT(rtt)
+}
+
+// classifyTCPError maps a failed TCP connect to a port status. Only a refusal
+// (RST) proves the port is closed and only silence proves it filtered; any
+// other failure (no route, unusable source address, ...) is local and says
+// nothing about the remote port, so it is reported as Error.
+func classifyTCPError(err error) string {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET):
+		return "Closed"
+	case isTimeout(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "Filtered"
+	default:
+		return "Error"
+	}
 }
 
 // checkUDP sends payload (see udpProbePayload) to addr and classifies the
