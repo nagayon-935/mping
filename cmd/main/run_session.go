@@ -28,6 +28,8 @@ type session struct {
 	// durationCtx is nil without --duration.
 	durationCtx      context.Context
 	durationDeadline time.Time
+	// durationExpired is set when --duration elapsed before measuring began.
+	durationExpired bool
 
 	cfg    config
 	hosts  []targetSpec
@@ -76,6 +78,10 @@ func (s *session) runIteration(first bool) iterationOutcome {
 	}
 	it, ok := s.startIteration(first)
 	if !ok {
+		if s.durationExpired {
+			s.webSrc.MarkStopped()
+			return iterationExit
+		}
 		return iterationFailed
 	}
 	if !s.runUIUntilDone(it) {
@@ -130,7 +136,16 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 
 	makePinger := makePingerFactory(s.targets, pingerOpts, cfg, bind)
 	var deferred deferredPMTU
-	it.packetSize, it.preLogs, deferred = setupPMTU(makePinger, cfg, ifaceMTU, s.targets, s.errOut)
+	pmtuCtx := s.durationCtx
+	if pmtuCtx == nil {
+		pmtuCtx = context.Background()
+	}
+	it.packetSize, it.preLogs, deferred = setupPMTU(pmtuCtx, makePinger, cfg, ifaceMTU, s.targets, s.errOut)
+	if s.durationCtx != nil && s.durationCtx.Err() != nil {
+		// --duration ran out during the PMTU probes: nothing to measure.
+		s.durationExpired = true
+		return nil, false
+	}
 	it.preLogs = append(it.preLogs, s.pendingWarnings...)
 	s.pendingWarnings = nil
 

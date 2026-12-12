@@ -64,7 +64,8 @@ func pmtuLog(line string) string {
 
 // setupPMTU resolves targets and discovers IPv4 paths before choosing Size.
 // IPv6 paths are returned as background work to start after regular ping.
-func setupPMTU(makePinger func(size int) pingerController, cfg config, ifaceMTU int, targets []*stats.TargetStats, errOut io.Writer) (packetSize int, preLogs []string, deferred deferredPMTU) {
+// ctx (the --duration context, or Background) bounds the initial probes.
+func setupPMTU(ctx context.Context, makePinger func(size int) pingerController, cfg config, ifaceMTU int, targets []*stats.TargetStats, errOut io.Writer) (packetSize int, preLogs []string, deferred deferredPMTU) {
 	packetSize = cfg.packetSize
 	if !cfg.mtuEnabled {
 		return
@@ -76,7 +77,7 @@ func setupPMTU(makePinger func(size int) pingerController, cfg config, ifaceMTU 
 	if ifaceMTU > pmtuHeaderBytes {
 		startPayload = ifaceMTU - pmtuHeaderBytes
 	}
-	results := probeInitialPMTU(probe, targets, startPayload, cfg.packetSize)
+	results := probeInitialPMTU(ctx, probe, targets, startPayload, cfg.packetSize)
 	allIPv4, minPayload := true, 0
 	var ipv6Targets []int
 	for i, t := range targets {
@@ -115,10 +116,10 @@ type pmtuOutcome struct {
 
 // probeInitialPMTU resolves every target and probes IPv4 paths concurrently.
 // Results retain target order so the caller emits diagnostics in that order.
-func probeInitialPMTU(probe pingerController, targets []*stats.TargetStats, startPayload, packetSize int) []pmtuOutcome {
+func probeInitialPMTU(ctx context.Context, probe pingerController, targets []*stats.TargetStats, startPayload, packetSize int) []pmtuOutcome {
 	results := make([]pmtuOutcome, len(targets))
-	runPMTUWorkers(context.Background(), len(targets), func(i int) {
-		ctx, cancel := context.WithTimeout(context.Background(), pmtuProbeTimeout)
+	runPMTUWorkers(ctx, len(targets), func(i int) {
+		ctx, cancel := context.WithTimeout(ctx, pmtuProbeTimeout)
 		defer cancel()
 		r := &results[i]
 		r.addr, r.err = probe.ResolveTarget(ctx, targets[i].ResolveAddress())
