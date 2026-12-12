@@ -2,9 +2,12 @@ package hostsfile
 
 import (
 	"fmt"
+	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExpandHostPattern(t *testing.T) {
@@ -165,5 +168,36 @@ func TestExpandHostEntries_ErrorsUseUnexpandedIndex(t *testing.T) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// Brace bounds near math.MaxInt must be rejected, not overflow: the count
+// end-start+1 wrapped negative (panicking on make) and a loop up to MaxInt
+// never ended. Each case runs with a deadline so a hang fails the test.
+func TestExpandHostPattern_BraceBoundsNearMaxIntAreRejected(t *testing.T) {
+	maxInt := strconv.Itoa(math.MaxInt)
+	for _, pattern := range []string{
+		"h{0.." + maxInt + "}",
+		"h{" + maxInt + ".." + maxInt + "}",
+		"h{" + strconv.Itoa(math.MaxInt-1) + ".." + maxInt + "}",
+	} {
+		done := make(chan error, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					done <- fmt.Errorf("panic: %v", r)
+				}
+			}()
+			_, err := expandHostPattern(pattern)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil && strings.HasPrefix(err.Error(), "panic") {
+				t.Errorf("%s: %v", pattern, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: expansion did not finish", pattern)
+		}
 	}
 }

@@ -78,14 +78,18 @@ func expandBraces(s string) ([]string, error) {
 	if start > end {
 		return nil, fmt.Errorf("brace range {%s..%s}: start must not exceed end", lo, hi)
 	}
-	if end-start+1 > maxPatternExpansion {
+	// end-start cannot overflow (start <= end, both non-negative), but
+	// end-start+1 can at MaxInt: compare the span itself.
+	span := end - start
+	if span >= maxPatternExpansion {
 		return nil, errExpansionTooLarge
 	}
+	count := span + 1
 	tails, err := expandBraces(s[loc[1]:])
 	if err != nil {
 		return nil, err
 	}
-	if (end-start+1)*len(tails) > maxPatternExpansion {
+	if count*len(tails) > maxPatternExpansion {
 		return nil, errExpansionTooLarge
 	}
 	width := 0
@@ -93,9 +97,10 @@ func expandBraces(s string) ([]string, error) {
 		width = max(len(lo), len(hi))
 	}
 	prefix := s[:loc[0]]
-	out := make([]string, 0, (end-start+1)*len(tails))
-	for n := start; n <= end; n++ {
-		head := prefix + fmt.Sprintf("%0*d", width, n)
+	out := make([]string, 0, count*len(tails))
+	// Count by offset: n <= end never fails when end is MaxInt.
+	for i := range count {
+		head := prefix + fmt.Sprintf("%0*d", width, start+i)
 		for _, tail := range tails {
 			out = append(out, head+tail)
 		}
