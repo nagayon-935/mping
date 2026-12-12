@@ -127,7 +127,7 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 	pingerOpts := buildPingerOptions(cfg, bind, env.resNetwork, customResolver)
 	pingerOpts.IDs = s.ids
 
-	ifaceMTU, mtuErr := getInterfaceMTU(cfg.ifaceName, env.bindIP, hosts[0].resolveAddr())
+	ifaceMTU, mtuErr := getInterfaceMTU(cfg.ifaceName, env.bindIP, hosts[0].resolveAddr(), newDetectResolver(cfg), env.resNetwork)
 	if mtuErr == nil {
 		for _, t := range s.targets {
 			t.SetIfaceMTU(ifaceMTU)

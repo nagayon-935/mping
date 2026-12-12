@@ -61,7 +61,7 @@ func determineSourceIPs(cfg config, hosts []targetSpec) (bindIP, displayIPv4, di
 			// Bind the interface, leaving source/family selection to the OS
 			// for each destination rather than pinning every target to IPv4.
 			if len(hosts) > 0 {
-				detected4, detected6 := detectInterfaceSourceIPs(hosts, cfg.ifaceName)
+				detected4, detected6 := detectInterfaceSourceIPs(hosts, cfg.ifaceName, newDetectResolver(cfg))
 				if detected4 != "" {
 					v4 = detected4
 				}
@@ -79,7 +79,7 @@ func determineSourceIPs(cfg config, hosts []targetSpec) (bindIP, displayIPv4, di
 		return bind, v4, v6, nil
 	}
 
-	displaySourceIPv4, displaySourceIPv6 := detectAutoSourceIPs(hosts)
+	displaySourceIPv4, displaySourceIPv6 := detectAutoSourceIPs(hosts, newDetectResolver(cfg), !cfg.ipv6Only, !cfg.ipv4Only)
 	return "", displaySourceIPv4, displaySourceIPv6, nil
 }
 

@@ -158,8 +158,11 @@ func checkerBindConfig(cfg config, bindIP string) pinger.BindConfig {
 // determineSourceIPs in prepareRunEnv (or at the top of a reload iteration)
 // before any pinger starts — duplicating it here would add a second, redundant
 // error path, so --resolve-all's DNS lookups simply fall back to unbound.
-func resolverBindConfig(cfg config, specs []targetSpec) pinger.BindConfig {
-	bindIP, _, _, err := determineSourceIPs(cfg, specs)
+func resolverBindConfig(cfg config) pinger.BindConfig {
+	// No hosts: the bind address never depends on them, and detecting
+	// display hints would resolve every name once more before
+	// --resolve-all does.
+	bindIP, _, _, err := determineSourceIPs(cfg, nil)
 	if err != nil {
 		return pinger.BindConfig{}
 	}

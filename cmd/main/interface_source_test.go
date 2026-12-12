@@ -50,7 +50,7 @@ func TestInterfaceSources_ReachPingerCheckersAndStartup(t *testing.T) {
 					t.Fatalf("startup message omits %s: %s", address, out.String())
 				}
 			}
-			if got := resolverBindConfig(cfg, nil); got != bind {
+			if got := resolverBindConfig(cfg); got != bind {
 				t.Fatalf("DNS binding=%+v, want %+v", got, bind)
 			}
 		})

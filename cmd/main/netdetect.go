@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"time"
@@ -109,7 +110,7 @@ func selectInterfaceIP(addrs []net.Addr, ifaceName string, wantIPv6 bool) (strin
 
 // getInterfaceMTU uses the named interface or finds the interface owning
 // sourceIP. With no source it probes the route to firstHost for a local IP.
-func getInterfaceMTU(ifaceName, sourceIP, firstHost string) (int, error) {
+func getInterfaceMTU(ifaceName, sourceIP, firstHost string, resolve hostResolver, network string) (int, error) {
 	if ifaceName != "" {
 		iface, err := interfaceByName(ifaceName)
 		if err != nil {
@@ -121,8 +122,14 @@ func getInterfaceMTU(ifaceName, sourceIP, firstHost string) (int, error) {
 	lookupIP := sourceIP
 	// Without an explicit source, a UDP route probe supplies the local IP
 	// whose interface MTU is used below.
-	if lookupIP == "" {
-		lookupIP = getPreferredOutboundIP(firstHost, "udp")
+	if lookupIP == "" && firstHost != "" {
+		// Resolve through resolve (the -d server, the selected family)
+		// first: dialing the bare hostname would ask the system resolver.
+		addr, err := resolve(network, firstHost)
+		if err != nil {
+			return 0, fmt.Errorf("resolve %s to infer MTU: %w", firstHost, err)
+		}
+		lookupIP = getPreferredOutboundIPFn(addr.String(), "udp")
 	}
 	if lookupIP == "" {
 		return 0, fmt.Errorf("no interface to infer MTU from")
@@ -172,14 +179,34 @@ func getPreferredOutboundIPBound(remoteAddr, network string, bind pinger.BindCon
 	return localAddr.IP.String()
 }
 
+// detectResolveTimeout bounds each lookup made only to detect a source
+// address or an interface MTU.
+const detectResolveTimeout = 2 * time.Second
+
+// hostResolver resolves host in network ("ip", "ip4" or "ip6") for route
+// detection.
+type hostResolver func(network, host string) (*net.IPAddr, error)
+
+// newDetectResolver resolves through the -d server when one is set, so
+// detection never sends target names to the system resolver behind its
+// back, and gives up after detectResolveTimeout.
+func newDetectResolver(cfg config) hostResolver {
+	r := newCustomResolver(cfg.dnsServer, checkerBindConfig(cfg, ""))
+	return func(network, host string) (*net.IPAddr, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), detectResolveTimeout)
+		defer cancel()
+		return pinger.ResolveIPAddrContext(ctx, r, network, host)
+	}
+}
+
 // detectAutoSourceIPs finds display hints using the default egress routes.
-func detectAutoSourceIPs(specs []targetSpec) (src4, src6 string) {
-	return detectSourceIPs(specs, getPreferredOutboundIPFn)
+func detectAutoSourceIPs(specs []targetSpec, resolve hostResolver, want4, want6 bool) (src4, src6 string) {
+	return detectSourceIPs(specs, getPreferredOutboundIPFn, resolve, want4, want6)
 }
 
 // detectInterfaceSourceIPs finds source hints with route probes bound to iface.
-func detectInterfaceSourceIPs(specs []targetSpec, iface string) (src4, src6 string) {
-	return detectSourceIPs(specs, interfaceRouteProbe(iface))
+func detectInterfaceSourceIPs(specs []targetSpec, iface string, resolve hostResolver) (src4, src6 string) {
+	return detectSourceIPs(specs, interfaceRouteProbe(iface), resolve, true, true)
 }
 
 // getPreferredOutboundIPBoundFn is a seam over getPreferredOutboundIPBound.
@@ -194,27 +221,28 @@ func interfaceRouteProbe(iface string) func(remote, network string) string {
 	}
 }
 
-// detectSourceIPs returns the first non-empty source hint for each family,
-// trying hosts in order until both are found or all hosts have been tried.
-func detectSourceIPs(specs []targetSpec, probe func(string, string) string) (src4, src6 string) {
+// detectSourceIPs returns the first non-empty source hint for each wanted
+// family, trying hosts in order until both are found or all hosts have been
+// tried. Hosts are resolved with resolve, one family at a time.
+func detectSourceIPs(specs []targetSpec, probe func(string, string) string, resolve hostResolver, want4, want6 bool) (src4, src6 string) {
 	for _, spec := range specs {
 		cleanHost := spec.resolveAddr()
-		if src4 == "" {
-			if ip, err := net.ResolveIPAddr("ip4", cleanHost); err == nil && ip != nil && ip.IP != nil {
+		if want4 && src4 == "" {
+			if ip, err := resolve("ip4", cleanHost); err == nil && ip != nil && ip.IP != nil {
 				if out := probe(ip.IP.String(), "udp4"); out != "" {
 					src4 = out
 				}
 			}
 		}
-		if src6 == "" {
-			if ip, err := net.ResolveIPAddr("ip6", cleanHost); err == nil && ip != nil && ip.IP != nil {
+		if want6 && src6 == "" {
+			if ip, err := resolve("ip6", cleanHost); err == nil && ip != nil && ip.IP != nil {
 				remote := ip.String()
 				if out := probe(remote, "udp6"); out != "" {
 					src6 = out
 				}
 			}
 		}
-		if src4 != "" && src6 != "" {
+		if (!want4 || src4 != "") && (!want6 || src6 != "") {
 			break
 		}
 	}

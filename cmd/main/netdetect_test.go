@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -197,7 +199,7 @@ func TestGetInterfaceMTU(t *testing.T) {
 				t.Cleanup(func() { netInterfaces = orig })
 			}
 
-			mtu, err := getInterfaceMTU(tt.ifaceName, tt.sourceIP, "")
+			mtu, err := getInterfaceMTU(tt.ifaceName, tt.sourceIP, "", literalResolver, "ip")
 
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("getInterfaceMTU error = %v, wantErr %v", err, tt.wantErr)
@@ -281,7 +283,7 @@ func TestDetectAutoSourceIPs(t *testing.T) {
 				return tt.probe(remote, network)
 			})
 
-			got4, got6 := detectAutoSourceIPs(tt.specs)
+			got4, got6 := detectAutoSourceIPs(tt.specs, literalResolver, true, true)
 
 			if got4 != tt.want4 || got6 != tt.want6 {
 				t.Errorf("detectAutoSourceIPs() = (%q, %q), want (%q, %q)", got4, got6, tt.want4, tt.want6)
@@ -312,4 +314,67 @@ func TestGetInterfaceIP_LoopbackAddressesAreSkipped(t *testing.T) {
 		return
 	}
 	t.Skip("no loopback interface found")
+}
+
+// literalResolver resolves IP literals only, like a resolver with no DNS.
+func literalResolver(network, host string) (*net.IPAddr, error) {
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return nil, errors.New("no such host")
+	}
+	if network == "ip4" && !ip.Unmap().Is4() || network == "ip6" && ip.Unmap().Is4() {
+		return nil, errors.New("no address in family")
+	}
+	return &net.IPAddr{IP: ip.AsSlice(), Zone: ip.Zone()}, nil
+}
+
+// Source detection resolves hostnames through the resolver it is given
+// (the -d server when set), and only in the families still allowed.
+func TestDetectSourceIPs_ResolvesThroughTheGivenResolverAndFamily(t *testing.T) {
+	var lookups []string
+	resolve := func(network, host string) (*net.IPAddr, error) {
+		lookups = append(lookups, network+" "+host)
+		return &net.IPAddr{IP: net.ParseIP("192.0.2.10")}, nil
+	}
+	var probed []string
+	probe := func(remote, network string) string {
+		probed = append(probed, network+" "+remote)
+		return "10.0.0.2"
+	}
+
+	got4, got6 := detectSourceIPs([]targetSpec{{Host: "internal.example"}}, probe, resolve, true, false)
+
+	if got4 != "10.0.0.2" || got6 != "" {
+		t.Fatalf("sources = (%q, %q), want (10.0.0.2, \"\")", got4, got6)
+	}
+	if !slices.Equal(lookups, []string{"ip4 internal.example"}) {
+		t.Fatalf("lookups = %v, want only an IPv4 lookup through the given resolver", lookups)
+	}
+	if !slices.Equal(probed, []string{"udp4 192.0.2.10"}) {
+		t.Fatalf("probes = %v", probed)
+	}
+}
+
+// MTU inference resolves the first host through the given resolver too and
+// probes the route to the resulting address, never the bare hostname.
+func TestGetInterfaceMTU_ResolvesTheFirstHostThroughTheGivenResolver(t *testing.T) {
+	var lookups []string
+	resolve := func(network, host string) (*net.IPAddr, error) {
+		lookups = append(lookups, network+" "+host)
+		return &net.IPAddr{IP: net.ParseIP("192.0.2.10")}, nil
+	}
+	var remotes []string
+	stubOutboundIP(t, func(remote, _ string) string {
+		remotes = append(remotes, remote)
+		return ""
+	})
+
+	_, _ = getInterfaceMTU("", "", "internal.example", resolve, "ip4")
+
+	if !slices.Equal(lookups, []string{"ip4 internal.example"}) {
+		t.Fatalf("lookups = %v", lookups)
+	}
+	if !slices.Equal(remotes, []string{"192.0.2.10"}) {
+		t.Fatalf("route probed to %v, want the resolved address", remotes)
+	}
 }

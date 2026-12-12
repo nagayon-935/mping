@@ -136,7 +136,7 @@ func expandTargets(specs []targetSpec, groups []ui.TargetGroup, cfg config) ([]t
 	if !cfg.resolveAll {
 		return specs, groups
 	}
-	resolver := newCustomResolver(cfg.dnsServer, resolverBindConfig(cfg, specs))
+	resolver := newCustomResolver(cfg.dnsServer, resolverBindConfig(cfg))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	network := resolveNetwork(cfg)
