@@ -321,6 +321,35 @@ func TestCompareTargetEventsNewestFirstUsesLastOccurrence(t *testing.T) {
 	}
 }
 
+func TestBulkEventsLimitOneReturnsLatestCoalescedEvent(t *testing.T) {
+	src := NewSource()
+	p, a := providerWithTarget("a.example")
+	a.ConfigureHealth(stats.DefaultHealthPolicy())
+	b := stats.NewTargetStats("b.example")
+	p.targets = append(p.targets, b)
+	a.RecordEvent("ping", "Request timeout")
+	time.Sleep(2 * time.Millisecond)
+	b.RecordEvent("route", "Route changed")
+	time.Sleep(2 * time.Millisecond)
+	a.RecordEvent("ping", "Request timeout") // coalesces into a's earlier event with newer LastAt
+	src.Set(p)
+	srv := newTestServer(t, src, defaultTestConfig())
+
+	resp := get(t, srv.URL+"/api/v1/events?limit=1")
+	body := decode[BulkEventsResponse](t, resp)
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(body.Events) != 1 {
+		t.Fatalf("events = %+v, want 1", body.Events)
+	}
+	got := body.Events[0]
+	if got.Host != "a.example" || got.Message != "Request timeout" || got.Count != 2 {
+		t.Fatalf("limit=1 returned %+v, want coalesced a.example timeout (count 2)", got)
+	}
+}
+
 func TestBulkEventsMergesTargetsNewestFirstWithHosts(t *testing.T) {
 	src := NewSource()
 	p, a := providerWithTarget("a.example") // SetIP records a "dns" event on a

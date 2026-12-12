@@ -16,7 +16,7 @@ import (
 // An expired --duration must cut the initial PMTU probe short and must not
 // start measuring afterwards.
 func TestRunDurationBoundsInitialPMTUProbe(t *testing.T) {
-	var started, uiRan atomic.Bool
+	var started, uiRan, probed atomic.Bool
 	stubRunSeams(t, func(ui.RunOptions) error {
 		uiRan.Store(true)
 		return nil
@@ -25,6 +25,7 @@ func TestRunDurationBoundsInitialPMTUProbe(t *testing.T) {
 		return &fakePinger{
 			onStart: func() { started.Store(true) },
 			discoverPathContext: func(ctx context.Context, _ string) (pinger.PathMTUResult, error) {
+				probed.Store(true)
 				select {
 				case <-ctx.Done():
 					return pinger.PathMTUResult{}, ctx.Err()
@@ -37,8 +38,11 @@ func TestRunDurationBoundsInitialPMTUProbe(t *testing.T) {
 	var out, errOut bytes.Buffer
 
 	begin := time.Now()
-	code := run([]string{"-m", "--duration", "100ms", "127.0.0.1"}, &out, &errOut)
+	code := run([]string{"-m", "--duration", "200ms", "127.0.0.1"}, &out, &errOut)
 
+	if !probed.Load() {
+		t.Fatal("initial PMTU probe never ran before --duration expired")
+	}
 	if elapsed := time.Since(begin); elapsed > 3*time.Second {
 		t.Errorf("run took %s; the PMTU probe ignored --duration", elapsed)
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -171,33 +172,50 @@ func TestExpandHostEntries_ErrorsUseUnexpandedIndex(t *testing.T) {
 	}
 }
 
-// Brace bounds near math.MaxInt must be rejected, not overflow: the count
-// end-start+1 wrapped negative (panicking on make) and a loop up to MaxInt
-// never ended. Each case runs with a deadline so a hang fails the test.
+// Brace bounds near math.MaxInt must not overflow or hang: huge ranges must
+// be rejected with an error, while 1- and 2-element ranges at the top of int
+// must expand to their exact hostnames.
 func TestExpandHostPattern_BraceBoundsNearMaxIntAreRejected(t *testing.T) {
 	maxInt := strconv.Itoa(math.MaxInt)
-	for _, pattern := range []string{
-		"h{0.." + maxInt + "}",
-		"h{" + maxInt + ".." + maxInt + "}",
-		"h{" + strconv.Itoa(math.MaxInt-1) + ".." + maxInt + "}",
-	} {
-		done := make(chan error, 1)
+	maxIntMinus1 := strconv.Itoa(math.MaxInt - 1)
+	tests := []struct {
+		pattern string
+		want    []string
+		wantErr bool
+	}{
+		{pattern: "h{0.." + maxInt + "}", wantErr: true},
+		{pattern: "h{" + maxInt + ".." + maxInt + "}", want: []string{"h" + maxInt}},
+		{pattern: "h{" + maxIntMinus1 + ".." + maxInt + "}", want: []string{"h" + maxIntMinus1, "h" + maxInt}},
+	}
+	type result struct {
+		hosts []string
+		err   error
+	}
+	for _, tt := range tests {
+		done := make(chan result, 1)
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					done <- fmt.Errorf("panic: %v", r)
+					done <- result{err: fmt.Errorf("panic: %v", r)}
 				}
 			}()
-			_, err := expandHostPattern(pattern)
-			done <- err
+			hosts, err := expandHostPattern(tt.pattern)
+			done <- result{hosts: hosts, err: err}
 		}()
 		select {
-		case err := <-done:
-			if err != nil && strings.HasPrefix(err.Error(), "panic") {
-				t.Errorf("%s: %v", pattern, err)
+		case res := <-done:
+			if res.err != nil && strings.HasPrefix(res.err.Error(), "panic") {
+				t.Fatalf("%s: %v", tt.pattern, res.err)
+			}
+			if (res.err != nil) != tt.wantErr {
+				t.Errorf("%s: err = %v, wantErr %v", tt.pattern, res.err, tt.wantErr)
+				continue
+			}
+			if !tt.wantErr && !slices.Equal(res.hosts, tt.want) {
+				t.Errorf("%s: got %v, want %v", tt.pattern, res.hosts, tt.want)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatalf("%s: expansion did not finish", pattern)
+			t.Fatalf("%s: expansion did not finish", tt.pattern)
 		}
 	}
 }

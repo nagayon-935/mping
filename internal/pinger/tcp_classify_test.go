@@ -39,9 +39,12 @@ func TestCheckTCPBadSourceIsErrorNotClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	d := &net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP("192.0.2.77")}}
+	d := &net.Dialer{
+		Timeout: time.Second,
+		Control: func(string, string, syscall.RawConn) error { return syscall.EADDRNOTAVAIL },
+	}
 	if status, _ := checkTCP(context.Background(), d, ln.Addr().String()); status != "Error" {
-		t.Fatalf("status = %q, want Error for a source address this host does not own", status)
+		t.Fatalf("status = %q, want Error for EADDRNOTAVAIL", status)
 	}
 }
 
@@ -50,10 +53,12 @@ func TestCheckTCPRefusedIsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	ln.Close()
-	d := &net.Dialer{Timeout: time.Second}
-	if status, _ := checkTCP(context.Background(), d, addr); status != "Closed" {
-		t.Fatalf("status = %q, want Closed", status)
+	defer ln.Close()
+	d := &net.Dialer{
+		Timeout: time.Second,
+		Control: func(string, string, syscall.RawConn) error { return syscall.ECONNREFUSED },
+	}
+	if status, _ := checkTCP(context.Background(), d, ln.Addr().String()); status != "Closed" {
+		t.Fatalf("status = %q, want Closed for ECONNREFUSED", status)
 	}
 }

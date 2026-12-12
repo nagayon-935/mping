@@ -167,7 +167,7 @@ func TestRunDurationExpires(t *testing.T) {
 	})
 
 	var out, errOut bytes.Buffer
-	code := run([]string{"--duration", "50ms", "-S", "127.0.0.1", "example.com"}, &out, &errOut)
+	code := run([]string{"--duration", "250ms", "-S", "127.0.0.1", "example.com"}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected 0, got %d (err: %s)", code, errOut.String())
 	}

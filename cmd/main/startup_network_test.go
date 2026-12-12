@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nagayon-935/mping/internal/pinger"
 )
@@ -110,7 +113,7 @@ func TestNewCustomResolverHonorsNetwork(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer c.Close()
+			_ = c.Close()
 		}
 	}()
 	r := newCustomResolver(ln.Addr().String(), pinger.BindConfig{})
@@ -124,6 +127,138 @@ func TestNewCustomResolverHonorsNetwork(t *testing.T) {
 		if isTCP != (network == "tcp") {
 			t.Errorf("Dial(%q) returned remote addr type %T", network, conn.RemoteAddr())
 		}
+	}
+}
+
+func TestNewCustomResolverFallsBackFromTruncatedUDPToTCPWithBind(t *testing.T) {
+	// Bind a UDP and TCP listener on the same loopback port so net.Resolver can
+	// retry over TCP after receiving a truncated UDP answer.
+	var udpConn net.PacketConn
+	var tcpLn net.Listener
+	for range 10 {
+		u, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := net.Listen("tcp4", u.LocalAddr().String())
+		if err == nil {
+			udpConn, tcpLn = u, l
+			break
+		}
+		_ = u.Close()
+	}
+	if udpConn == nil || tcpLn == nil {
+		t.Fatal("could not bind matching loopback UDP and TCP ports")
+	}
+	defer udpConn.Close()
+	defer tcpLn.Close()
+
+	// dnsQuestionEnd returns the offset immediately after the first DNS question.
+	dnsQuestionEnd := func(msg []byte) (int, bool) {
+		i := 12
+		for i < len(msg) {
+			l := int(msg[i])
+			i++
+			if l == 0 {
+				if i+4 <= len(msg) {
+					return i + 4, true
+				}
+				return 0, false
+			}
+			i += l
+		}
+		return 0, false
+	}
+
+	var udpHits, tcpHits atomic.Int32
+	udpDone := make(chan struct{})
+	go func() {
+		defer close(udpDone)
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := udpConn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			qEnd, ok := dnsQuestionEnd(buf[:n])
+			if !ok {
+				continue
+			}
+			udpHits.Add(1)
+			// Reply with QR=1, TC=1 (truncated), RD=1, RA=1 and only the question section.
+			resp := append([]byte(nil), buf[:qEnd]...)
+			resp[2] = 0x83
+			resp[3] = 0x80
+			resp[6], resp[7], resp[8], resp[9], resp[10], resp[11] = 0, 0, 0, 0, 0, 0
+			_, _ = udpConn.WriteTo(resp, addr)
+		}
+	}()
+
+	tcpDone := make(chan struct{})
+	go func() {
+		defer close(tcpDone)
+		for {
+			c, err := tcpLn.Accept()
+			if err != nil {
+				return
+			}
+			func() {
+				defer c.Close()
+				var lenBuf [2]byte
+				if _, err := io.ReadFull(c, lenBuf[:]); err != nil {
+					return
+				}
+				qLen := int(lenBuf[0])<<8 | int(lenBuf[1])
+				q := make([]byte, qLen)
+				if _, err := io.ReadFull(c, q); err != nil {
+					return
+				}
+				qEnd, ok := dnsQuestionEnd(q)
+				if !ok {
+					return
+				}
+				tcpHits.Add(1)
+				// Build a minimal A-record answer for 192.0.2.42 using a pointer (0xc00c) to the question name.
+				resp := make([]byte, 0, qEnd+16)
+				resp = append(resp, q[:qEnd]...)
+				resp[2] = 0x81 // QR=1, RD=1
+				resp[3] = 0x80 // RA=1, NOERROR
+				resp[6] = 0x00
+				resp[7] = 0x01 // ANCOUNT=1
+				resp[8], resp[9], resp[10], resp[11] = 0, 0, 0, 0
+				resp = append(resp,
+					0xc0, 0x0c, // NAME pointer to offset 12
+					0x00, 0x01, // TYPE A
+					0x00, 0x01, // CLASS IN
+					0x00, 0x00, 0x00, 0x3c, // TTL 60
+					0x00, 0x04, // RDLENGTH 4
+					192, 0, 2, 42, // RDATA
+				)
+				var outLen [2]byte
+				outLen[0] = byte(len(resp) >> 8)
+				outLen[1] = byte(len(resp))
+				_, _ = c.Write(outLen[:])
+				_, _ = c.Write(resp)
+			}()
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	r := newCustomResolver(udpConn.LocalAddr().String(), pinger.BindConfig{Source: "127.0.0.1"})
+	ips, err := r.LookupIP(ctx, "ip4", "example.test")
+	_ = udpConn.Close()
+	_ = tcpLn.Close()
+	<-udpDone
+	<-tcpDone
+	if err != nil {
+		t.Fatalf("LookupIP with truncated UDP fallback: %v", err)
+	}
+	if len(ips) != 1 || ips[0].String() != "192.0.2.42" {
+		t.Fatalf("LookupIP = %v, want [192.0.2.42]", ips)
+	}
+	if udpHits.Load() == 0 || tcpHits.Load() == 0 {
+		t.Fatalf("expected both UDP and TCP queries, got udp=%d tcp=%d", udpHits.Load(), tcpHits.Load())
 	}
 }
 

@@ -1,16 +1,17 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 )
 
-// deadlineWriter records the order of writes and write-deadline changes.
+// deadlineWriter records the order of writes, flushes and write-deadline changes.
 type deadlineWriter struct {
 	mu     sync.Mutex
 	header http.Header
@@ -19,14 +20,21 @@ type deadlineWriter struct {
 
 func (w *deadlineWriter) Header() http.Header { return w.header }
 func (w *deadlineWriter) WriteHeader(int)     {}
-func (w *deadlineWriter) Flush()              {}
+func (w *deadlineWriter) Flush()              { w.record("flush") }
 func (w *deadlineWriter) record(s string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log = append(w.log, s)
 }
 func (w *deadlineWriter) Write(p []byte) (int, error) {
-	w.record("write")
+	switch {
+	case bytes.Contains(p, []byte("event: snapshot")):
+		w.record("write:event")
+	case bytes.HasPrefix(p, []byte(":")):
+		w.record("write:heartbeat")
+	default:
+		w.record("write")
+	}
 	return len(p), nil
 }
 func (w *deadlineWriter) SetWriteDeadline(t time.Time) error {
@@ -57,12 +65,20 @@ func TestStreamBoundsEachWriteWithADeadline(t *testing.T) {
 	w := &deadlineWriter{header: http.Header{}}
 	done := make(chan struct{})
 	go func() { defer close(done); h(w, req) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 
 	deadline := time.After(2 * time.Second)
-	for strings.Count(strings.Join(w.snapshot(), ","), "write") < 2 { // event + heartbeat
+	for {
+		snap := w.snapshot()
+		if slices.Contains(snap, "write:event") && slices.Contains(snap, "write:heartbeat") {
+			break
+		}
 		select {
 		case <-deadline:
-			t.Fatalf("no event and heartbeat written: %v", w.snapshot())
+			t.Fatalf("no event and heartbeat written: %v", snap)
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
@@ -71,14 +87,14 @@ func TestStreamBoundsEachWriteWithADeadline(t *testing.T) {
 
 	log := w.snapshot()
 	for i, e := range log {
-		if e != "write" {
+		if e != "write:event" && e != "write:heartbeat" {
 			continue
 		}
 		if i == 0 || log[i-1] != "deadline:set" {
-			t.Fatalf("write #%d is not preceded by a deadline: %v", i, log)
+			t.Fatalf("%s at #%d is not preceded by a deadline: %v", e, i, log)
 		}
-		if i+1 >= len(log) || log[i+1] != "deadline:clear" {
-			t.Fatalf("write #%d is not followed by a deadline reset: %v", i, log)
+		if i+2 >= len(log) || log[i+1] != "flush" || log[i+2] != "deadline:clear" {
+			t.Fatalf("%s at #%d is not followed by flush and deadline reset: %v", e, i, log)
 		}
 	}
 }

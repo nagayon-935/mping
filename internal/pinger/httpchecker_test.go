@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,9 +237,13 @@ func TestHTTPRedirectLimit(t *testing.T) {
 }
 
 // redirectChain redirects n times before answering 200.
-func redirectChain(t *testing.T, n int) *httptest.Server {
+// redirectChain returns a test server that issues n consecutive 302 redirects
+// before answering 200, and returns a counter of total HTTP requests handled.
+func redirectChain(t *testing.T, n int) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
 		count := 0
 		fmt.Sscanf(r.URL.Query().Get("c"), "%d", &count)
 		if count < n {
@@ -248,17 +253,19 @@ func redirectChain(t *testing.T, n int) *httptest.Server {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, &hits
 }
 
 func TestHTTPChecker_RedirectLimitBoundary(t *testing.T) {
-	ok := checkOnce(t, 5*time.Second, redirectChain(t, maxRedirects).URL)[0].GetView()
-	if ok.Status != "Up" {
-		t.Errorf("%d redirects: Status=%q Reason=%q, want Up", maxRedirects, ok.Status, ok.Reason)
+	okSrv, okHits := redirectChain(t, 10)
+	ok := checkOnce(t, 5*time.Second, okSrv.URL)[0].GetView()
+	if ok.Status != "Up" || ok.StatusCode != http.StatusOK || okHits.Load() != 11 {
+		t.Errorf("10 redirects: Status=%q StatusCode=%d hits=%d, want Up/200/11 (Reason=%q)", ok.Status, ok.StatusCode, okHits.Load(), ok.Reason)
 	}
-	over := checkOnce(t, 5*time.Second, redirectChain(t, maxRedirects+1).URL)[0].GetView()
-	if over.Status != "Error" || !strings.Contains(over.Reason, "redirect limit") {
-		t.Errorf("%d redirects: Status=%q Reason=%q, want a redirect-limit Error", maxRedirects+1, over.Status, over.Reason)
+	overSrv, overHits := redirectChain(t, 11)
+	over := checkOnce(t, 5*time.Second, overSrv.URL)[0].GetView()
+	if over.Status != "Error" || !strings.Contains(over.Reason, "redirect limit") || overHits.Load() != 11 {
+		t.Errorf("11 redirects: Status=%q Reason=%q hits=%d, want redirect-limit Error with 11 hits", over.Status, over.Reason, overHits.Load())
 	}
 }
 
