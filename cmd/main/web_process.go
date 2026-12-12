@@ -124,10 +124,10 @@ func listenWebSocket(id identity) (dir, socket string, ln net.Listener, err erro
 	if len(base) > 60 {
 		base = "/tmp"
 	}
-	if dir, err = os.MkdirTemp(base, "mping-web-"); err != nil {
+	if dir, err = os.MkdirTemp(base, webSocketDirPrefix+"*"); err != nil {
 		return "", "", nil, fmt.Errorf("web: %w", err)
 	}
-	socket = filepath.Join(dir, "api.sock")
+	socket = filepath.Join(dir, webSocketName)
 	if ln, err = net.Listen("unix", socket); err != nil {
 		os.RemoveAll(dir)
 		return "", "", nil, fmt.Errorf("web: %w", err)
@@ -184,8 +184,7 @@ func spawnWebProcess(socket string, port int, id identity) (webFrontend, error) 
 	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
-	args := []string{webProcessCommand, "--socket", socket, "--port", strconv.Itoa(port),
-		"--uid", strconv.Itoa(id.uid), "--gid", strconv.Itoa(id.gid)}
+	args := []string{webProcessCommand, "--socket", socket, "--port", strconv.Itoa(port)}
 	cmd := exec.Command(exe, args...)
 	cmd.Env = webProcessEnv(os.Environ())
 	stdin, err := cmd.StdinPipe()
@@ -271,6 +270,13 @@ func (b *limitedBuffer) String() string {
 	return b.buf.String()
 }
 
+// The backend socket's directory prefix and file name; runWebProcess
+// removes only paths of this shape.
+const (
+	webSocketDirPrefix = "mping-web-"
+	webSocketName      = "api.sock"
+)
+
 // webProcessCommand is the hidden subcommand mping runs its web UI
 // frontend as.
 const webProcessCommand = "__web"
@@ -285,19 +291,20 @@ func runWebProcess(args []string, in io.Reader, out io.Writer) int {
 	fs.SetOutput(io.Discard)
 	socket := fs.String("socket", "", "")
 	port := fs.Int("port", 0, "")
-	uid := fs.Int("uid", -1, "")
-	gid := fs.Int("gid", -1, "")
 	fail := func(err error) int {
 		fmt.Fprintf(out, "error %v\n", err)
 		return 1
 	}
+	// Anyone who can run the setuid binary can run `mping __web`, so the
+	// identity comes from the process itself, never from its arguments, and
+	// the drop is unconditional and comes before even parsing: a setuid run
+	// drops to its real user.
+	id := webProcessIdentity()
+	if err := dropWebProcess(id.uid, id.gid); err != nil {
+		return fail(fmt.Errorf("web UI process: %w", err))
+	}
 	if err := fs.Parse(args); err != nil {
 		return fail(err)
-	}
-	if *uid >= 0 {
-		if err := privilege.DropTo(*uid, *gid); err != nil {
-			return fail(fmt.Errorf("web UI process: %w", err))
-		}
 	}
 	srv, err := web.StartFrontend(web.FrontendOptions{Port: *port, Backend: *socket})
 	if err != nil {
@@ -307,7 +314,26 @@ func runWebProcess(args []string, in io.Reader, out io.Writer) int {
 	_, _ = io.Copy(io.Discard, in)
 	_ = srv.Close()
 	// Only the socket and the then-empty directory: never anything else.
-	_ = os.Remove(*socket)
-	_ = os.Remove(filepath.Dir(*socket))
+	if sock, dir, ok := webSocketCleanupPaths(*socket); ok {
+		_ = os.Remove(sock)
+		_ = os.Remove(dir)
+	}
 	return 0
+}
+
+// dropWebProcess is privilege.DropTo; a seam for tests.
+var dropWebProcess = privilege.DropTo
+
+// webSocketCleanupPaths returns the socket and directory runWebProcess may
+// remove on exit: only api.sock inside a mping-web-* directory, the shape
+// listenWebSocket creates. Any other path passed to __web is left alone.
+func webSocketCleanupPaths(socket string) (sock, dir string, ok bool) {
+	if !filepath.IsAbs(socket) || filepath.Base(socket) != webSocketName {
+		return "", "", false
+	}
+	dir = filepath.Dir(socket)
+	if !strings.HasPrefix(filepath.Base(dir), webSocketDirPrefix) {
+		return "", "", false
+	}
+	return socket, dir, true
 }
