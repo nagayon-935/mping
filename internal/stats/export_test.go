@@ -6,6 +6,23 @@ import (
 	"time"
 )
 
+func TestTargetSummaryLossRateStaysWithinBoundsWithUnsentFailures(t *testing.T) {
+	ts := NewTargetStats("example.com")
+	ts.OnFailure("dns error")
+	ts.OnFailure("dns error")
+	ts.IncSent()
+	ts.OnSuccess(10*time.Millisecond, 64)
+
+	st := BuildSnapshot([]*TargetStats{ts}, nil).Targets[0]
+
+	if st.LossRatePct < 0 || st.LossRatePct > 100 {
+		t.Fatalf("loss_rate_pct = %f, want within [0,100]", st.LossRatePct)
+	}
+	if want := LossRatio(st.Recv, st.Loss); st.LossRatePct != want {
+		t.Errorf("loss_rate_pct = %f, want TUI LossRatio %f", st.LossRatePct, want)
+	}
+}
+
 func TestBuildSnapshot_Empty(t *testing.T) {
 	snap := BuildSnapshot(nil, nil)
 	if snap.Targets == nil {
@@ -168,7 +185,7 @@ func TestBuildSnapshot_CopiesPathFields(t *testing.T) {
 	ts := NewTargetStats("host.local")
 	ts.MTR().EnsureLen(1)
 	ts.MTR().SetIP(1, "1.1.1.1", HopAnnotation{ASN: "AS13335", Org: "Cloudflare"})
-	ts.MTR().SetPTR(1, "1.1.1.1", "one.one.one.one")
+	ts.MTR().AnnotateIP("1.1.1.1", "", "", "", "one.one.one.one")
 	ts.MTR().SetError("resolve host.local: timeout")
 	ts.SetPathMTU(PathMTUInfo{Payload: 1400, BottleneckIP: "10.0.0.1"})
 
@@ -309,7 +326,7 @@ func BenchmarkBuildSnapshotWithPortHistory(b *testing.B) {
 		target := NewTargetStats("host")
 		ports := []*PortCheckResult{NewPortCheckResult(80, "tcp"), NewPortCheckResult(443, "tcp")}
 		target.SetPortResults(ports)
-		for range historySize {
+		for range HistoryCapacity {
 			target.IncSent()
 			target.OnSuccess(time.Millisecond, 64)
 			for _, port := range ports {

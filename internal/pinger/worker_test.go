@@ -9,9 +9,12 @@ package pinger
 // passing unmodified across any further rewrite of the loop.
 
 import (
+	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,6 +107,21 @@ func TestRunWorker_SingleProbeOutcomes(t *testing.T) {
 			setup:    func(r *workerRig) { r.replyOnWrite(1, reply{TTL: 55, Seq: 1}) },
 			timeout:  200 * time.Millisecond,
 			wantSent: 1, wantRecv: 1,
+		},
+		{
+			name:     "reply from the target's address",
+			setup:    func(r *workerRig) { r.replyOnWrite(1, reply{TTL: 55, Seq: 1, Src: netip.MustParseAddr("1.1.1.1")}) },
+			timeout:  200 * time.Millisecond,
+			wantSent: 1, wantRecv: 1,
+		},
+		{
+			// Raw ICMP sockets see every echo reply on the host: another
+			// mping using the same ID and Seq must not answer this probe.
+			name:     "reply from another address is not this probe's",
+			setup:    func(r *workerRig) { r.replyOnWrite(1, reply{TTL: 55, Seq: 1, Src: netip.MustParseAddr("9.9.9.9")}) },
+			timeout:  20 * time.Millisecond,
+			wantSent: 1, wantLoss: 1,
+			wantErr: "Timeout",
 		},
 		{
 			name:     "timeout",
@@ -312,4 +330,198 @@ func TestRunWorker_StopEndsUnlimitedRunWithoutLeaks(t *testing.T) {
 	if after > before {
 		t.Errorf("goroutine leak after runWorker stopped: before=%d after=%d", before, after)
 	}
+}
+
+// A reply is checked against the address its probe was sent to, not the
+// worker's current one: after DNS moves the target from A to B, A's answer
+// to a probe still in flight is a genuine reply, not another host's.
+func TestSettleReply_MatchesTheAddressTheProbeWasSentTo(t *testing.T) {
+	p := NewPingerWithOptions(nil, Options{})
+	ts := stats.NewTargetStats("example.com")
+	probe := ts.NewProbe()
+	probe.IncSent()
+	unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr("192.0.2.1")}}
+	hist := newRecentSeqHistory()
+
+	other := reply{Seq: 1, Src: netip.MustParseAddr("198.51.100.9")}
+	if p.settleReply(other, unacked, hist) {
+		t.Fatal("a reply from an address the probe was not sent to settled it")
+	}
+	sentTo := reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.1")}
+	if !p.settleReply(sentTo, unacked, hist) {
+		t.Fatal("the reply from the probed address did not settle the probe")
+	}
+	if v := ts.GetViewWindow(0); v.Recv != 1 {
+		t.Fatalf("Recv = %d, want 1", v.Recv)
+	}
+}
+
+// Multicast and broadcast probes are answered from unicast addresses, so
+// they are not held to the send-time address.
+func TestSettleReply_AcceptsUnicastAnswersToMulticastAndBroadcast(t *testing.T) {
+	for _, tc := range []struct{ dst, src string }{
+		{"224.0.0.1", "192.0.2.7"},
+		{"192.0.2.255", "192.0.2.7"},
+		{"ff02::1", "2001:db8::7"},
+	} {
+		dst := tc.dst
+		p := NewPingerWithOptions(nil, Options{})
+		probe := stats.NewTargetStats(dst).NewProbe()
+		probe.IncSent()
+		unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr(dst)}}
+		if !p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr(tc.src)}, unacked, newRecentSeqHistory()) {
+			t.Errorf("%s: a unicast answer was rejected", dst)
+		}
+	}
+}
+
+// A slow DNS re-resolution must not stall the worker: replies are still
+// settled and probes still sent while the lookup is outstanding.
+func TestRunWorker_KeepsProbingWhileReResolving(t *testing.T) {
+	r := newWorkerRig(t, 3)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var calls atomic.Int32
+	r.p.resolveWithContext = func(ctx context.Context, _, _ string) (*net.IPAddr, error) {
+		if calls.Add(1) > 1 { // every re-resolution hangs
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)}, nil
+	}
+	r.p.ResolveInterval = 5 * time.Millisecond
+	for n := 1; n <= 3; n++ {
+		r.replyOnWrite(n, reply{TTL: 64, Seq: n})
+	}
+
+	done := r.runAsync(30*time.Millisecond, 100*time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		r.stopAndJoin(done)
+		t.Fatalf("worker stalled behind a hanging DNS re-resolution: %+v", r.target.GetView())
+	}
+	if v := r.target.GetView(); v.Sent != 3 || v.Recv != 3 {
+		t.Fatalf("Sent=%d Recv=%d, want 3 and 3", v.Sent, v.Recv)
+	}
+}
+
+// A reply whose family differs from the probe's destination can never be an
+// answer to it, even when the destination is multicast.
+func TestSettleReply_RejectsAnswerFromAnotherFamily(t *testing.T) {
+	p := NewPingerWithOptions(nil, Options{})
+	probe := stats.NewTargetStats("ff02::1").NewProbe()
+	probe.IncSent()
+	unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr("ff02::1")}}
+
+	if p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.7")}, unacked, newRecentSeqHistory()) {
+		t.Fatal("an IPv4 reply settled an IPv6 multicast probe")
+	}
+}
+
+// The duplicate and late-reply paths hold a reply to the same sent-to
+// address as the live path: another host's echo that shares ID and Seq must
+// not be counted as a duplicate or a late reply.
+func TestSettleReply_HistoryPathChecksTheSource(t *testing.T) {
+	sentTo := netip.MustParseAddr("192.0.2.1")
+	stranger := netip.MustParseAddr("198.51.100.9")
+	tests := []struct {
+		name    string
+		resolve func(p *Pinger, unacked map[int]pendingProbe, hist *recentSeqHistory)
+		count   func(v stats.TargetView) int
+	}{
+		{"duplicate", func(p *Pinger, unacked map[int]pendingProbe, hist *recentSeqHistory) {
+			p.settleReply(reply{Seq: 1, Src: sentTo}, unacked, hist)
+		}, func(v stats.TargetView) int { return v.Duplicates }},
+		{"late", func(p *Pinger, unacked map[int]pendingProbe, hist *recentSeqHistory) {
+			p.sweepTimeouts(unacked, hist, 0)
+		}, func(v stats.TargetView) int { return v.LateReplies }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewPingerWithOptions(nil, Options{})
+			ts := stats.NewTargetStats("example.com")
+			probe := ts.NewProbe()
+			probe.IncSent()
+			unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: sentTo}}
+			hist := newRecentSeqHistory()
+			tt.resolve(p, unacked, hist)
+
+			p.settleReply(reply{Seq: 1, Src: stranger}, unacked, hist)
+			if got := tt.count(ts.GetViewWindow(0)); got != 0 {
+				t.Fatalf("a reply from another host counted %d time(s), want 0", got)
+			}
+			p.settleReply(reply{Seq: 1, Src: sentTo}, unacked, hist)
+			if got := tt.count(ts.GetViewWindow(0)); got != 1 {
+				t.Fatalf("a reply from the probed address counted %d time(s), want 1", got)
+			}
+		})
+	}
+}
+
+// While the first lookup keeps failing, the send timer and the DNS ticker
+// must share one in-flight lookup: two concurrent lookups for a target can
+// publish IPs and record DNS failures out of order.
+func TestRunWorker_UnresolvedTargetRunsOneLookupAtATime(t *testing.T) {
+	r := newWorkerRig(t, 0)
+	release := make(chan struct{})
+	var once sync.Once
+	releaseOnce := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseOnce)
+	var calls, inFlight, maxInFlight atomic.Int32
+	r.p.resolveWithContext = func(ctx context.Context, _, _ string) (*net.IPAddr, error) {
+		n := calls.Add(1)
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if n <= 2 {
+			return nil, errors.New("no such host") // initial lookup and first send-timer retry fail fast
+		}
+		select { // later lookups are slow: the next timer ticks overlap them
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)}, nil
+	}
+	r.p.ResolveInterval = 5 * time.Millisecond
+
+	done := r.runAsync(40*time.Millisecond, 100*time.Millisecond)
+	eventually(t, 2*time.Second, "slow lookup started", func() bool { return calls.Load() >= 3 })
+	time.Sleep(120 * time.Millisecond) // several send and DNS ticks while the lookup hangs
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent lookups = %d, want 1", got)
+	}
+	if v := r.target.GetView(); v.Sent != 0 {
+		t.Fatalf("Sent = %d while the target is unresolved, want 0", v.Sent)
+	}
+
+	releaseOnce()
+	awaitTarget(t, r.target, func(v stats.TargetView) bool { return v.Sent >= 1 })
+	r.stopAndJoin(done)
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent lookups after recovery = %d, want 1", got)
+	}
+}
+
+// Stop must end a worker whose lookup is hanging.
+func TestRunWorker_StopEndsWhileUnresolvedLookupHangs(t *testing.T) {
+	r := newWorkerRig(t, 0)
+	var calls atomic.Int32
+	r.p.resolveWithContext = func(ctx context.Context, _, _ string) (*net.IPAddr, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	done := r.runAsync(time.Millisecond, 100*time.Millisecond)
+	eventually(t, 2*time.Second, "lookup started", func() bool { return calls.Load() >= 1 })
+	r.stopAndJoin(done)
 }

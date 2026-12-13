@@ -54,9 +54,10 @@ func stubPrivilegedIPv6Dial(t *testing.T, dialResult func(s *privilegedDialStub)
 		defer func() { s.inside = false }()
 		return fn()
 	}
-	bindRawConnToInterfaceHeldFn = func(_ syscall.RawConn, iface string, _ bool) {
+	bindRawConnToInterfaceHeldFn = func(_ syscall.RawConn, iface string, _ bool) error {
 		s.heldBinds = append(s.heldBinds, iface)
 		s.bindInside = append(s.bindInside, s.inside)
+		return nil
 	}
 	setIPv6PMTUDiscoveryFn = func(int) error { return nil }
 	dialIPv6PMTUConn = func(_ context.Context, d *net.Dialer, address string) (net.Conn, error) {
@@ -192,5 +193,33 @@ func TestPrivilegedHelpers_GoThroughRunPrivileged(t *testing.T) {
 				t.Fatalf("runPrivileged calls = %d, want 1", calls)
 			}
 		})
+	}
+}
+
+// An IPv6 PMTU socket that cannot be bound to the -I interface is never
+// established, and the failing bind does not take another privileged section.
+func TestOpenIPv6PMTUSocket_InterfaceBindFailureAbortsTheDial(t *testing.T) {
+	// Arrange
+	dialResultCalled := false
+	s := stubPrivilegedIPv6Dial(t, func(*privilegedDialStub) (net.Conn, error) {
+		dialResultCalled = true
+		return nil, errors.New("connected")
+	})
+	bindRawConnToInterfaceHeldFn = func(syscall.RawConn, string, bool) error { return errors.New("no such interface") }
+	p := NewPingerWithOptions(nil, Options{})
+	p.Interface, p.SourceV6 = "eth9", "2001:db8::10"
+
+	// Act
+	_, err := openIPv6PMTUSocket(context.Background(), p, testIPv6Dst)
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), "no such interface") {
+		t.Fatalf("err = %v, want the bind error", err)
+	}
+	if dialResultCalled {
+		t.Fatal("the PMTU socket was established despite the bind failure")
+	}
+	if s.reentries != 0 {
+		t.Fatalf("privileged section re-entered %d time(s)", s.reentries)
 	}
 }

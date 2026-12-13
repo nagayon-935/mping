@@ -2,6 +2,7 @@ package mtr
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -15,9 +16,15 @@ import (
 // worker writes its own result slot before the caller inspects the round.
 // When record is set, it can publish each completed sample immediately and
 // must be safe to call concurrently. sem bounds probes across the Engine.
-func fanOut(ctx context.Context, prober HopProber, sock HopSocket, dest string, timeout time.Duration, sem chan struct{}, firstTTL, lastTTL int, record func(ttl int, reply pinger.HopReply)) []pinger.HopReply {
+// The error is a *routeSendError when not one probe could be sent.
+func fanOut(ctx context.Context, prober HopProber, sock HopSocket, dest string, timeout time.Duration, sem chan struct{}, firstTTL, lastTTL int, record func(ttl int, reply pinger.HopReply)) ([]pinger.HopReply, error) {
 	replies := make([]pinger.HopReply, lastTTL-firstTTL+1)
-	var wg sync.WaitGroup
+	var (
+		wg        sync.WaitGroup
+		mu        sync.Mutex
+		sendFails int
+		firstErr  error
+	)
 	for i := range replies {
 		wg.Go(func() {
 			if !acquire(ctx, sem) {
@@ -28,7 +35,16 @@ func fanOut(ctx context.Context, prober HopProber, sock HopSocket, dest string, 
 			ttl := firstTTL + i
 			traceID := prober.NextTraceID()
 			reply, err := prober.ProbeHop(ctx, sock, dest, ttl, traceID, timeout)
-			if err != nil || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				mu.Lock()
+				sendFails++
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
 				return
 			}
 			replies[i] = reply
@@ -38,7 +54,10 @@ func fanOut(ctx context.Context, prober HopProber, sock HopSocket, dest string, 
 		})
 	}
 	wg.Wait()
-	return replies
+	if ctx.Err() == nil && sendFails == len(replies) {
+		return replies, &routeSendError{err: firstErr}
+	}
+	return replies, nil
 }
 
 // routeLength uses the first echo reply to determine the destination TTL. If
@@ -79,15 +98,24 @@ func routeRound(ctx context.Context, prober HopProber, sock HopSocket, dest stri
 	}
 	var extension []pinger.HopReply
 	var reachability pinger.HopReply
+	// laterSent records that the reachability check or the extension got at
+	// least one probe out, so a first phase that sent nothing is not "no
+	// probe could be sent".
+	var laterSent bool
 	probeExtension := func() {
 		if ctx.Err() != nil {
 			return
 		}
 		const reachabilityTTL = 255
-		reachability = fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, reachabilityTTL, reachabilityTTL, nil)[0]
+		check, checkErr := fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, reachabilityTTL, reachabilityTTL, nil)
+		reachability = check[0]
+		sent := checkErr == nil
 		if reachability.ReachedDest && ctx.Err() == nil {
-			extension = fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, firstLimit+1, lastTTL, record)
+			var extErr error
+			extension, extErr = fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, firstLimit+1, lastTTL, record)
+			sent = sent || extErr == nil
 		}
+		laterSent = sent
 	}
 	var wg sync.WaitGroup
 	if firstLimit < lastTTL && record != nil {
@@ -95,7 +123,7 @@ func routeRound(ctx context.Context, prober HopProber, sock HopSocket, dest stri
 		// hops so one slow intermediate hop cannot delay the extension.
 		wg.Go(probeExtension)
 	}
-	replies := fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, 1, firstLimit, record)
+	replies, sendErr := fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, 1, firstLimit, record)
 	if firstLimit < lastTTL && record == nil && !slices.ContainsFunc(replies, func(reply pinger.HopReply) bool {
 		return reply.ReachedDest
 	}) {
@@ -115,15 +143,30 @@ func routeRound(ctx context.Context, prober HopProber, sock HopSocket, dest stri
 	if err == nil && reachability.UnreachableReason != "" && !replies[hopCount-1].ReachedDest {
 		err = unreachableError(dest, reachability)
 	}
+	if err == nil && sendErr != nil && !laterSent {
+		// Keep every slot so later probes can fill the path, but report
+		// that this round sent nothing.
+		err = sendErr
+	}
 	return replies, hopCount, err
 }
 
 // discover publishes the path up to the first destination reply or MaxHops.
-// On failure or cancellation it preserves the last discovered route.
+// On failure or cancellation it preserves the last discovered route. When no
+// probe could be sent it still publishes the slots and returns a
+// *routeSendError alongside the hop count.
 func discover(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.MTRStats, dest string, cfg Config, sem chan struct{}, ann *hopAnnotator) (int, error) {
 	replies, hopCount, err := routeRound(ctx, prober, sock, dest, cfg, sem, cfg.MaxHops, nil)
-	if err != nil {
+	var sendErr *routeSendError
+	if err != nil && !errors.As(err, &sendErr) {
 		return 0, err
+	}
+	// A round that sent nothing learned nothing: keep a known route as it is
+	// and only lay out empty slots when there is none yet.
+	if sendErr != nil {
+		if known := len(mtr.View()); known > 0 {
+			return known, err
+		}
 	}
 
 	// Resize the path, including TTLs that failed to send or got no reply.
@@ -135,7 +178,8 @@ func discover(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.
 			ann.note(reply.SrcIP)
 		}
 	}
-	return hopCount, nil
+	// A *routeSendError still returns the kept slots (see routeRound).
+	return hopCount, err
 }
 
 // probe records one sample per hop, including TTLs that missed discovery.
@@ -179,3 +223,9 @@ func release(sem chan struct{}) {
 	}
 	<-sem
 }
+
+// routeSendError reports a discovery round in which no probe could be sent.
+type routeSendError struct{ err error }
+
+func (e *routeSendError) Error() string { return "route probes could not be sent: " + e.err.Error() }
+func (e *routeSendError) Unwrap() error { return e.err }

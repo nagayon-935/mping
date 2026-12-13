@@ -4,6 +4,8 @@ package mtr
 
 import (
 	"context"
+	"errors"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -179,19 +181,52 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 	hopCount := 0
 	waitingForRoute := false
 
+	// sendFailed marks an error shown because no probe could be sent; the
+	// next round that sends clears it.
+	var sendFailed bool
+	// routeDest is the destination the displayed route belongs to. It is
+	// tracked apart from sock/dest so a failed socket open for a new
+	// destination cannot leave the previous destination's route behind.
+	routeDest := ts.EffectiveAddress()
+	// haveRoute records that a discovery actually sent probes for routeDest.
+	// Until then there is no baseline to flap against, however many probe
+	// slots exist.
+	haveRoute := false
+	// adoptResolved keeps the route when a target opened by name gets the
+	// very address its socket resolved: that is the same destination, not a
+	// move (the pinger's first lookup usually finishes after the route
+	// engine has started).
+	adoptResolved := func() {
+		current := ts.EffectiveAddress()
+		if current == routeDest || sock == nil || net.ParseIP(routeDest) != nil {
+			return
+		}
+		if a, ok := sock.(interface{ Addr() string }); ok && a.Addr() == current {
+			routeDest, dest = current, current
+		}
+	}
 	rediscover := func() {
-		// Reopen the socket when the target's address changed after DNS
-		// re-resolution.
-		if current := ts.EffectiveAddress(); sock == nil || current != dest {
+		adoptResolved()
+		current := ts.EffectiveAddress()
+		if current != routeDest {
+			// Nothing learned about the old destination applies to the new
+			// one, and its route is not a flap of the old one.
+			if sock != nil {
+				sock.Close()
+				sock, dest = nil, ""
+			}
+			mtr.TruncateLen(0)
+			hopCount, haveRoute, sendFailed = 0, false, false
+			routeDest = current
+		}
+		if sock == nil {
 			next, err := prober.OpenHopSocket(ctx, current)
 			if err != nil {
+				waitingForRoute = true
 				if ctx.Err() == nil {
 					mtr.SetError(err.Error())
 				}
 				return
-			}
-			if sock != nil {
-				sock.Close()
 			}
 			sock, dest = next, current
 		}
@@ -200,15 +235,26 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
+		var sendErr *routeSendError
+		if err != nil && !errors.As(err, &sendErr) {
 			waitingForRoute = true
 			mtr.SetError(err.Error())
 			return
 		}
 		waitingForRoute = false
-		mtr.SetError("")
-		first := hopCount == 0
+		// A round where nothing could be sent keeps its slots for later
+		// probes but must not look like a clean, silent route, and it has
+		// no new path to compare for flaps.
+		first := !haveRoute
 		hopCount = newHopCount
+		if sendErr != nil {
+			sendFailed = true
+			mtr.SetError(err.Error())
+			return
+		}
+		sendFailed = false
+		haveRoute = true
+		mtr.SetError("")
 		if first {
 			return
 		}
@@ -220,12 +266,11 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 
 	rediscoverTicker := time.NewTicker(cfg.RediscoverEvery)
 	defer rediscoverTicker.Stop()
-	var probeC <-chan time.Time
-	if !cfg.PathOnly {
-		probeTicker := time.NewTicker(cfg.ProbeInterval)
-		defer probeTicker.Stop()
-		probeC = probeTicker.C
-	}
+	// PathOnly sends nothing at this tick, but still follows a DNS change
+	// (or retries a socket that failed to open) here.
+	probeTicker := time.NewTicker(cfg.ProbeInterval)
+	defer probeTicker.Stop()
+	probeC := probeTicker.C
 
 	for {
 		select {
@@ -234,10 +279,29 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		case <-rediscoverTicker.C:
 			rediscover()
 		case <-probeC:
-			if hopCount > 0 && !waitingForRoute {
-				if err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann); err != nil && ctx.Err() == nil {
+			// Follow a DNS change (or retry a socket that failed to
+			// open) at the probe tick, not at the next rediscovery.
+			adoptResolved()
+			if sock == nil || ts.EffectiveAddress() != dest {
+				rediscover()
+				continue
+			}
+			if !cfg.PathOnly && hopCount > 0 && !waitingForRoute {
+				err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
+				var sendErr *routeSendError
+				switch {
+				case ctx.Err() != nil:
+				case errors.As(err, &sendErr):
+					// Nothing could be sent this round: show it, but keep
+					// probing so the route resumes as soon as sends work.
+					sendFailed = true
+					mtr.SetError(err.Error())
+				case err != nil:
 					waitingForRoute = true
 					mtr.SetError(err.Error())
+				case sendFailed:
+					sendFailed = false
+					mtr.SetError("")
 				}
 			}
 		}

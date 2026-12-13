@@ -200,7 +200,9 @@ func (p *Pinger) ipv6PMTUDialer() (*net.Dialer, error) {
 	}
 	dialer.Control = func(_, _ string, raw syscall.RawConn) error {
 		// Control runs inside the privileged dial: never re-enter it here.
-		bindRawConnToInterfaceHeldFn(raw, p.Interface, true)
+		if err := bindRawConnToInterfaceHeldFn(raw, p.Interface, true); err != nil {
+			return err
+		}
 		var optionErr error
 		if err := raw.Control(func(fd uintptr) { optionErr = setIPv6PMTUDiscoveryFn(int(fd)) }); err != nil {
 			return err

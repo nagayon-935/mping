@@ -548,7 +548,7 @@ func TestWebAnnouncementIsATimestampedLogLine(t *testing.T) {
 	}
 	defer srv.Close()
 
-	want := regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] Web UI: http://localhost:\d+/`)
+	want := regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}\] Web UI: http://127\.0\.0\.1:\d+/`)
 	line := webAnnouncement(srv)
 	if got := plainLogLine(line); !want.MatchString(got) {
 		t.Errorf("rendered line = %q, want %v", got, want)

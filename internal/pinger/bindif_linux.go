@@ -3,6 +3,7 @@
 package pinger
 
 import (
+	"fmt"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -22,13 +23,21 @@ var interfaceBindingSupported = true
 // The RawConn form is what net.Dialer.Control hands us, used by the port and
 // HTTP checkers (see dialbind.go) so their TCP/UDP connections leave via the
 // same physical interface as the ICMP sockets (see bindToInterface in
-// probe_socket.go). SO_BINDTODEVICE is family-agnostic so isIPv6 is unused here, and
-// failures are deliberately non-fatal.
-func bindRawConnToInterface(rawConn syscall.RawConn, ifaceName string, _ bool) {
+// probe_socket.go). SO_BINDTODEVICE is family-agnostic so isIPv6 is unused here. A failure
+// is returned: an explicit --interface must not fall back to the routing
+// table.
+func bindRawConnToInterface(rawConn syscall.RawConn, ifaceName string, _ bool) error {
 	if ifaceName == "" || rawConn == nil {
-		return
+		return nil
 	}
-	_ = rawConn.Control(func(fd uintptr) {
-		_ = unix.BindToDevice(int(fd), ifaceName)
-	})
+	var bindErr error
+	if err := rawConn.Control(func(fd uintptr) {
+		bindErr = unix.BindToDevice(int(fd), ifaceName)
+	}); err != nil {
+		return fmt.Errorf("bind to interface %s: %w", ifaceName, err)
+	}
+	if bindErr != nil {
+		return fmt.Errorf("bind to interface %s: %w", ifaceName, bindErr)
+	}
+	return nil
 }

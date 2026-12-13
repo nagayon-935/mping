@@ -21,23 +21,19 @@ var (
 )
 
 // defaultOpenBrowser launches the user's default browser on targetURL in the
-// background (best-effort). When mping runs under sudo or setuid-root,
-// privileges are dropped so the browser is never started as root.
+// background (best-effort). The browser is never started as root: a
+// setuid run drops to the real user, a sudo run starts it as the caller,
+// and a run as root itself does not open one (the TUI shows the URL).
 func defaultOpenBrowser(targetURL string) {
 	_ = asRealUser(func() error {
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "darwin":
-			cmd = exec.Command("open", targetURL)
-		default:
-			if os.Geteuid() == 0 {
-				if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
-					cmd = exec.Command("sudo", "-u", sudoUser, "xdg-open", targetURL)
-					break
-				}
-			}
-			cmd = exec.Command("xdg-open", targetURL)
+		args := browserCommand(runtime.GOOS, os.Geteuid(), os.Getenv("SUDO_USER"), targetURL)
+		if args == nil {
+			return nil
 		}
+		cmd := exec.Command(args[0], args[1:]...)
+		// The browser and everything it starts outlive this call: keep the
+		// control token out of their environment.
+		cmd.Env = browserEnv(os.Environ())
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -45,6 +41,25 @@ func defaultOpenBrowser(targetURL string) {
 		return nil
 	})
 }
+
+// browserCommand is the command that opens targetURL, or nil when no
+// non-root user to open it as is known (euid 0 without a sudo caller).
+func browserCommand(goos string, euid int, sudoUser, targetURL string) []string {
+	opener := "xdg-open"
+	if goos == "darwin" {
+		opener = "open"
+	}
+	if euid != 0 {
+		return []string{opener, targetURL}
+	}
+	if sudoUser == "" || sudoUser == "root" {
+		return nil
+	}
+	return []string{"sudo", "-u", sudoUser, "--", opener, targetURL}
+}
+
+// browserEnv is env without the web control token.
+func browserEnv(env []string) []string { return webProcessEnv(env) }
 
 // startWebUI starts the dashboard when --web is set, returning a nil server
 // when it is off. ok=false means it was requested but could not start; the
@@ -91,17 +106,20 @@ type webProvider struct {
 	webController
 	// snapshot returns the supervisor's latest published targetSnapshot (nil
 	// before the first publish). Each Frame reads it exactly once.
-	snapshot    func() *targetSnapshot
-	httpResults func() []*stats.HTTPCheckResult
-	base        web.Meta
+	snapshot func() *targetSnapshot
+	// publishVersion counts targetSnapshot publishes (nil: no versioning).
+	publishVersion func() uint64
+	httpResults    func() []*stats.HTTPCheckResult
+	base           web.Meta
 }
 
 func newWebProvider(sup *supervisor, cfg config, portCount int, logCh chan<- string) webProvider {
 	return webProvider{
-		webController: webController{sup: sup, logCh: logCh},
-		snapshot:      sup.targetSnap.Load,
-		httpResults:   sup.httpResults,
-		base:          webMeta(cfg, portCount),
+		webController:  webController{sup: sup, logCh: logCh},
+		snapshot:       sup.targetSnap.Load,
+		publishVersion: sup.targetPub.Load,
+		httpResults:    sup.httpResults,
+		base:           webMeta(cfg, portCount),
 	}
 }
 
@@ -165,6 +183,14 @@ func (c webController) CaptureReport() (report.Report, error) {
 // are escaped so a host like "[red]x" cannot inject tview colour tags.
 func (c webController) logf(format string, args ...any) {
 	postLog(c.logCh, logLine("blue", "web: "+tview.Escape(fmt.Sprintf(format, args...))))
+}
+
+// PublishVersion lets the web snapshot cache key on target-list publishes.
+func (p webProvider) PublishVersion() uint64 {
+	if p.publishVersion == nil {
+		return 0
+	}
+	return p.publishVersion()
 }
 
 func (p webProvider) Targets() []*stats.TargetStats         { return p.snapshot().targetSet().Targets }

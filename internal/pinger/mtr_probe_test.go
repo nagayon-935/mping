@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"reflect"
 	"sort"
 	"strings"
@@ -115,6 +116,7 @@ func TestExtractSrcIP(t *testing.T) {
 func TestAcceptHopPacket(t *testing.T) {
 	const traceID, ttl = 0x1234, 5
 	src := &net.IPAddr{IP: net.IPv4(10, 0, 0, 1)}
+	dst := netip.MustParseAddr("10.0.0.1") // the echo replies come from the target
 
 	tests := []struct {
 		name            string
@@ -136,7 +138,7 @@ func TestAcceptHopPacket(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			reply, matched := acceptHopPacket(parseHopMsg(t, tt.proto, tt.raw), src, traceID, ttl)
+			reply, matched := acceptHopPacket(parseHopMsg(t, tt.proto, tt.raw), src, dst, traceID, ttl)
 			if matched != tt.wantMatch {
 				t.Fatalf("matched = %v, want %v", matched, tt.wantMatch)
 			}
@@ -649,5 +651,45 @@ func TestProbeHop_ReusesResolvedAddrFromOpenHopSocket(t *testing.T) {
 	}
 	if resolves != 1 {
 		t.Fatalf("ResolveIPAddr called %d times, want 1 (ProbeHop must reuse HopSocket's resolved address)", resolves)
+	}
+}
+
+// The MTR engine compares a socket's address with the IP the pinger records
+// for the target, so both must be formatted the same way.
+func TestHopSocketAddrMatchesTheRecordedTargetIP(t *testing.T) {
+	for _, addr := range []*net.IPAddr{
+		{IP: net.ParseIP("192.0.2.1")},
+		{IP: net.ParseIP("fe80::1"), Zone: "en0"},
+	} {
+		// Act
+		got := (&HopSocket{dstAddr: addr}).Addr()
+
+		// Assert: resolveTargetContext records addr.String().
+		if got != addr.String() {
+			t.Errorf("Addr() = %q, want %q", got, addr.String())
+		}
+	}
+}
+
+// Route probes go out on an unconnected raw socket, so another program's
+// echo reply with the same ID and sequence can arrive. Only the probed
+// destination's reply marks it reached; a hop's error still counts wherever
+// it comes from.
+func TestAcceptHopPacketIgnoresAnEchoReplyFromAnotherHost(t *testing.T) {
+	// Arrange
+	const traceID, ttl = 0x1234, 5
+	other := &net.IPAddr{IP: net.IPv4(203, 0, 113, 7)}
+	dst := netip.MustParseAddr("192.0.2.1")
+
+	// Act
+	_, echoMatched := acceptHopPacket(parseHopMsg(t, protoICMP, echoReplyMsg(t, ipv4.ICMPTypeEchoReply, traceID, ttl)), other, dst, traceID, ttl)
+	_, hopMatched := acceptHopPacket(parseHopMsg(t, protoICMP, hopErrorMsg(t, ipv4.ICMPTypeTimeExceeded, traceID, ttl)), other, dst, traceID, ttl)
+
+	// Assert
+	if echoMatched {
+		t.Error("an echo reply from another host was taken as the destination")
+	}
+	if !hopMatched {
+		t.Error("a hop's time exceeded was rejected for not coming from the destination")
 	}
 }

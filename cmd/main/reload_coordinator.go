@@ -68,7 +68,11 @@ func (rc *reloadCoordinator) requestFileReload(sig *reloadSignal, hostsFile stri
 		reloadError(logCh, "Reload validation error", err)
 		return
 	}
-	specs, groups = expandTargets(specs, groups, cfg)
+	specs, groups, err = expandTargets(specs, groups, cfg)
+	if err != nil {
+		reloadError(logCh, "Reload validation error", err)
+		return
+	}
 	if rc.tryLive != nil {
 		applied, reason, err := rc.tryLive(cfg, specs, groups)
 		if err != nil {

@@ -119,8 +119,7 @@ const actions = createActions({
     requestAnimationFrame(() => $("filter").focus());
   },
   async onReset() {
-    view.series = new Map();
-    await feed.refreshHistory();
+    await feed.resetHistory();
   },
   async onMeasurementChange(ok) {
     if (ok) await feed.reloadSnapshot();

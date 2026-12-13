@@ -136,7 +136,7 @@ func TestSetupPMTU(t *testing.T) {
 			targets := []*stats.TargetStats{stats.NewTargetStats("example.com")}
 			var errOut bytes.Buffer
 
-			packetSize, preLogs, deferred := setupPMTU(makeFn, tt.cfg, tt.ifaceMTU, targets, &errOut)
+			packetSize, preLogs, deferred := setupPMTU(context.Background(), makeFn, tt.cfg, tt.ifaceMTU, targets, &errOut)
 
 			if deferred != nil {
 				deferred(context.Background(), func(string) {})
@@ -173,7 +173,7 @@ func TestSetupPMTU_ProgressLinesKeepTheirPrefixAndTimestamp(t *testing.T) {
 	var errOut bytes.Buffer
 	cfg := config{mtuEnabled: true, packetSize: 56}
 
-	_, preLogs, _ := setupPMTU(makeFn, cfg, 1500, []*stats.TargetStats{stats.NewTargetStats("example.com")}, &errOut)
+	_, preLogs, _ := setupPMTU(context.Background(), makeFn, cfg, 1500, []*stats.TargetStats{stats.NewTargetStats("example.com")}, &errOut)
 
 	if len(preLogs) != 1 {
 		t.Fatalf("preLogs = %q, want one line", preLogs)
@@ -199,7 +199,7 @@ func TestSetupPMTU_PerTargetMixedFamilies(t *testing.T) {
 		}
 	}}
 	var errOut bytes.Buffer
-	size, _, deferred := setupPMTU(func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, &errOut)
+	size, _, deferred := setupPMTU(context.Background(), func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, &errOut)
 	if deferred == nil {
 		t.Fatal("missing IPv6 deferred discovery")
 	}
@@ -229,7 +229,7 @@ func TestSetupPMTU_PerTargetIPv6PartialFailure(t *testing.T) {
 		}
 	}}
 	var errOut bytes.Buffer
-	size, _, deferred := setupPMTU(func(int) pingerController { return fake }, config{mtuEnabled: true, ipv6Only: true, packetSize: 56}, 1500, targets, &errOut)
+	size, _, deferred := setupPMTU(context.Background(), func(int) pingerController { return fake }, config{mtuEnabled: true, ipv6Only: true, packetSize: 56}, 1500, targets, &errOut)
 	var logs []string
 	deferred(context.Background(), func(line string) { logs = append(logs, line) })
 	if size != 56 || errOut.Len() != 0 || !strings.Contains(strings.Join(logs, "\n"), "2001:db8::2") {

@@ -60,13 +60,16 @@ func Privileged(fn func() error) error {
 // AsRealUser and Privileged must not be nested within each other: doing so
 // can deadlock when privileges need to be dropped.
 func AsRealUser(fn func() error) (err error) {
+	// Read the IDs only under the lock: while another AsRealUser has them
+	// dropped they match, and skipping the lock then would let fn run as
+	// root once that section restores them.
+	mu.Lock()
+	defer mu.Unlock()
 	uid, euid := sys.getuid(), sys.geteuid()
 	gid, egid := sys.getgid(), sys.getegid()
 	if uid == euid && gid == egid {
 		return fn()
 	}
-	mu.Lock()
-	defer mu.Unlock()
 
 	// Drop the group first: changing it requires the privileges the
 	// user switch gives up.
@@ -110,6 +113,20 @@ func DropTo(uid, gid int) error {
 			return fmt.Errorf("drop supplementary groups: %w", err)
 		}
 	}
+	return dropTo(uid, gid)
+}
+
+// DropToRealUser is DropTo for the real user and group, keeping the
+// supplementary groups the process inherited. Those are the invoking user's
+// (as AsRealUser, which leaves them alone, also assumes), so a process that
+// must reach what the user reaches through them, such as a directory
+// readable only by one of the user's groups, still can.
+func DropToRealUser() error {
+	return dropTo(sys.getuid(), sys.getgid())
+}
+
+// dropTo switches to uid and gid for good and verifies the result.
+func dropTo(uid, gid int) error {
 	// The group first: changing it needs the privileges setuid gives up.
 	if err := sys.setgid(gid); err != nil {
 		return fmt.Errorf("drop group: %w", err)

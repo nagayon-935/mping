@@ -66,8 +66,9 @@ func privilegedListenPacket(network, address string) (net.PacketConn, error) {
 // letting tests verify that Start(), openHopSocketAddr(), and canSendPayload()
 // dispatch to it with the correct interface name and address family without
 // requiring root privileges, real sockets, or real network interfaces.
-var bindToInterfaceFn = func(c net.PacketConn, ifaceName string, isIPv6 bool) {
-	inPrivileged(func() { bindToInterface(c, ifaceName, isIPv6) })
+var bindToInterfaceFn = func(c net.PacketConn, ifaceName string, isIPv6 bool) (err error) {
+	inPrivileged(func() { err = bindToInterface(c, ifaceName, isIPv6) })
+	return err
 }
 
 // listenICMP opens a raw ICMP (v4) or ICMPv6 (v6) socket bound to the
@@ -108,10 +109,13 @@ func (p *Pinger) openProbeSockets() error {
 	if p.Source == "" || isIPv4(p.Source) {
 		c, err := p.listenICMP(false)
 		if err == nil {
-			// Non-fatal: true interface binding may be unsupported on this
-			// platform, or fail (e.g. missing privileges); the source-IP
-			// bind above still applies regardless.
-			bindToInterfaceFn(c, p.Interface, false)
+			// An explicit --interface that cannot be applied is fatal: the
+			// routing table would pick the path instead. The interface is
+			// the same for both families, so so is the failure.
+			if bindErr := bindToInterfaceFn(c, p.Interface, false); bindErr != nil {
+				_ = c.Close()
+				return bindErr
+			}
 			p.connV4 = ipv4.NewPacketConn(c)
 			// Non-fatal: TTL control message may not be available on all platforms.
 			_ = p.connV4.SetControlMessage(ipv4.FlagTTL, true)
@@ -124,8 +128,15 @@ func (p *Pinger) openProbeSockets() error {
 	if p.Source == "" || !isIPv4(p.Source) {
 		c, err := p.listenICMP(true)
 		if err == nil {
-			// Non-fatal, same rationale as the IPv4 block above.
-			bindToInterfaceFn(c, p.Interface, true)
+			// Fatal for the same reason as the IPv4 block above.
+			if bindErr := bindToInterfaceFn(c, p.Interface, true); bindErr != nil {
+				_ = c.Close()
+				if p.connV4 != nil {
+					_ = p.connV4.Close()
+					p.connV4 = nil
+				}
+				return bindErr
+			}
 			p.connV6 = ipv6.NewPacketConn(c)
 			// Non-fatal: the hop limit control message may not be available
 			// on all platforms.
@@ -171,8 +182,9 @@ func configureICMPBuffers(conn any) error {
 // address family, without needing privileges, real interfaces, or a real
 // connection. It mirrors bindToInterfaceFn, the equivalent seam for the ICMP
 // net.PacketConn path.
-var bindRawConnToInterfaceFn = func(c syscall.RawConn, ifaceName string, isIPv6 bool) {
-	inPrivileged(func() { bindRawConnToInterface(c, ifaceName, isIPv6) })
+var bindRawConnToInterfaceFn = func(c syscall.RawConn, ifaceName string, isIPv6 bool) (err error) {
+	inPrivileged(func() { err = bindRawConnToInterface(c, ifaceName, isIPv6) })
+	return err
 }
 
 // bindRawConnToInterfaceHeldFn binds without entering privilege.Privileged.
@@ -184,20 +196,20 @@ var bindRawConnToInterfaceHeldFn = bindRawConnToInterface
 
 // rawConnOf extracts the syscall.RawConn behind a net.PacketConn, reporting
 // ok=false for conns that don't expose one (notably the fakes used in this
-// package's seam-based unit tests). Callers treat !ok as "skip the bind",
-// matching bindToInterface's non-fatal contract.
-func rawConnOf(c net.PacketConn) (syscall.RawConn, bool) {
+// package's seam-based unit tests). A conn that exposes SyscallConn but fails
+// to produce a raw conn returns that error.
+func rawConnOf(c net.PacketConn) (raw syscall.RawConn, ok bool, err error) {
 	sc, ok := c.(interface {
 		SyscallConn() (syscall.RawConn, error)
 	})
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	rawConn, err := sc.SyscallConn()
+	raw, err = sc.SyscallConn()
 	if err != nil {
-		return nil, false
+		return nil, true, err
 	}
-	return rawConn, true
+	return raw, true, nil
 }
 
 // bindToInterface binds the underlying socket of c to the network interface
@@ -206,17 +218,22 @@ func rawConnOf(c net.PacketConn) (syscall.RawConn, bool) {
 // of the same address being assigned to more than one interface. The
 // platform-specific part lives in bindRawConnToInterface (bindif_darwin.go:
 // IP_BOUND_IF / IPV6_BOUND_IF; bindif_linux.go: SO_BINDTODEVICE;
-// bindif_other.go: a no-op).
+// bindif_other.go: a no-op, skipped here).
 //
-// Failures are non-fatal: if c doesn't expose a raw socket (including a nil
-// c), the interface can't be resolved, or the setsockopt call itself fails
-// (e.g. missing CAP_NET_RAW), mping silently falls back to the source-IP bind
-// Pinger.Start already performs via p.Source - the same non-fatal treatment
-// as the ipv4.FlagTTL / ipv6.FlagHopLimit control-message setup in Start().
-func bindToInterface(c net.PacketConn, ifaceName string, isIPv6 bool) {
-	rawConn, ok := rawConnOf(c)
-	if !ok {
-		return
+// A failure to resolve the interface or set the option is returned: with an
+// explicit --interface, sending by the routing table instead would measure a
+// different path. A c without SyscallConn (the fakes in tests) is skipped; one whose
+// SyscallConn fails is an error.
+func bindToInterface(c net.PacketConn, ifaceName string, isIPv6 bool) error {
+	if ifaceName == "" || !interfaceBindingSupported {
+		return nil // nothing requested, or bound by source address instead
 	}
-	bindRawConnToInterface(rawConn, ifaceName, isIPv6)
+	rawConn, ok, err := rawConnOf(c)
+	if err != nil {
+		return fmt.Errorf("bind to interface %s: raw socket: %w", ifaceName, err)
+	}
+	if !ok {
+		return nil
+	}
+	return bindRawConnToInterface(rawConn, ifaceName, isIPv6)
 }

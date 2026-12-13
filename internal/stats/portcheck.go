@@ -44,6 +44,11 @@ func NewPortCheckResult(port int, protocol string) *PortCheckResult {
 	return &PortCheckResult{port: port, protocol: protocol, status: "Checking..."}
 }
 
+// Matches reports whether r checks the given port and protocol.
+func (r *PortCheckResult) Matches(port int, protocol string) bool {
+	return r.port == port && r.protocol == protocol
+}
+
 // SetResult records a port check, updating counters and RTT statistics for open responses.
 func (r *PortCheckResult) SetResult(status string, rtt time.Duration) {
 	defer bumpGeneration()
@@ -69,7 +74,7 @@ func (r *PortCheckResult) recordRTT(rtt time.Duration) {
 		return
 	}
 	r.rtt.record(rtt)
-	r.rtt.appendHistory(rtt, historySize)
+	r.rtt.appendHistory(rtt, HistoryCapacity)
 }
 
 // CurrentStatus returns the current port status string without copying the

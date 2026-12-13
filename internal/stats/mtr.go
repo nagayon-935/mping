@@ -189,21 +189,6 @@ func (m *MTRStats) SetIP(ttl int, ip string, a HopAnnotation) {
 	}
 }
 
-// SetPTR records the reverse DNS name of the hop at ttl, provided ip is
-// still that hop's responder. ttl is 1-based.
-func (m *MTRStats) SetPTR(ttl int, ip, name string) {
-	m.mu.Lock()
-	changed := false
-	if h := m.hopAt(ttl); h != nil && h.IP == ip && h.PTR != name {
-		h.PTR = name
-		changed = true
-	}
-	m.mu.Unlock()
-	if changed {
-		bumpGeneration()
-	}
-}
-
 // AnnotateIP applies lookup results to every hop still answering from ip.
 // Results for an IP no hop uses any more are dropped, so a late lookup can
 // never label a different router. Empty values leave fields unchanged.
@@ -353,6 +338,25 @@ func (m *MTRStats) Reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hops = nil
+	m.flapCount = 0
+	m.lastFlapAt = time.Time{}
+	m.lastFlapDesc = ""
+	m.lastErr = ""
+}
+
+// ResetCounters clears per-hop probe counters, the flap history and the last
+// error but keeps the discovered route: hop count, responder addresses and
+// annotations.
+func (m *MTRStats) ResetCounters() {
+	defer bumpGeneration()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, h := range m.hops {
+		m.hops[i] = &hopStats{
+			TTL: h.TTL, IP: h.IP, routeIP: h.routeIP,
+			ASN: h.ASN, Country: h.Country, Org: h.Org, PTR: h.PTR,
+		}
+	}
 	m.flapCount = 0
 	m.lastFlapAt = time.Time{}
 	m.lastFlapDesc = ""

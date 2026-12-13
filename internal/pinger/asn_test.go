@@ -15,11 +15,11 @@ import (
 
 func TestPinger_ASNLookupDirect(t *testing.T) {
 	mockLookup := func(query string) ([]string, error) {
-		if strings.Contains(query, "8.8.8.8") || strings.Contains(query, "15169.asn") {
+		if strings.Contains(query, "8.8.8.8") || query == "AS15169.asn.cymru.com" {
 			if strings.Contains(query, "origin") {
 				return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
 			}
-			return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+			return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 		}
 		if strings.Contains(query, "1.1.1.1") {
 			return []string{"NA | 1.1.1.0/24 | US | arin | 1992-12-01"}, nil
@@ -73,8 +73,8 @@ func TestGetASNInfo_ExtractsCountryAndOrg(t *testing.T) {
 		switch {
 		case strings.Contains(query, "origin"):
 			return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
-		case strings.Contains(query, "15169.asn"):
-			return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+		case query == "AS15169.asn.cymru.com":
+			return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 		}
 		return nil, fmt.Errorf("not found")
 	}
@@ -168,7 +168,7 @@ func TestPinger_LookupASN(t *testing.T) {
 		LookupTXT:  mockLookup,
 	})
 	p.asnJitter = func() time.Duration { return 0 }
-	p.lookupASN(target, "8.8.8.8")
+	p.lookupASN(context.Background(), target, "8.8.8.8")
 	if target.GetView().ASN != "AS15169" {
 		t.Errorf("lookupASN did not set ASN on target")
 	}
@@ -241,7 +241,7 @@ func TestLookupASN_ReturnsEarlyAfterStop(t *testing.T) {
 	p.asnJitter = func() time.Duration { return 0 }
 	p.Stop()
 
-	p.lookupASN(target, "8.8.8.8")
+	p.lookupASN(context.Background(), target, "8.8.8.8")
 
 	if called {
 		t.Error("lookupASN invoked LookupTXT after Stop(); expected early return")
@@ -306,7 +306,7 @@ func TestGetASNInfo_StopDuringOrgLookupDoesNotCache(t *testing.T) {
 		// still in flight when Stop() fires below.
 		close(orgEntered)
 		<-release
-		return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+		return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 	}
 
 	p := NewPingerWithOptions(nil, Options{LookupTXT: mockLookup})
@@ -397,8 +397,8 @@ func TestGetASNInfoForContext(t *testing.T) {
 			switch {
 			case strings.Contains(query, "origin"):
 				return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
-			case strings.Contains(query, "15169.asn"):
-				return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+			case query == "AS15169.asn.cymru.com":
+				return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 			}
 			return nil, fmt.Errorf("not found")
 		}
@@ -470,9 +470,9 @@ func TestGetASNInfo_SkipsPrivateAndCGNATByDefaultAndCachesOrgByASN(t *testing.T)
 		p := NewPingerWithOptions(nil, Options{
 			AsnEnabled: true,
 			LookupTXT: func(q string) ([]string, error) {
-				if strings.HasSuffix(q, ".asn.cymru.com") && !strings.Contains(q, "origin") {
+				if q == "AS15169.asn.cymru.com" {
 					orgQueries++
-					return []string{"15169 | GOOGLE - Google LLC, US | 1992-12-01"}, nil
+					return []string{"15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"}, nil
 				}
 				return []string{"15169 | 8.8.0.0/16 | US | arin | 1992-12-01"}, nil
 			},
@@ -488,4 +488,24 @@ func TestGetASNInfo_SkipsPrivateAndCGNATByDefaultAndCachesOrgByASN(t *testing.T)
 			t.Fatalf("org TXT queries = %d, want 1 (second IP in AS15169 must reuse cached org)", orgQueries)
 		}
 	})
+}
+
+// A lookup for an address the target has since moved away from must not
+// label the new address with the old one's ASN.
+func TestLookupASN_DropsTheResultForAnAddressNoLongerInUse(t *testing.T) {
+	// Arrange
+	target := stats.NewTargetStats("example.test")
+	target.SetIP("192.0.2.2")
+	p := NewPingerWithOptions(nil, Options{AsnEnabled: true, LookupTXT: func(string) ([]string, error) {
+		return []string{"64500 | 192.0.2.0/24 | JP | apnic | 2000-01-01"}, nil
+	}})
+	p.asnJitter = func() time.Duration { return 0 }
+
+	// Act
+	p.lookupASN(context.Background(), target, "192.0.2.1")
+
+	// Assert
+	if asn := target.GetView().ASN; asn != "" {
+		t.Fatalf("ASN = %q from the old address's lookup", asn)
+	}
 }

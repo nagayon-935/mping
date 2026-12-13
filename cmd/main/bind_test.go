@@ -45,24 +45,27 @@ func TestCheckerBindConfig(t *testing.T) {
 // TestResolverBindConfig covers expandTargets' -S/-I lookup helper: an
 // explicit -S is carried straight through without any network I/O
 // (determineSourceIPs returns cfg.sourceAddr as-is), unset flags keep
-// --resolve-all's DNS lookups unbound, and a -I naming a missing interface
-// degrades to an unbound resolver rather than propagating the error — the
-// authoritative error for a bad -I surfaces later via prepareRunEnv's own
-// determineSourceIPs call, so duplicating that failure here would just add a
-// second, redundant error path for the same misconfiguration.
+// --resolve-all's DNS lookups unbound, and an -I interface that cannot
+// supply a source address is an error rather than an unbound lookup that
+// would leave through the wrong interface.
 func TestResolverBindConfig(t *testing.T) {
 	tests := []struct {
-		name string
-		cfg  config
-		want pinger.BindConfig
+		name    string
+		cfg     config
+		want    pinger.BindConfig
+		wantErr bool
 	}{
-		{"explicit -S and -I are carried through", config{sourceAddr: "192.0.2.5", ifaceName: "eth0"}, pinger.BindConfig{Source: "192.0.2.5", Interface: "eth0"}},
-		{"unset flags yield the zero value", config{}, pinger.BindConfig{}},
-		{"resolution error falls back to the zero value", config{ifaceName: "no-such-iface-xyz-mping-test"}, pinger.BindConfig{}},
+		{"explicit -S and -I are carried through", config{sourceAddr: "192.0.2.5", ifaceName: "eth0"}, pinger.BindConfig{Source: "192.0.2.5", Interface: "eth0"}, false},
+		{"unset flags yield the zero value", config{}, pinger.BindConfig{}, false},
+		{"explicit -I without a usable address is an error", config{ifaceName: "no-such-iface-xyz-mping-test"}, pinger.BindConfig{}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := resolverBindConfig(tt.cfg, nil); got != tt.want {
+			got, err := resolverBindConfig(tt.cfg)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("resolverBindConfig() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
 				t.Errorf("resolverBindConfig() = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -71,7 +74,7 @@ func TestResolverBindConfig(t *testing.T) {
 
 func TestSetupHTTPChecker_NoURLs(t *testing.T) {
 	sup := newSupervisor(supervisorConfig{interval: time.Second, timeout: time.Second})
-	if hc := sup.setupHTTPChecker(); hc != nil {
+	if hc := sup.setupHTTPChecker(nil); hc != nil {
 		t.Error("expected nil HTTPChecker for empty URL list")
 	}
 }

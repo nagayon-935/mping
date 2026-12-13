@@ -150,7 +150,9 @@ func PortStatusLevel(status string) Level {
 	switch status {
 	case "Open":
 		return LevelOK
-	case "Closed":
+	case "Closed", "Error":
+		// Error (the check itself failed, e.g. no route) is a completed
+		// failure, not a pending state; Crit matches HTTP "Error".
 		return LevelCrit
 	case "Filtered", "Open|Filtered":
 		return LevelWarn

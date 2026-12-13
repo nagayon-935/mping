@@ -152,6 +152,28 @@ func TestSessionReportsControlOnlyWithTheRightToken(t *testing.T) {
 	}
 }
 
+func TestSessionReturns503WhileNoProviderIsRegistered(t *testing.T) {
+	src := NewSource()
+	cfg := defaultTestConfig()
+	cfg.token = testToken
+	base := newTestServer(t, src, cfg).URL
+	headers := map[string]string{"X-Mping-Token": testToken}
+
+	status, body := send(t, base, req{method: http.MethodGet, path: "/api/v1/session", headers: headers})
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status before provider = %d body %q, want 503", status, body)
+	}
+
+	p, _ := providerWithTarget("a.example")
+	src.Set(&controlProvider{fakeProvider: p})
+
+	status, body = send(t, base, req{method: http.MethodGet, path: "/api/v1/session", headers: headers})
+	var got SessionResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil || status != http.StatusOK || !got.Control {
+		t.Fatalf("after provider: status %d body %q err %v", status, body, err)
+	}
+}
+
 func TestAddHostCallsControllerWithTrimmedHost(t *testing.T) {
 	p, _, base := newControlServer(t)
 

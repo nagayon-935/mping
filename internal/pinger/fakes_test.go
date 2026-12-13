@@ -286,6 +286,10 @@ type fakeRawConn struct {
 	// and once empty ReadFrom times out.
 	writeErr error
 	reads    []rawRead
+	// readErr, once reads is empty, replaces the timeout; deadlineErr fails
+	// SetReadDeadline.
+	readErr     error
+	deadlineErr error
 
 	// header and payload record the last WriteTo.
 	header  *ipv4.Header
@@ -297,10 +301,13 @@ func (f *fakeRawConn) WriteTo(h *ipv4.Header, p []byte, _ *ipv4.ControlMessage) 
 	return f.writeErr
 }
 
-func (f *fakeRawConn) SetReadDeadline(time.Time) error { return nil }
+func (f *fakeRawConn) SetReadDeadline(time.Time) error { return f.deadlineErr }
 
 func (f *fakeRawConn) ReadFrom(b []byte) (*ipv4.Header, []byte, *ipv4.ControlMessage, error) {
 	if len(f.reads) == 0 {
+		if f.readErr != nil {
+			return nil, nil, nil, f.readErr
+		}
 		return nil, nil, nil, timeoutOpError()
 	}
 	r := f.reads[0]

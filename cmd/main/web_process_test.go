@@ -16,9 +16,10 @@ import (
 )
 
 // TestMain lets the test binary stand in for mping as the web UI process:
-// spawnWebProcess runs os.Executable(), which here is this binary.
+// spawnWebProcess runs os.Executable(), which here is this binary. The same
+// goes for the hosts-file watch process (watchPathsViaProcess).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == webProcessCommand {
+	if len(os.Args) > 1 && (os.Args[1] == webProcessCommand || os.Args[1] == watchProcessCommand) {
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())

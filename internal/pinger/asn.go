@@ -45,18 +45,20 @@ type ASNInfo struct {
 	Org     string // "Google LLC"
 }
 
-// lookupASN runs on a pinger-owned metadata goroutine.
-// Its DNS calls share the pinger lifetime, so Stop cancels them and Wait
-// joins the metadata goroutine before its statistics can be reused.
-func (p *Pinger) lookupASN(t *stats.TargetStats, ipStr string) {
+// lookupASN runs on a pinger-owned metadata goroutine. ctx is the target's
+// resolution context, so removing the target cancels it; the pinger lifetime
+// cancels its DNS calls too, and Wait joins the goroutine before the
+// statistics can be reused. A result for an address the target has since
+// left is dropped.
+func (p *Pinger) lookupASN(ctx context.Context, t *stats.TargetStats, ipStr string) {
 	select {
 	case <-p.done:
 		return
 	default:
 	}
-	info := p.getASNInfo(ipStr)
-	if info.Number != "" {
-		t.SetASNInfo(info.Number, info.Country, info.Org)
+	info := p.getASNInfoContext(ctx, ipStr)
+	if info.Number != "" && ctx.Err() == nil {
+		t.SetASNInfoForIP(ipStr, info.Number, info.Country, info.Org)
 	}
 }
 
@@ -122,8 +124,8 @@ func (p *Pinger) getASNInfoContext(ctx context.Context, ipStr string) ASNInfo {
 		country = strings.TrimSpace(parts[2])
 	}
 
-	// Second lookup: <asn-number>.asn.cymru.com for org name
-	// Response: "15169 | GOOGLE - Google LLC, US | 1992-12-01"
+	// Second lookup: AS<asn-number>.asn.cymru.com for org name
+	// Response: "15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"
 	org, err := p.lookupOrgContext(ctx, strings.TrimPrefix(asnRaw, "AS"))
 	if errors.Is(err, errPingerStopped) || ctx.Err() != nil {
 		// Stop() fired mid-lookup: don't cache a partial record (real ASN/
@@ -158,19 +160,20 @@ func (p *Pinger) lookupOrgContext(ctx context.Context, asnNumber string) (string
 		return cachedOrg, nil
 	}
 
-	txts, err := p.lookupTXTBoundedContext(ctx, asnNumber+".asn.cymru.com")
+	txts, err := p.lookupTXTBoundedContext(ctx, "AS"+asnNumber+".asn.cymru.com")
 	if errors.Is(err, errPingerStopped) || ctx.Err() != nil {
 		return "", err
 	}
 	if err != nil || len(txts) == 0 {
 		return "", nil
 	}
-	// Response: "15169 | GOOGLE - Google LLC, US | 1992-12-01"
+	// Response: "15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"
+	// (ASN | country | registry | allocated | description).
 	parts := strings.Split(txts[0], "|")
-	if len(parts) < 2 {
+	if len(parts) < 5 {
 		return "", nil
 	}
-	desc := strings.TrimSpace(parts[1]) // "GOOGLE - Google LLC, US"
+	desc := strings.TrimSpace(parts[4]) // "GOOGLE - Google LLC, US"
 	// Strip "HANDLE - " prefix if present
 	if idx := strings.Index(desc, " - "); idx >= 0 {
 		desc = strings.TrimSpace(desc[idx+3:]) // "Google LLC, US"

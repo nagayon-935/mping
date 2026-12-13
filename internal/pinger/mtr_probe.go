@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -61,6 +62,15 @@ type HopSocket struct {
 	// answering for every TTL and falsely reports the destination reached
 	// after 2-3 hops.
 	sendMu sync.Mutex
+}
+
+// Addr is the address the socket probes, as the pinger records a resolved
+// target's IP.
+func (s *HopSocket) Addr() string {
+	if s.dstAddr == nil {
+		return ""
+	}
+	return s.dstAddr.String()
 }
 
 // Close releases the socket.
@@ -166,16 +176,20 @@ func (p *Pinger) openHopSocketAddr(dstAddr *net.IPAddr) (*HopSocket, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open MTR send socket (v4): %w", err)
 		}
-		// Non-fatal: see the equivalent call in Start() for rationale.
-		bindToInterfaceFn(c, p.Interface, false)
+		if err := bindToInterfaceFn(c, p.Interface, false); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("open MTR send socket (v4): %w", err)
+		}
 		sock.sendV4 = ipv4.NewPacketConn(c)
 	} else {
 		c, err := p.listenICMP(true)
 		if err != nil {
 			return nil, fmt.Errorf("open MTR send socket (v6): %w", err)
 		}
-		// Non-fatal: see the equivalent call in Start() for rationale.
-		bindToInterfaceFn(c, p.Interface, true)
+		if err := bindToInterfaceFn(c, p.Interface, true); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("open MTR send socket (v6): %w", err)
+		}
 		v6conn := ipv6.NewPacketConn(c)
 		// Non-fatal: hop limit control message may not be available on all platforms.
 		_ = v6conn.SetControlMessage(ipv6.FlagHopLimit, true)
@@ -274,7 +288,7 @@ func (p *Pinger) probeHopAddr(ctx context.Context, sock *HopSocket, dstAddr *net
 	}
 
 	accept := func(msg *icmp.Message, src net.Addr) (HopReply, bool) {
-		return acceptHopPacket(msg, src, traceID, ttl)
+		return acceptHopPacket(msg, src, unmappedAddr(dstAddr), traceID, ttl)
 	}
 
 	if traceCh != nil {
@@ -283,12 +297,14 @@ func (p *Pinger) probeHopAddr(ctx context.Context, sock *HopSocket, dstAddr *net
 	return receiveViaSocket(ctx, sock, accept, sent, timeout)
 }
 
-// acceptHopPacket checks whether msg is a valid reply for traceID/ttl.
-func acceptHopPacket(msg *icmp.Message, src net.Addr, traceID, ttl int) (HopReply, bool) {
+// acceptHopPacket checks whether msg is a valid reply for traceID/ttl. An
+// echo reply must also come from dst: the socket is unconnected, and another
+// program's ping can reuse the ID and sequence.
+func acceptHopPacket(msg *icmp.Message, src net.Addr, dst netip.Addr, traceID, ttl int) (HopReply, bool) {
 	srcIP := extractSrcIP(src)
 	switch msg.Type {
 	case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
-		if echo, ok := msg.Body.(*icmp.Echo); ok && echo.ID == traceID && echo.Seq == ttl {
+		if echo, ok := msg.Body.(*icmp.Echo); ok && echo.ID == traceID && echo.Seq == ttl && replyFromProbedHost(addrOf(src), dst) {
 			return HopReply{SrcIP: srcIP, Responded: true, ReachedDest: true}, true
 		}
 	case ipv4.ICMPTypeTimeExceeded, ipv6.ICMPTypeTimeExceeded,

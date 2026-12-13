@@ -33,11 +33,11 @@ type HistorySample struct {
 }
 
 func (t *TargetStats) appendHistoryLocked(rtt time.Duration, at time.Time) {
-	t.rtt.appendHistory(rtt, historySize)
+	idx := t.rtt.appendHistory(rtt, HistoryCapacity)
 	if t.historyTimes == nil {
-		t.historyTimes = make([]int64, historySize)
+		t.historyTimes = make([]int64, HistoryCapacity)
 	}
-	t.historyTimes[(t.rtt.historyIdx-1)%historySize] = at.UnixNano()
+	t.historyTimes[idx] = at.UnixNano()
 }
 
 // HistorySamples returns up to n trailing ping samples in chronological order.
@@ -45,15 +45,10 @@ func (t *TargetStats) appendHistoryLocked(rtt time.Duration, at time.Time) {
 func (t *TargetStats) HistorySamples(n int) []HistorySample {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	if n > t.rtt.historyLen {
-		n = t.rtt.historyLen
-	}
-	if n < 0 {
-		n = 0
-	}
-	out := make([]HistorySample, 0, n)
-	for i := t.rtt.historyLen - n; i < t.rtt.historyLen; i++ {
-		idx := (t.rtt.historyIdx - t.rtt.historyLen + i) % historySize
+	start, count := t.rtt.historyBounds(n)
+	out := make([]HistorySample, 0, count)
+	for i := range count {
+		idx := (start + i) % HistoryCapacity
 		if t.historyTimes == nil || t.historyTimes[idx] == 0 {
 			continue
 		}

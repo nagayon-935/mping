@@ -26,8 +26,14 @@ type session struct {
 	startedAt time.Time
 
 	// durationCtx is nil without --duration.
+	// watched is the hosts file's state as last read, shared by each
+	// iteration's watcher (see superviseWatcher).
+	watched *watchBaseline
+
 	durationCtx      context.Context
 	durationDeadline time.Time
+	// durationExpired is set when --duration elapsed before measuring began.
+	durationExpired bool
 
 	cfg    config
 	hosts  []targetSpec
@@ -76,6 +82,10 @@ func (s *session) runIteration(first bool) iterationOutcome {
 	}
 	it, ok := s.startIteration(first)
 	if !ok {
+		if s.durationExpired {
+			s.webSrc.MarkStopped()
+			return iterationExit
+		}
 		return iterationFailed
 	}
 	if !s.runUIUntilDone(it) {
@@ -121,7 +131,7 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 	pingerOpts := buildPingerOptions(cfg, bind, env.resNetwork, customResolver)
 	pingerOpts.IDs = s.ids
 
-	ifaceMTU, mtuErr := getInterfaceMTU(cfg.ifaceName, env.bindIP, hosts[0].resolveAddr())
+	ifaceMTU, mtuErr := getInterfaceMTU(cfg.ifaceName, env.bindIP, hosts[0].resolveAddr(), newDetectResolver(cfg), env.resNetwork)
 	if mtuErr == nil {
 		for _, t := range s.targets {
 			t.SetIfaceMTU(ifaceMTU)
@@ -130,7 +140,16 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 
 	makePinger := makePingerFactory(s.targets, pingerOpts, cfg, bind)
 	var deferred deferredPMTU
-	it.packetSize, it.preLogs, deferred = setupPMTU(makePinger, cfg, ifaceMTU, s.targets, s.errOut)
+	pmtuCtx := s.durationCtx
+	if pmtuCtx == nil {
+		pmtuCtx = context.Background()
+	}
+	it.packetSize, it.preLogs, deferred = setupPMTU(pmtuCtx, makePinger, cfg, ifaceMTU, s.targets, s.errOut)
+	if s.durationCtx != nil && s.durationCtx.Err() != nil {
+		// --duration ran out during the PMTU probes: nothing to measure.
+		s.durationExpired = true
+		return nil, false
+	}
 	it.preLogs = append(it.preLogs, s.pendingWarnings...)
 	s.pendingWarnings = nil
 
@@ -191,7 +210,7 @@ func (s *session) runUIUntilDone(it *iteration) bool {
 	sig := newReloadSignal()
 	s.rc.tryLive = sup.reloadLive
 	onFileChange := func() { s.rc.requestFileReload(sig, cfg.hostsFile, it.logCh) }
-	watchCancel, watchDone := startWatcher(cfg.hostsFile, onFileChange, it.logCh)
+	watchCancel, watchDone := startWatcher(cfg.hostsFile, s.watched, onFileChange, it.logCh)
 
 	// The duration watch converges --duration onto the same sig /
 	// ExternalCloseCh path as a reload: it requests no reload, so once the UI

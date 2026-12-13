@@ -134,7 +134,10 @@ func TestExpandTargets(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, gotGroups := expandTargets(tt.specs, tt.groups, tt.cfg)
+			got, gotGroups, err := expandTargets(tt.specs, tt.groups, tt.cfg)
+			if err != nil {
+				t.Fatalf("expandTargets error = %v", err)
+			}
 
 			if tt.wantSame && (!reflect.DeepEqual(got, tt.specs) || !reflect.DeepEqual(gotGroups, tt.groups)) {
 				t.Errorf("specs/groups changed: got %+v %+v, want %+v %+v", got, gotGroups, tt.specs, tt.groups)
@@ -282,5 +285,16 @@ func TestBuildHostsAndGroups_CarriesNames(t *testing.T) {
 	}
 	if !reflect.DeepEqual(specs, want) {
 		t.Fatalf("specs = %#v, want %#v", specs, want)
+	}
+}
+
+func TestExpandTargets_ExplicitInterfaceWithoutAddressIsAnError(t *testing.T) {
+	cfg := config{resolveAll: true, ifaceName: "no-such-iface-xyz-mping-test"}
+	specs := []targetSpec{{Host: "example.com"}}
+
+	_, _, err := expandTargets(specs, nil, cfg)
+
+	if err == nil {
+		t.Fatal("expandTargets error = nil, want the interface error instead of an unbound lookup")
 	}
 }

@@ -25,7 +25,7 @@ func TestSetupPMTU_FailedIPv4DoesNotCapSuccessfulSize(t *testing.T) {
 	}}
 	var errOut bytes.Buffer
 
-	size, _, _ := setupPMTU(func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, &errOut)
+	size, _, _ := setupPMTU(context.Background(), func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, &errOut)
 
 	if size != 1472 || targets[1].GetView().PathMTU != 0 || errOut.Len() == 0 {
 		t.Fatalf("size=%d failed target PMTU=%d errors=%s; want size 1472, no failed PMTU, diagnostic", size, targets[1].GetView().PathMTU, errOut.String())
@@ -50,7 +50,7 @@ func TestSetupPMTU_IPv4DiscoveriesOverlap(t *testing.T) {
 	}}
 	targets := []*stats.TargetStats{stats.NewTargetStats("192.0.2.1"), stats.NewTargetStats("192.0.2.2")}
 
-	setupPMTU(func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, io.Discard)
+	setupPMTU(context.Background(), func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, io.Discard)
 
 	if !overlapped.Load() {
 		t.Fatal("IPv4 discoveries did not run concurrently")
@@ -81,7 +81,7 @@ func TestSetupPMTU_DefersIPv6AndJoinsCancellation(t *testing.T) {
 				return p
 			}
 
-			size, _, deferred := setupPMTU(factory, config{mtuEnabled: true, packetSize: 56}, 1500, []*stats.TargetStats{target}, io.Discard)
+			size, _, deferred := setupPMTU(context.Background(), factory, config{mtuEnabled: true, packetSize: 56}, 1500, []*stats.TargetStats{target}, io.Discard)
 
 			if size != 56 || deferred == nil || calls.Load() != 0 {
 				t.Fatalf("size=%d deferred=%v discovery calls=%d", size, deferred != nil, calls.Load())
@@ -127,7 +127,7 @@ func TestSetupPMTU_UnresolvableTargetsDoNotAffectFamilyDecision(t *testing.T) {
 	targets := []*stats.TargetStats{stats.NewTargetStats("broken"), stats.NewTargetStats("good")}
 	var errOut bytes.Buffer
 
-	size, _, deferred := setupPMTU(func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, &errOut)
+	size, _, deferred := setupPMTU(context.Background(), func(int) pingerController { return fake }, config{mtuEnabled: true, packetSize: 56}, 1500, targets, &errOut)
 
 	if size != 1472 || deferred != nil || targets[0].GetView().PathMTU != 0 || !strings.Contains(errOut.String(), "broken") {
 		t.Fatalf("size=%d deferred=%v errors=%s", size, deferred != nil, errOut.String())

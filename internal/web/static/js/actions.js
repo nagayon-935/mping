@@ -40,10 +40,13 @@ export function createActions(deps) {
     },
 
     confirmReset() {
+      const stopped = deps.isStopped();
       confirmation.open({
         title: "Reset all statistics?",
         label: "Reset statistics",
-        description: "Reset counters and RTT histories for all hosts and enabled monitors.\n\n" +
+        description: (stopped
+          ? "Reset ping and MTR counters and RTT histories. While stopped, port and HTTP monitor results and the last route are kept.\n\n"
+          : "Reset counters and RTT histories for all hosts and enabled monitors.\n\n") +
           "The current running/stopped state is retained. This cannot be undone.",
         async run() {
           const result = await control.reset();

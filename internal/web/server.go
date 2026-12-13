@@ -112,8 +112,10 @@ func serve(port int, token string, handler func(context.Context, handlerConfig) 
 	}
 	listeners := []net.Listener{ln4}
 	port = ln4.Addr().(*net.TCPAddr).Port
-	// Best effort by design: IPv6 may be disabled. The advertised URL uses
-	// localhost, with 127.0.0.1 available even if [::1] cannot be bound.
+	// Best effort by design: IPv6 may be disabled. The advertised URL names
+	// 127.0.0.1, never localhost: a browser may try [::1] first, and another
+	// local process holding [::1] on this port would then get the page and
+	// read the control token from its URL fragment.
 	if ln6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); err == nil {
 		listeners = append(listeners, ln6)
 	}
@@ -146,10 +148,11 @@ func serve(port int, token string, handler func(context.Context, handlerConfig) 
 	return s, nil
 }
 
-// URL is the read-only address to open in a browser.
+// URL is the read-only address to open in a browser. It names the IPv4
+// loopback listener mping itself bound, not localhost (see Start).
 func (s *Server) URL() string {
 	_, port, _ := net.SplitHostPort(s.addr)
-	return "http://localhost:" + port + "/"
+	return "http://127.0.0.1:" + port + "/"
 }
 
 // ControlURL is URL plus the per-launch control token. The token rides in

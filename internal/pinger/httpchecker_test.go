@@ -2,10 +2,12 @@ package pinger
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,12 +224,100 @@ func TestHTTPRedirectLimit(t *testing.T) {
 	}{
 		{false, 1, http.ErrUseLastResponse},
 		{false, maxRedirects, http.ErrUseLastResponse},
-		{true, maxRedirects - 1, nil},
-		{true, maxRedirects, errRedirectLimit},
+		// via counts the requests already made, so via == N is the Nth redirect:
+		// exactly maxRedirects redirects are allowed and the next is refused.
+		{true, maxRedirects, nil},
+		{true, maxRedirects + 1, errRedirectLimit},
 	} {
 		hc := HTTPChecker{options: HTTPOptions{FollowRedirects: tt.follow}}
 		if got := hc.checkRedirect(nil, make([]*http.Request, tt.via)); got != tt.want {
 			t.Errorf("follow=%v, via=%d: got %v, want %v", tt.follow, tt.via, got, tt.want)
 		}
+	}
+}
+
+// redirectChain redirects n times before answering 200.
+// redirectChain returns a test server that issues n consecutive 302 redirects
+// before answering 200, and returns a counter of total HTTP requests handled.
+func redirectChain(t *testing.T, n int) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		count := 0
+		fmt.Sscanf(r.URL.Query().Get("c"), "%d", &count)
+		if count < n {
+			http.Redirect(w, r, fmt.Sprintf("/?c=%d", count+1), http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &hits
+}
+
+func TestHTTPChecker_RedirectLimitBoundary(t *testing.T) {
+	okSrv, okHits := redirectChain(t, 10)
+	ok := checkOnce(t, 5*time.Second, okSrv.URL)[0].GetView()
+	if ok.Status != "Up" || ok.StatusCode != http.StatusOK || okHits.Load() != 11 {
+		t.Errorf("10 redirects: Status=%q StatusCode=%d hits=%d, want Up/200/11 (Reason=%q)", ok.Status, ok.StatusCode, okHits.Load(), ok.Reason)
+	}
+	overSrv, overHits := redirectChain(t, 11)
+	over := checkOnce(t, 5*time.Second, overSrv.URL)[0].GetView()
+	if over.Status != "Error" || !strings.Contains(over.Reason, "redirect limit") || overHits.Load() != 11 {
+		t.Errorf("11 redirects: Status=%q Reason=%q hits=%d, want redirect-limit Error with 11 hits", over.Status, over.Reason, overHits.Load())
+	}
+}
+
+func TestHTTPChecker_ClosesDedicatedTransportIdleConnectionsOnWait(t *testing.T) {
+	idle := make(chan struct{}, 4)
+	closed := make(chan struct{}, 4)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateIdle:
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		case http.StateClosed:
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	hc := NewHTTPChecker([]string{srv.URL}, time.Hour, 5*time.Second, BindConfig{Source: "127.0.0.1"})
+	hc.Start()
+
+	select {
+	case <-idle:
+	case <-time.After(2 * time.Second):
+		hc.Stop()
+		hc.Wait()
+		t.Fatal("timed out waiting for keep-alive connection to become idle")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for hc.Results()[0].GetView().UpCount == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if hc.Results()[0].GetView().UpCount == 0 {
+		hc.Stop()
+		hc.Wait()
+		t.Fatal("timed out waiting for HTTP check result")
+	}
+
+	hc.Stop()
+	hc.Wait()
+
+	select {
+	case <-closed:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("dedicated HTTP transport kept idle connection open after Wait")
 	}
 }

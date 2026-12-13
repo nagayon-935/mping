@@ -44,8 +44,9 @@ export function createRecentEvents({ isStopped }) {
     status.textContent = "No events recorded for this host.";
     list.replaceChildren(...shown.map((event) => {
       const d = describeEvent(event);
+      const shownAt = event.last_at || event.at;
       return el("li", {},
-        el("time", { className: "event-time", text: formatTime(event.at), attrs: { datetime: event.at } }),
+        el("time", { className: "event-time", text: formatTime(shownAt), attrs: { datetime: shownAt } }),
         el("span", { className: "event-kind" }, d.level ? statusChip(d.level) : el("span", { text: d.kind })),
         el("span", { className: "event-text", text: d.text }));
     }));
@@ -62,9 +63,9 @@ export function createRecentEvents({ isStopped }) {
         status.textContent = SESSION_ENDED_MSG;
       }
     },
-    load: async () => {
+    load: async (signal) => {
       const id = inFlightId = targetId;
-      const body = await fetchJSON(`api/v1/targets/${encodeURIComponent(id)}/events`);
+      const body = await fetchJSON(`api/v1/targets/${encodeURIComponent(id)}/events`, signal);
       if (id === targetId) draw(body.events);
     },
     onError: (err) => {

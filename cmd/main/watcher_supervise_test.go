@@ -32,6 +32,8 @@ type watchHarness struct {
 	sleeps []time.Duration
 	logCh  chan string
 	cancel context.CancelFunc
+	// baseline is handed to superviseWatcher; nil lets it record its own.
+	baseline *watchBaseline
 }
 
 func newWatchHarness(t *testing.T, runs ...fakeWatchRun) *watchHarness {
@@ -88,7 +90,7 @@ func (h *watchHarness) run(paths []string, onFileChange func()) []string {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		superviseWatcher(ctx, func() []string { return paths }, onFileChange, h.logCh)
+		superviseWatcher(ctx, func() []string { return paths }, h.baseline, onFileChange, h.logCh)
 	}()
 	select {
 	case <-done:
@@ -314,5 +316,106 @@ func TestSuperviseWatcher_DeliveredChangeIsNotReloadedAgainOnRecovery(t *testing
 	// Assert
 	if reloads != 1 {
 		t.Errorf("reloads = %d, want 1 (delivered once, nothing new at recovery)", reloads)
+	}
+}
+
+func TestSuperviseWatcher_ReloadsChangeMadeBeforeTheFirstWatcherIsReady(t *testing.T) {
+	// Arrange: hosts is edited after mping loaded it but before the first
+	// watcher has registered its watches (a `mping __watch` child takes a
+	// moment to start).
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
+	h := newWatchHarness(t,
+		fakeWatchRun{before: func() {
+			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
+		}, ready: true, stop: true},
+	)
+	reloads := 0
+
+	// Act
+	lines := h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 1 {
+		t.Errorf("reloads = %d, want 1 (the edit predates the watches)", reloads)
+	}
+	if len(lines) != 0 {
+		t.Errorf("logs = %q, want none for a healthy first start", lines)
+	}
+}
+
+func TestSuperviseWatcher_NoReloadWhenNothingChangedBeforeTheFirstWatcherIsReady(t *testing.T) {
+	// Arrange
+	path := writeTestFile(t, t.TempDir(), "hosts.yaml", "hosts: [a]\n")
+	h := newWatchHarness(t, fakeWatchRun{ready: true, stop: true})
+	reloads := 0
+
+	// Act
+	h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 0 {
+		t.Errorf("reloads = %d, want 0", reloads)
+	}
+}
+
+// An edit made after the hosts file was loaded but before the watcher was
+// supervised (web UI start, PMTU probing) is reloaded at the first ready.
+func TestSuperviseWatcher_ReloadsAnEditMadeBetweenTheLoadAndSupervision(t *testing.T) {
+	// Arrange
+	path := filepath.Join(t.TempDir(), "hosts.yaml")
+	if err := os.WriteFile(path, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseline := &watchBaseline{}
+	baseline.record([]string{path}) // the state the initial load read
+	if err := os.WriteFile(path, []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newWatchHarness(t, fakeWatchRun{ready: true, stop: true})
+	h.baseline = baseline
+	reloads := 0
+
+	// Act
+	h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 1 {
+		t.Fatalf("reloads = %d, want 1", reloads)
+	}
+}
+
+// A reload that needs a full restart stops this watcher; an edit made before
+// the next iteration's watcher is up is compared against what that reload
+// read, not against the file as the new watcher first sees it.
+func TestSuperviseWatcher_NextWatcherCatchesAnEditMadeDuringAFullReload(t *testing.T) {
+	// Arrange
+	path := filepath.Join(t.TempDir(), "hosts.yaml")
+	if err := os.WriteFile(path, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseline := &watchBaseline{}
+	baseline.record([]string{path})
+	first := newWatchHarness(t, fakeWatchRun{ready: true, stop: true, after: func(onChange func()) {
+		if err := os.WriteFile(path, []byte("bb"), 0o600); err != nil {
+			t.Error(err)
+		}
+		onChange() // the delivered change that triggers the full reload
+	}})
+	first.baseline = baseline
+	reloads := 0
+	first.run([]string{path}, func() { reloads++ })
+	if err := os.WriteFile(path, []byte("ccc"), 0o600); err != nil { // during the restart
+		t.Fatal(err)
+	}
+	second := newWatchHarness(t, fakeWatchRun{ready: true, stop: true})
+	second.baseline = baseline
+
+	// Act
+	second.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 2 {
+		t.Fatalf("reloads = %d, want 2 (the delivered change and the one made during the restart)", reloads)
 	}
 }

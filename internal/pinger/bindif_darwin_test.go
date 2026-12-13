@@ -8,15 +8,8 @@ import (
 	"testing"
 )
 
-// TestBindToInterface_Darwin exercises the real (non-seamed) platform
-// implementation end to end: it must never panic, regardless of whether the
-// interface name is empty, doesn't exist, or resolves successfully, and
-// regardless of address family. Actually verifying that IP_BOUND_IF /
-// IPV6_BOUND_IF took effect would require a privileged raw socket and
-// packets on the wire, which this suite deliberately avoids (see
-// probe_socket_test.go's dispatch-seam tests for the privilege-free coverage of
-// call sites); this test instead covers the non-fatal error-handling
-// contract Start()/OpenHopSocket() rely on.
+// The real implementation returns every failure: an explicit --interface
+// must not silently fall back to the routing table.
 func TestBindToInterface_Darwin(t *testing.T) {
 	origLookup := interfaceByNameFn
 	t.Cleanup(func() { interfaceByNameFn = origLookup })
@@ -26,33 +19,27 @@ func TestBindToInterface_Darwin(t *testing.T) {
 		ifaceName string
 		lookup    func(string) (*net.Interface, error)
 		isIPv6    bool
+		wantErr   bool
 	}{
+		{name: "empty interface name is a no-op", ifaceName: ""},
 		{
-			name:      "empty interface name is a no-op",
-			ifaceName: "",
-		},
-		{
-			name:      "interface lookup failure does not panic",
+			name:      "interface lookup failure is an error",
 			ifaceName: "does-not-exist-9999",
 			lookup: func(string) (*net.Interface, error) {
 				return nil, fmt.Errorf("route: no such network interface")
 			},
+			wantErr: true,
 		},
 		{
-			name:      "valid interface, ipv4",
-			ifaceName: "lo0",
+			name:      "a setsockopt failure is an error",
+			ifaceName: "bogus0",
 			lookup: func(name string) (*net.Interface, error) {
-				return &net.Interface{Index: 1, Name: name}, nil
+				return &net.Interface{Index: 999999, Name: name}, nil
 			},
+			wantErr: true,
 		},
-		{
-			name:      "valid interface, ipv6",
-			ifaceName: "lo0",
-			isIPv6:    true,
-			lookup: func(name string) (*net.Interface, error) {
-				return &net.Interface{Index: 1, Name: name}, nil
-			},
-		},
+		{name: "loopback, ipv4", ifaceName: "lo0"},
+		{name: "loopback, ipv6", ifaceName: "lo0", isIPv6: true},
 	}
 
 	for _, tt := range tests {
@@ -62,19 +49,19 @@ func TestBindToInterface_Darwin(t *testing.T) {
 			} else {
 				interfaceByNameFn = origLookup
 			}
-
-			conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			network, ip := "udp4", net.IPv4(127, 0, 0, 1)
+			if tt.isIPv6 {
+				network, ip = "udp6", net.IPv6loopback
+			}
+			conn, err := net.ListenUDP(network, &net.UDPAddr{IP: ip})
 			if err != nil {
 				t.Fatalf("open test socket: %v", err)
 			}
 			defer conn.Close()
 
-			// The call must never panic and must return regardless of
-			// whether the underlying setsockopt succeeds (it won't, for a
-			// UDP loopback socket asked to bind to a bogus interface index
-			// via an ICMP-oriented option) — errors are intentionally
-			// swallowed by bindToInterface.
-			bindToInterface(conn, tt.ifaceName, tt.isIPv6)
+			if err := bindToInterface(conn, tt.ifaceName, tt.isIPv6); (err != nil) != tt.wantErr {
+				t.Fatalf("bindToInterface(%q) = %v, wantErr %v", tt.ifaceName, err, tt.wantErr)
+			}
 		})
 	}
 }
@@ -84,5 +71,7 @@ func TestBindToInterface_Darwin(t *testing.T) {
 // tests elsewhere in this package) is handled gracefully rather than via a
 // failed type assertion panic.
 func TestBindToInterface_Darwin_NonSyscallConn(t *testing.T) {
-	bindToInterface(&fakeNetPacketConn{}, "lo0", false)
+	if err := bindToInterface(&fakeNetPacketConn{}, "lo0", false); err != nil {
+		t.Fatal(err)
+	}
 }

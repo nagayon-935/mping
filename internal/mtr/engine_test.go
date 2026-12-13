@@ -3,7 +3,10 @@ package mtr
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -228,8 +231,14 @@ func TestDiscover_SendErrorsLeaveProbeableSlots(t *testing.T) {
 	ctx := context.Background()
 	sock := &fakeHopSocket{}
 	n, err := discover(ctx, failedDiscoveryProber{prober}, sock, m, "8.8.8.8", cfg, nil, nil)
-	if err != nil || n != 3 || len(m.View()) != 3 {
+	if n != 3 || len(m.View()) != 3 {
 		t.Fatalf("failed discovery must retain all TTL slots: count=%d, hops=%+v, err=%v", n, m.View(), err)
+	}
+	// Every probe failed to send: that must be reported, not look like a
+	// silent route.
+	var sendErr *routeSendError
+	if !errors.As(err, &sendErr) {
+		t.Fatalf("discover err = %v, want a *routeSendError", err)
 	}
 	probe(ctx, prober, sock, m, "8.8.8.8", n, cfg, nil, nil)
 	if h := m.View()[2]; h.IP != "8.8.8.8" || h.Recv != 1 {
@@ -527,5 +536,206 @@ func TestEngine_AddAndRemoveTargetBeforeStart(t *testing.T) {
 	waitForSent(t, a, 2, 500*time.Millisecond)
 	if len(b.MTR().View()) != 0 {
 		t.Fatalf("removed pre-start target was still probed: %+v", b.MTR().View())
+	}
+}
+
+// When no probe of a discovery round could be sent, the engine shows the
+// send error instead of clearing it, while still probing the kept slots.
+func TestEngine_AllSendsFailingIsReported(t *testing.T) {
+	target := newTestTarget("1.1.1.1")
+	prober := failedDiscoveryProber{newFakeProber(nil)}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	deadline := time.Now().Add(2 * time.Second)
+	for target.MTR().Error() == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("MTR error stayed empty although every probe failed to send")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := target.MTR().Error(); !strings.Contains(got, "temporary send error") {
+		t.Fatalf("MTR error = %q, want it to carry the send error", got)
+	}
+}
+
+// switchableProber fails every send while failing is set.
+type switchableProber struct {
+	*fakeProber
+	failing atomic.Bool
+}
+
+func (p *switchableProber) ProbeHop(ctx context.Context, s HopSocket, dest string, ttl, traceID int, timeout time.Duration) (pinger.HopReply, error) {
+	if p.failing.Load() {
+		return pinger.HopReply{}, errors.New("temporary send error")
+	}
+	return p.fakeProber.ProbeHop(ctx, s, dest, ttl, traceID, timeout)
+}
+
+// A send outage during regular probing is reported, but probing keeps going
+// and the error clears once sends work again: it must not park the target
+// until the next rediscovery (10 minutes by default).
+func TestEngine_ProbingRecoversAfterASendOutage(t *testing.T) {
+	target := newTestTarget("1.1.1.1")
+	prober := &switchableProber{fakeProber: newFakeProber(map[int]pinger.HopReply{
+		1: {SrcIP: "1.1.1.1", Responded: true, ReachedDest: true},
+	})}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	waitForSent(t, target, 1, 2*time.Second)
+
+	prober.failing.Store(true)
+	waitFor(t, 2*time.Second, "send error shown", func() bool { return target.MTR().Error() != "" })
+	sent := firstHopSent(target)
+	prober.failing.Store(false)
+	waitFor(t, 2*time.Second, "probing resumed and error cleared", func() bool {
+		return firstHopSent(target) > sent && target.MTR().Error() == ""
+	})
+}
+
+// A rediscovery round in which nothing could be sent keeps the known route.
+func TestDiscover_SendOutageKeepsTheKnownRoute(t *testing.T) {
+	prober := &switchableProber{fakeProber: newFakeProber(map[int]pinger.HopReply{
+		1: {SrcIP: "10.0.0.1", Responded: true},
+		2: {SrcIP: "8.8.8.8", Responded: true, ReachedDest: true},
+	})}
+	m := stats.NewTargetStats("8.8.8.8").MTR()
+	cfg := (&Config{MaxHops: 5}).withDefaults()
+	if n, err := discover(context.Background(), prober, &fakeHopSocket{}, m, "8.8.8.8", cfg, nil, nil); err != nil || n != 2 {
+		t.Fatalf("first discovery = %d, %v", n, err)
+	}
+	prober.failing.Store(true)
+	n, err := discover(context.Background(), prober, &fakeHopSocket{}, m, "8.8.8.8", cfg, nil, nil)
+	var sendErr *routeSendError
+	if !errors.As(err, &sendErr) {
+		t.Fatalf("err = %v, want a *routeSendError", err)
+	}
+	if v := m.View(); n != 2 || len(v) != 2 || v[0].IP != "10.0.0.1" || v[1].IP != "8.8.8.8" {
+		t.Fatalf("route after the outage = %d hops %+v, want the known 2-hop route", n, v)
+	}
+}
+
+// ttlFailingProber cannot send at or below failUpTo but can above it.
+type ttlFailingProber struct {
+	*fakeProber
+	failUpTo int
+}
+
+func (p ttlFailingProber) ProbeHop(ctx context.Context, s HopSocket, dest string, ttl, traceID int, timeout time.Duration) (pinger.HopReply, error) {
+	if ttl <= p.failUpTo {
+		return pinger.HopReply{}, errors.New("temporary send error")
+	}
+	return p.fakeProber.ProbeHop(ctx, s, dest, ttl, traceID, timeout)
+}
+
+// Sends that fail only in the first phase are not "nothing could be sent"
+// when the reachability check and the extension went out.
+func TestRouteRound_SendErrorOnlyWhenEveryPhaseFailed(t *testing.T) {
+	prober := ttlFailingProber{fakeProber: newFakeProber(map[int]pinger.HopReply{
+		255: {SrcIP: "8.8.8.8", Responded: true, ReachedDest: true},
+		22:  {SrcIP: "8.8.8.8", Responded: true, ReachedDest: true},
+	}), failUpTo: unresponsiveMaxHops}
+	cfg := (&Config{}).withDefaults() // limits unresponsive hops
+	_, _, err := routeRound(context.Background(), prober, &fakeHopSocket{}, "8.8.8.8", cfg, nil, cfg.MaxHops, nil)
+	var sendErr *routeSendError
+	if errors.As(err, &sendErr) {
+		t.Fatalf("err = %v although the later phases were sent", err)
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// destProber records the destination of every probe and can refuse to open
+// a socket for chosen destinations.
+type destProber struct {
+	*fakeProber
+	mu       sync.Mutex
+	dests    []string
+	failOpen map[string]bool
+}
+
+func (p *destProber) OpenHopSocket(ctx context.Context, dest string) (HopSocket, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failOpen[dest] {
+		return nil, errors.New("cannot open socket for " + dest)
+	}
+	return &fakeHopSocket{}, nil
+}
+
+func (p *destProber) ProbeHop(ctx context.Context, s HopSocket, dest string, ttl, traceID int, timeout time.Duration) (pinger.HopReply, error) {
+	p.mu.Lock()
+	p.dests = append(p.dests, dest)
+	p.mu.Unlock()
+	return pinger.HopReply{SrcIP: dest, Responded: true, ReachedDest: true}, nil
+}
+
+func (p *destProber) probedSince(n int) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.dests[n:]...)
+}
+
+func (p *destProber) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.dests)
+}
+
+// When DNS moves the target, probing follows at the next probe tick rather
+// than at the next rediscovery, and the move is not a route flap.
+func TestEngine_FollowsADestinationChangePromptly(t *testing.T) {
+	target := newTestTarget("192.0.2.1")
+	prober := &destProber{fakeProber: newFakeProber(nil), failOpen: map[string]bool{}}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	waitFor(t, 2*time.Second, "first probes", func() bool { return prober.count() > 3 })
+
+	target.SetIP("198.51.100.1")
+	waitFor(t, 2*time.Second, "probes to the new address", func() bool {
+		return slices.Contains(prober.probedSince(0), "198.51.100.1")
+	})
+	if n, _, desc := target.MTR().FlapInfo(); n != 0 {
+		t.Fatalf("destination change counted as %d flap(s): %s", n, desc)
+	}
+}
+
+// If no socket can be opened for the new address, the old one is not
+// probed any more and the error is shown.
+func TestEngine_StopsProbingTheOldDestinationWhenTheNewOneCannotOpen(t *testing.T) {
+	target := newTestTarget("192.0.2.1")
+	prober := &destProber{fakeProber: newFakeProber(nil), failOpen: map[string]bool{"198.51.100.1": true}}
+	cfg := Config{ProbeInterval: 10 * time.Millisecond, HopTimeout: 20 * time.Millisecond,
+		RediscoverEvery: 10 * time.Minute, MaxHops: 3}
+	eng := NewEngine(prober, []*stats.TargetStats{target}, cfg)
+	eng.Start()
+	defer eng.Stop()
+	waitFor(t, 2*time.Second, "first probes", func() bool { return prober.count() > 3 })
+
+	target.SetIP("198.51.100.1")
+	waitFor(t, 2*time.Second, "open error shown", func() bool {
+		return strings.Contains(target.MTR().Error(), "cannot open socket")
+	})
+	n := prober.count()
+	time.Sleep(100 * time.Millisecond)
+	if got := prober.probedSince(n); len(got) > 0 {
+		t.Fatalf("kept probing after the destination moved: %v", got)
 	}
 }

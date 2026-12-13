@@ -2,6 +2,7 @@ package pinger
 
 import (
 	"context"
+	"errors"
 	"net"
 	"syscall"
 	"testing"
@@ -51,8 +52,9 @@ func spyBindRawConnToInterface(t *testing.T) *[]rawBindCall {
 	t.Helper()
 	orig := bindRawConnToInterfaceFn
 	calls := &[]rawBindCall{}
-	bindRawConnToInterfaceFn = func(_ syscall.RawConn, ifaceName string, isIPv6 bool) {
+	bindRawConnToInterfaceFn = func(_ syscall.RawConn, ifaceName string, isIPv6 bool) error {
 		*calls = append(*calls, rawBindCall{ifaceName: ifaceName, isIPv6: isIPv6})
+		return nil
 	}
 	t.Cleanup(func() { bindRawConnToInterfaceFn = orig })
 	return calls
@@ -241,5 +243,18 @@ func TestNewBoundTransport_KeepsDefaultTransportSettings(t *testing.T) {
 	}
 	if !tr.ForceAttemptHTTP2 {
 		t.Error("ForceAttemptHTTP2: got false, want http.DefaultTransport's true")
+	}
+}
+
+// A dial whose socket cannot be bound to the interface fails instead of
+// leaving by the routing table.
+func TestNewBoundDialer_InterfaceBindFailureFailsTheDial(t *testing.T) {
+	orig, origSupported := bindRawConnToInterfaceFn, interfaceBindingSupported
+	bindRawConnToInterfaceFn = func(syscall.RawConn, string, bool) error { return errors.New("no such interface") }
+	interfaceBindingSupported = true // exercise the native bind on every GOOS
+	t.Cleanup(func() { bindRawConnToInterfaceFn, interfaceBindingSupported = orig, origSupported })
+	d := NewBoundDialer("tcp", time.Second, BindConfig{Interface: "eth9"})
+	if err := d.Control("tcp4", "192.0.2.1:80", nil); err == nil {
+		t.Fatal("Control succeeded although the interface bind failed")
 	}
 }

@@ -1,8 +1,11 @@
 package pinger
 
 import (
+	"context"
 	"errors"
 	"net"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -23,8 +26,9 @@ func spyBindToInterface(t *testing.T) *[]bindCall {
 	t.Helper()
 	orig := bindToInterfaceFn
 	calls := &[]bindCall{}
-	bindToInterfaceFn = func(_ net.PacketConn, ifaceName string, isIPv6 bool) {
+	bindToInterfaceFn = func(_ net.PacketConn, ifaceName string, isIPv6 bool) error {
 		*calls = append(*calls, bindCall{ifaceName: ifaceName, isIPv6: isIPv6})
+		return nil
 	}
 	t.Cleanup(func() { bindToInterfaceFn = orig })
 	return calls
@@ -274,5 +278,71 @@ func TestListenICMPConfiguresLargePacketBuffers(t *testing.T) {
 			}
 			got.Close()
 		})
+	}
+}
+
+// failBindToInterface makes every interface bind fail.
+func failBindToInterface(t *testing.T) {
+	t.Helper()
+	orig := bindToInterfaceFn
+	bindToInterfaceFn = func(net.PacketConn, string, bool) error { return errors.New("no such interface") }
+	t.Cleanup(func() { bindToInterfaceFn = orig })
+}
+
+// A probe socket that cannot be bound to the requested interface is not
+// used: sending by the routing table would measure a different path.
+func TestStart_InterfaceBindFailureIsAnError(t *testing.T) {
+	failBindToInterface(t)
+	p := NewPingerWithOptions(nil, Options{
+		ListenPacket: func(string, string) (net.PacketConn, error) { return &fakeNetPacketConn{}, nil },
+	})
+	p.Interface = "eth9"
+	p.SourceV4, p.SourceV6 = "192.0.2.1", "2001:db8::1"
+	err := p.Start(10*time.Millisecond, 10*time.Millisecond)
+	defer p.Close()
+	if err == nil || !strings.Contains(err.Error(), "no such interface") {
+		t.Fatalf("Start = %v, want the bind error", err)
+	}
+}
+
+// Route probes fail the same way.
+func TestOpenHopSocket_InterfaceBindFailureIsAnError(t *testing.T) {
+	failBindToInterface(t)
+	p := NewPingerWithOptions(nil, Options{
+		ListenPacket: func(string, string) (net.PacketConn, error) { return &fakeNetPacketConn{}, nil },
+	})
+	p.Interface = "eth9"
+	// Platforms without native interface binding need a source address for
+	// the socket to be opened (and so reach the bind) at all.
+	p.SourceV4, p.SourceV6 = "192.0.2.1", "2001:db8::1"
+	if _, err := p.OpenHopSocketContext(context.Background(), "192.0.2.1"); err == nil || !strings.Contains(err.Error(), "no such interface") {
+		t.Fatalf("OpenHopSocket = %v, want the bind error", err)
+	}
+}
+
+// syscallConnErrConn is a PacketConn whose raw socket cannot be obtained.
+type syscallConnErrConn struct{ fakeNetPacketConn }
+
+func (*syscallConnErrConn) SyscallConn() (syscall.RawConn, error) {
+	return nil, errors.New("raw socket unavailable")
+}
+
+// When the platform must bind natively, a socket whose raw conn cannot be
+// reached is an error: skipping the bind would send by the routing table.
+func TestBindToInterface_RawConnFailureIsAnError(t *testing.T) {
+	orig := interfaceBindingSupported
+	t.Cleanup(func() { interfaceBindingSupported = orig })
+
+	interfaceBindingSupported = true
+	if err := bindToInterface(&syscallConnErrConn{}, "eth9", false); err == nil || !strings.Contains(err.Error(), "raw socket unavailable") {
+		t.Fatalf("bindToInterface = %v, want the SyscallConn error", err)
+	}
+	if err := bindToInterface(&syscallConnErrConn{}, "", false); err != nil {
+		t.Fatalf("no interface requested: bindToInterface = %v, want nil", err)
+	}
+
+	interfaceBindingSupported = false // source-address binding instead: nothing to do here
+	if err := bindToInterface(&syscallConnErrConn{}, "eth9", false); err != nil {
+		t.Fatalf("native bind not required: bindToInterface = %v, want nil", err)
 	}
 }

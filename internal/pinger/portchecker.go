@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -66,9 +67,24 @@ type PortChecker struct {
 // checks leave the host by the same path as the ICMP probes; a zero BindConfig
 // leaves dialling to the OS defaults.
 func NewPortChecker(targets []*stats.TargetStats, specs []PortSpec, interval, timeout time.Duration, bind BindConfig) *PortChecker {
+	return newPortChecker(targets, specs, interval, timeout, bind, false)
+}
+
+// NewPortCheckerReusingResults is NewPortChecker for a restart: a target's
+// existing result for the same port and protocol is kept, so cumulative
+// statistics survive Stop and Start. Specs without a match start fresh.
+func NewPortCheckerReusingResults(targets []*stats.TargetStats, specs []PortSpec, interval, timeout time.Duration, bind BindConfig) *PortChecker {
+	return newPortChecker(targets, specs, interval, timeout, bind, true)
+}
+
+func newPortChecker(targets []*stats.TargetStats, specs []PortSpec, interval, timeout time.Duration, bind BindConfig, reuse bool) *PortChecker {
 	results := make([][]*stats.PortCheckResult, len(targets))
 	for i, t := range targets {
-		results[i] = newPortResults(specs)
+		if reuse {
+			results[i] = reusePortResults(t.PortResults(), specs)
+		} else {
+			results[i] = newPortResults(specs)
+		}
 		t.SetPortResults(results[i])
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -170,13 +186,25 @@ func checkTCP(ctx context.Context, dialer *net.Dialer, addr string) (string, tim
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	rtt := time.Since(start)
 	if err != nil {
-		if isTimeout(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return "Filtered", rtt
-		}
-		return "Closed", rtt
+		return classifyTCPError(err), rtt
 	}
 	conn.Close()
 	return "Open", replyRTT(rtt)
+}
+
+// classifyTCPError maps a failed TCP connect to a port status. Only a refusal
+// (RST) proves the port is closed and only silence proves it filtered; any
+// other failure (no route, unusable source address, ...) is local and says
+// nothing about the remote port, so it is reported as Error.
+func classifyTCPError(err error) string {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET):
+		return "Closed"
+	case isTimeout(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "Filtered"
+	default:
+		return "Error"
+	}
 }
 
 // checkUDP sends payload (see udpProbePayload) to addr and classifies the
@@ -203,14 +231,25 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 	_, err = conn.Read(make([]byte, 1))
 	rtt := time.Since(start)
 	if err != nil {
-		if isTimeout(err) {
-			// No ICMP port unreachable received — port is open or filtered
-			return "Open|Filtered", rtt
-		}
-		// ICMP port unreachable received — port is closed
-		return "Closed", rtt
+		return classifyUDPReadError(err), rtt
 	}
 	return "Open", replyRTT(rtt)
+}
+
+// classifyUDPReadError maps a failed read on the connected UDP socket to a
+// port status. Only an ICMP port unreachable (ECONNREFUSED) proves the port
+// closed; silence, or the socket closed by a cancelled check, leaves it
+// open or filtered. Any other ICMP error (host, network or administratively
+// unreachable) says nothing about the port and is reported as Error.
+func classifyUDPReadError(err error) string {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "Closed"
+	case isTimeout(err), errors.Is(err, net.ErrClosed):
+		return "Open|Filtered"
+	default:
+		return "Error"
+	}
 }
 
 func isTimeout(err error) bool {
@@ -266,6 +305,26 @@ func (pc *PortChecker) RemoveTarget(t *stats.TargetStats) {
 		r.cancel()
 		<-r.done
 	}
+}
+
+// reusePortResults pairs each spec with an unused existing result of the same
+// port and protocol, creating a fresh one when none matches.
+func reusePortResults(existing []*stats.PortCheckResult, specs []PortSpec) []*stats.PortCheckResult {
+	used := make([]bool, len(existing))
+	results := make([]*stats.PortCheckResult, len(specs))
+	for i, spec := range specs {
+		for j, r := range existing {
+			if !used[j] && r.Matches(spec.Port, spec.Protocol) {
+				used[j] = true
+				results[i] = r
+				break
+			}
+		}
+		if results[i] == nil {
+			results[i] = stats.NewPortCheckResult(spec.Port, spec.Protocol)
+		}
+	}
+	return results
 }
 
 // newPortResults keeps initial and dynamically added targets identical.

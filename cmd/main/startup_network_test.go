@@ -3,8 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nagayon-935/mping/internal/pinger"
 )
@@ -98,24 +103,215 @@ func TestNewCustomResolver(t *testing.T) {
 	})
 }
 
-func TestDetermineSourceIPsAutomaticInterfaceDoesNotPinFamily(t *testing.T) {
-	interfaces, err := net.Interfaces()
+func TestNewCustomResolverHonorsNetwork(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, iface := range interfaces {
-		v4, err4 := getInterfaceIP(iface.Name, false)
-		v6, err6 := getInterfaceIP(iface.Name, true)
-		if err4 != nil && err6 != nil {
-			continue
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
 		}
-		bind, got4, got6, err := determineSourceIPs(config{ifaceName: iface.Name}, nil)
-		if err != nil || bind != "" || got4 != v4 || got6 != v6 {
-			t.Fatalf("auto interface: bind=%q v4=%q v6=%q err=%v", bind, got4, got6, err)
+	}()
+	r := newCustomResolver(ln.Addr().String(), pinger.BindConfig{})
+	for _, network := range []string{"tcp", "udp"} {
+		conn, err := r.Dial(context.Background(), network, "ignored:53")
+		if err != nil {
+			t.Fatalf("Dial(%q): %v", network, err)
 		}
-		return
+		_, isTCP := conn.RemoteAddr().(*net.TCPAddr)
+		conn.Close()
+		if isTCP != (network == "tcp") {
+			t.Errorf("Dial(%q) returned remote addr type %T", network, conn.RemoteAddr())
+		}
 	}
-	t.Skip("no addressed non-loopback interface")
+}
+
+func TestNewCustomResolverFallsBackFromTruncatedUDPToTCPWithBind(t *testing.T) {
+	// Bind a UDP and TCP listener on the same loopback port so net.Resolver can
+	// retry over TCP after receiving a truncated UDP answer.
+	var udpConn net.PacketConn
+	var tcpLn net.Listener
+	for range 10 {
+		u, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := net.Listen("tcp4", u.LocalAddr().String())
+		if err == nil {
+			udpConn, tcpLn = u, l
+			break
+		}
+		_ = u.Close()
+	}
+	if udpConn == nil || tcpLn == nil {
+		t.Fatal("could not bind matching loopback UDP and TCP ports")
+	}
+	defer udpConn.Close()
+	defer tcpLn.Close()
+
+	// dnsQuestionEnd returns the offset immediately after the first DNS question.
+	dnsQuestionEnd := func(msg []byte) (int, bool) {
+		i := 12
+		for i < len(msg) {
+			l := int(msg[i])
+			i++
+			if l == 0 {
+				if i+4 <= len(msg) {
+					return i + 4, true
+				}
+				return 0, false
+			}
+			i += l
+		}
+		return 0, false
+	}
+
+	var udpHits, tcpHits atomic.Int32
+	udpDone := make(chan struct{})
+	go func() {
+		defer close(udpDone)
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := udpConn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			qEnd, ok := dnsQuestionEnd(buf[:n])
+			if !ok {
+				continue
+			}
+			udpHits.Add(1)
+			// Reply with QR=1, TC=1 (truncated), RD=1, RA=1 and only the question section.
+			resp := append([]byte(nil), buf[:qEnd]...)
+			resp[2] = 0x83
+			resp[3] = 0x80
+			resp[6], resp[7], resp[8], resp[9], resp[10], resp[11] = 0, 0, 0, 0, 0, 0
+			_, _ = udpConn.WriteTo(resp, addr)
+		}
+	}()
+
+	tcpDone := make(chan struct{})
+	go func() {
+		defer close(tcpDone)
+		for {
+			c, err := tcpLn.Accept()
+			if err != nil {
+				return
+			}
+			func() {
+				defer c.Close()
+				var lenBuf [2]byte
+				if _, err := io.ReadFull(c, lenBuf[:]); err != nil {
+					return
+				}
+				qLen := int(lenBuf[0])<<8 | int(lenBuf[1])
+				q := make([]byte, qLen)
+				if _, err := io.ReadFull(c, q); err != nil {
+					return
+				}
+				qEnd, ok := dnsQuestionEnd(q)
+				if !ok {
+					return
+				}
+				tcpHits.Add(1)
+				// Build a minimal A-record answer for 192.0.2.42 using a pointer (0xc00c) to the question name.
+				resp := make([]byte, 0, qEnd+16)
+				resp = append(resp, q[:qEnd]...)
+				resp[2] = 0x81 // QR=1, RD=1
+				resp[3] = 0x80 // RA=1, NOERROR
+				resp[6] = 0x00
+				resp[7] = 0x01 // ANCOUNT=1
+				resp[8], resp[9], resp[10], resp[11] = 0, 0, 0, 0
+				resp = append(resp,
+					0xc0, 0x0c, // NAME pointer to offset 12
+					0x00, 0x01, // TYPE A
+					0x00, 0x01, // CLASS IN
+					0x00, 0x00, 0x00, 0x3c, // TTL 60
+					0x00, 0x04, // RDLENGTH 4
+					192, 0, 2, 42, // RDATA
+				)
+				var outLen [2]byte
+				outLen[0] = byte(len(resp) >> 8)
+				outLen[1] = byte(len(resp))
+				_, _ = c.Write(outLen[:])
+				_, _ = c.Write(resp)
+			}()
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// Loopback defaults to 127.0.0.1 anyway, so record the bind each
+	// transport is dialed with instead of inferring it from the peer address.
+	wantBind := pinger.BindConfig{Source: "127.0.0.1"}
+	var mu sync.Mutex
+	dialBinds := map[string][]pinger.BindConfig{}
+	origDialer := newResolverDialer
+	newResolverDialer = func(network string, timeout time.Duration, bc pinger.BindConfig) *net.Dialer {
+		mu.Lock()
+		dialBinds[network] = append(dialBinds[network], bc)
+		mu.Unlock()
+		return origDialer(network, timeout, bc)
+	}
+	t.Cleanup(func() { newResolverDialer = origDialer })
+	r := newCustomResolver(udpConn.LocalAddr().String(), wantBind)
+	ips, err := r.LookupIP(ctx, "ip4", "example.test")
+	_ = udpConn.Close()
+	_ = tcpLn.Close()
+	<-udpDone
+	<-tcpDone
+	if err != nil {
+		t.Fatalf("LookupIP with truncated UDP fallback: %v", err)
+	}
+	if len(ips) != 1 || ips[0].String() != "192.0.2.42" {
+		t.Fatalf("LookupIP = %v, want [192.0.2.42]", ips)
+	}
+	if udpHits.Load() == 0 || tcpHits.Load() == 0 {
+		t.Fatalf("expected both UDP and TCP queries, got udp=%d tcp=%d", udpHits.Load(), tcpHits.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, nw := range []string{"udp", "tcp"} {
+		if len(dialBinds[nw]) == 0 {
+			t.Errorf("no %s dial recorded", nw)
+		}
+		for _, got := range dialBinds[nw] {
+			if got != wantBind {
+				t.Errorf("%s dial bind = %+v, want %+v", nw, got, wantBind)
+			}
+		}
+	}
+}
+
+// -I on a dual-stack interface binds the interface, not one address: both
+// families stay usable and the OS picks the source per destination.
+func TestDetermineSourceIPsAutomaticInterfaceDoesNotPinFamily(t *testing.T) {
+	// Arrange
+	orig := getInterfaceIPFn
+	t.Cleanup(func() { getInterfaceIPFn = orig })
+	getInterfaceIPFn = func(name string, v6 bool) (string, error) {
+		if name != "eth9" {
+			return "", fmt.Errorf("no such interface %s", name)
+		}
+		if v6 {
+			return "2001:db8::10", nil
+		}
+		return "192.0.2.10", nil
+	}
+
+	// Act
+	bind, got4, got6, err := determineSourceIPs(config{ifaceName: "eth9"}, nil)
+
+	// Assert
+	if err != nil || bind != "" || got4 != "192.0.2.10" || got6 != "2001:db8::10" {
+		t.Fatalf("determineSourceIPs = bind %q, v4 %q, v6 %q, err %v; want no bind and both families", bind, got4, got6, err)
+	}
 }
 
 // TestNewCustomResolver_DialHonoursBindConfig is the behavioral proof that

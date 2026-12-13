@@ -308,6 +308,48 @@ func TestCompareTargetEventsNewestFirst(t *testing.T) {
 	}
 }
 
+func TestCompareTargetEventsNewestFirstUsesLastOccurrence(t *testing.T) {
+	at := time.Unix(100, 0)
+	ongoing := TargetEvent{Event: stats.Event{At: at, LastAt: at.Add(time.Minute), Sequence: 1}}
+	recentSingle := TargetEvent{Event: stats.Event{At: at.Add(10 * time.Second), Sequence: 2}}
+
+	if got := compareTargetEventsNewestFirst(ongoing, recentSingle); got >= 0 {
+		t.Errorf("coalesced event with recent LastAt compared = %d, want it first", got)
+	}
+	if got := compareTargetEventsNewestFirst(recentSingle, ongoing); got <= 0 {
+		t.Errorf("single event compared = %d, want it after the ongoing one", got)
+	}
+}
+
+func TestBulkEventsLimitOneReturnsLatestCoalescedEvent(t *testing.T) {
+	src := NewSource()
+	p, a := providerWithTarget("a.example")
+	a.ConfigureHealth(stats.DefaultHealthPolicy())
+	b := stats.NewTargetStats("b.example")
+	p.targets = append(p.targets, b)
+	a.RecordEvent("ping", "Request timeout")
+	time.Sleep(2 * time.Millisecond)
+	b.RecordEvent("route", "Route changed")
+	time.Sleep(2 * time.Millisecond)
+	a.RecordEvent("ping", "Request timeout") // coalesces into a's earlier event with newer LastAt
+	src.Set(p)
+	srv := newTestServer(t, src, defaultTestConfig())
+
+	resp := get(t, srv.URL+"/api/v1/events?limit=1")
+	body := decode[BulkEventsResponse](t, resp)
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(body.Events) != 1 {
+		t.Fatalf("events = %+v, want 1", body.Events)
+	}
+	got := body.Events[0]
+	if got.Host != "a.example" || got.Message != "Request timeout" || got.Count != 2 {
+		t.Fatalf("limit=1 returned %+v, want coalesced a.example timeout (count 2)", got)
+	}
+}
+
 func TestBulkEventsMergesTargetsNewestFirstWithHosts(t *testing.T) {
 	src := NewSource()
 	p, a := providerWithTarget("a.example") // SetIP records a "dns" event on a
@@ -383,5 +425,34 @@ func TestHistoryIncludesActualSampleTimesAndNullLoss(t *testing.T) {
 	}
 	if body.Samples[0].At.Before(before) || body.CapturedAt.Before(body.Samples[1].At) {
 		t.Fatal("history timestamps were synthesized incorrectly")
+	}
+}
+
+// The history depth is part of the API contract: a change to
+// stats.HistoryCapacity must not silently move the ?n= cap.
+func TestHistoryAPICapRemains3000(t *testing.T) {
+	if maxHistoryPoints != 3000 {
+		t.Fatalf("maxHistoryPoints = %d, want 3000 (API contract)", maxHistoryPoints)
+	}
+}
+
+func TestHistoryAPIAcceptsCapAndRejectsAboveIt(t *testing.T) {
+	src := NewSource()
+	p, ts := providerWithTarget("a.example")
+	ts.OnSuccess(time.Millisecond, 64)
+	src.Set(p)
+	base := newTestServer(t, src, defaultTestConfig()).URL
+	paths := map[string]string{
+		"per-target": fmt.Sprintf("%s/api/v1/targets/%d/history", base, ts.ID()),
+		"bulk":       base + "/api/v1/history",
+	}
+	for name, path := range paths {
+		for n, want := range map[int]int{3000: http.StatusOK, 3001: http.StatusBadRequest} {
+			resp := get(t, fmt.Sprintf("%s?n=%d", path, n))
+			resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("%s n=%d: status = %d, want %d", name, n, resp.StatusCode, want)
+			}
+		}
 	}
 }

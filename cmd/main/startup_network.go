@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/pinger"
@@ -31,8 +32,13 @@ func resolveNetwork(cfg config) string {
 
 // classifySourceIP returns the bind address and the matching display hint.
 func classifySourceIP(bindIP string) (bind, v4, v6 string) {
-	if ip, err := netip.ParseAddr(bindIP); err == nil && ip.Unmap().Is6() {
-		return bindIP, "", bindIP
+	if ip, err := netip.ParseAddr(bindIP); err == nil {
+		ip = ip.Unmap()
+		norm := ip.String()
+		if ip.Is6() {
+			return norm, "", norm
+		}
+		return norm, norm, ""
 	}
 	return bindIP, bindIP, ""
 }
@@ -55,7 +61,7 @@ func determineSourceIPs(cfg config, hosts []targetSpec) (bindIP, displayIPv4, di
 			// Bind the interface, leaving source/family selection to the OS
 			// for each destination rather than pinning every target to IPv4.
 			if len(hosts) > 0 {
-				detected4, detected6 := detectInterfaceSourceIPs(hosts, cfg.ifaceName)
+				detected4, detected6 := detectInterfaceSourceIPs(hosts, cfg.ifaceName, newDetectResolver(cfg))
 				if detected4 != "" {
 					v4 = detected4
 				}
@@ -73,7 +79,7 @@ func determineSourceIPs(cfg config, hosts []targetSpec) (bindIP, displayIPv4, di
 		return bind, v4, v6, nil
 	}
 
-	displaySourceIPv4, displaySourceIPv6 := detectAutoSourceIPs(hosts)
+	displaySourceIPv4, displaySourceIPv6 := detectAutoSourceIPs(hosts, newDetectResolver(cfg), !cfg.ipv6Only, !cfg.ipv4Only)
 	return "", displaySourceIPv4, displaySourceIPv6, nil
 }
 
@@ -83,6 +89,10 @@ func determineSourceIPs(cfg config, hosts []targetSpec) (bindIP, displayIPv4, di
 // the ICMP probes and the port/HTTP checks; it only takes effect once
 // dnsServer picks a specific server to dial — the net.DefaultResolver
 // fallback can't be steered this way, so bind is a no-op in that case.
+// newResolverDialer is a seam over pinger.NewBoundDialer so tests can observe
+// the bind each DNS transport is dialed with.
+var newResolverDialer = pinger.NewBoundDialer
+
 func newCustomResolver(dnsServer string, bind pinger.BindConfig) *net.Resolver {
 	if dnsServer == "" {
 		return net.DefaultResolver
@@ -93,11 +103,16 @@ func newCustomResolver(dnsServer string, bind pinger.BindConfig) *net.Resolver {
 		port = "53"
 	}
 	dnsAddress := net.JoinHostPort(host, port)
-	dialer := pinger.NewBoundDialer("udp", 2*time.Second, bind)
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "udp", dnsAddress)
+			// Go retries over TCP when a UDP answer is truncated, so the
+			// requested network must be honored rather than forced to UDP.
+			nw := "udp"
+			if strings.HasPrefix(network, "tcp") {
+				nw = "tcp"
+			}
+			return newResolverDialer(nw, 2*time.Second, bind).DialContext(ctx, nw, dnsAddress)
 		},
 	}
 }

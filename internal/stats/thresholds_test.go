@@ -66,6 +66,7 @@ func TestThresholds_Levels(t *testing.T) {
 		{"port closed", PortStatusLevel("Closed"), LevelCrit},
 		{"port filtered", PortStatusLevel("Filtered"), LevelWarn},
 		{"port open|filtered", PortStatusLevel("Open|Filtered"), LevelWarn},
+		{"port error", PortStatusLevel("Error"), LevelCrit},
 		{"port checking", PortStatusLevel("Checking..."), LevelPending},
 		{"http up", HTTPStatusLevel("Up"), LevelOK},
 		{"http down", HTTPStatusLevel("Down"), LevelCrit},

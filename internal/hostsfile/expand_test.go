@@ -2,9 +2,13 @@ package hostsfile
 
 import (
 	"fmt"
+	"math"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExpandHostPattern(t *testing.T) {
@@ -165,5 +169,53 @@ func TestExpandHostEntries_ErrorsUseUnexpandedIndex(t *testing.T) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// Brace bounds near math.MaxInt must not overflow or hang: huge ranges must
+// be rejected with an error, while 1- and 2-element ranges at the top of int
+// must expand to their exact hostnames.
+func TestExpandHostPattern_BraceBoundsNearMaxIntAreRejected(t *testing.T) {
+	maxInt := strconv.Itoa(math.MaxInt)
+	maxIntMinus1 := strconv.Itoa(math.MaxInt - 1)
+	tests := []struct {
+		pattern string
+		want    []string
+		wantErr bool
+	}{
+		{pattern: "h{0.." + maxInt + "}", wantErr: true},
+		{pattern: "h{" + maxInt + ".." + maxInt + "}", want: []string{"h" + maxInt}},
+		{pattern: "h{" + maxIntMinus1 + ".." + maxInt + "}", want: []string{"h" + maxIntMinus1, "h" + maxInt}},
+	}
+	type result struct {
+		hosts []string
+		err   error
+	}
+	for _, tt := range tests {
+		done := make(chan result, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					done <- result{err: fmt.Errorf("panic: %v", r)}
+				}
+			}()
+			hosts, err := expandHostPattern(tt.pattern)
+			done <- result{hosts: hosts, err: err}
+		}()
+		select {
+		case res := <-done:
+			if res.err != nil && strings.HasPrefix(res.err.Error(), "panic") {
+				t.Fatalf("%s: %v", tt.pattern, res.err)
+			}
+			if (res.err != nil) != tt.wantErr {
+				t.Errorf("%s: err = %v, wantErr %v", tt.pattern, res.err, tt.wantErr)
+				continue
+			}
+			if !tt.wantErr && !slices.Equal(res.hosts, tt.want) {
+				t.Errorf("%s: got %v, want %v", tt.pattern, res.hosts, tt.want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: expansion did not finish", tt.pattern)
+		}
 	}
 }

@@ -40,7 +40,7 @@
 
 一覧からは全体と保持している削除対象・HTTP 結果、詳細からは選択対象だけを保存します。保存中も測定は継続し、既存ファイルは上書きしません。
 
-JSON レポートには、セッションおよび集計の開始時刻、取得区間、対象 ID、Ping の統計期間、有効な設定、宛先 IP の変化履歴、Ping・経路・MTR・ポート結果、保持している対象別イベントが含まれます（`schema_version: 1`、末尾 `_ms` の項目はミリ秒）。削除済みターゲットは最新 128 件、対象別イベントは各 128 件、宛先 IP 履歴は各 64 件まで保持され、上限を超えた件数も記録されます。
+JSON レポートには、セッションおよび集計の開始時刻、取得区間、対象 ID、Ping の統計期間、有効な設定、宛先 IP の変化履歴、Ping・経路・MTR・ポート結果、保持している対象別イベントが含まれます（`schema_version: 1`、末尾 `_ms` の項目はミリ秒）。`statistics` には既存の JSON ターゲットサマリーをそのまま使い、`loss_rate_pct` は TUI と同じく `lost / (received + lost)` で算出します（終了時集計とは異なり、応答待ちやキャンセル済みプローブは含めず、キャンセル数は別項目として記録します。CSV の `loss_pct` も同じ定義です）。削除済みターゲットは最新 128 件、対象別イベントは各 128 件、宛先 IP 履歴は各 64 件まで保持され、上限を超えた件数も記録されます。
 
 CSV は表計算ソフト向けの、1 ターゲット 1 行の表です。稼働中のターゲットのあとに、削除済みのターゲットが `removed_at` 付きで続きます。列は `captured_at`・`target_id`・`host`・`ip`・`source_ip`・`group`・`removed_at`・`measurement_state`・`health_status`・`health_reason`・`sent`・`received`・`lost`・`loss_pct`・`recent_loss_pct`・`duplicates`・`late_replies`・`last_rtt_ms`・`min_rtt_ms`・`avg_rtt_ms`・`max_rtt_ms`・`jitter_ms`・`last_ttl`・`last_error`・`last_loss_at`・`last_reply_at`・`started_at`・`statistics_since`・`asn`・`org`・`ptr`・`route_changes`・`path_mtu`・`pmtu_payload`・`pmtu_status`・`pmtu_source` です。応答がまだないターゲットの RTT と TTL は空欄です。ポート・HTTP・ホップ・イベントは JSON にだけ含まれます。日本語の名前が文字化けしないよう BOM 付きの UTF-8 で書き出し、`=`・`+`・`-`・`@`・タブ・復帰文字で始まる文字列には数式として扱われないよう先頭に `'` を付けます。
 

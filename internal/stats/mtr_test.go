@@ -424,11 +424,11 @@ func TestMTRStats_PTRFollowsTheResponder(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(1)
 	m.SetIP(1, "10.0.0.1", HopAnnotation{})
-	m.SetPTR(1, "10.0.0.2", "other.example") // not this hop's responder
+	m.AnnotateIP("10.0.0.2", "", "", "", "other.example") // not this hop's responder
 	if got := m.View()[0].PTR; got != "" {
 		t.Fatalf("PTR for another IP was recorded: %q", got)
 	}
-	m.SetPTR(1, "10.0.0.1", "gw.example")
+	m.AnnotateIP("10.0.0.1", "", "", "", "gw.example")
 	if got := m.View()[0].PTR; got != "gw.example" {
 		t.Fatalf("PTR = %q, want gw.example", got)
 	}
@@ -462,7 +462,7 @@ func TestMTRStats_IPChangeClearsStaleAnnotations(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(1)
 	m.SetIP(1, "10.0.0.1", HopAnnotation{ASN: "AS1", Country: "JP", Org: "org-1"})
-	m.SetPTR(1, "10.0.0.1", "gw1.example")
+	m.AnnotateIP("10.0.0.1", "", "", "", "gw1.example")
 
 	// Act
 	m.RecordReply(1, "10.0.0.9", HopAnnotation{}, time.Millisecond)

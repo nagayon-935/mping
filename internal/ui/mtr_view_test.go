@@ -307,7 +307,7 @@ func TestRenderMTRTable_LongLatenciesAndHostWidth(t *testing.T) {
 	target := buildMTRTarget("router.example", "FE80::1%en0", []stats.HopView{
 		{TTL: 1, IP: ip, Sent: 2, Recv: 2, AvgRTT: latency},
 	})
-	target.MTR().SetPTR(1, ip, "router.example")
+	target.MTR().AnnotateIP(ip, "", "", "", "router.example")
 
 	for _, tt := range []struct {
 		name      string
@@ -345,7 +345,7 @@ func TestRenderMTRTable_NumericWidthsStayPutAsHopNameChanges(t *testing.T) {
 	})
 	for _, width := range []int{85, 220} {
 		render := func(ptr string) (string, string) {
-			target.MTR().SetPTR(1, ip, ptr)
+			target.MTR().AnnotateIP(ip, "", "", "", ptr)
 			out := renderMTRTable([]*stats.TargetStats{target}, width, sourceIPs{})
 			assertBoxTableWidth(t, out, width)
 			return strings.Split(out, "\n")[2], out

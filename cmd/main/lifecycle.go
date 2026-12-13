@@ -29,6 +29,8 @@ type startupParams struct {
 	cliCfg   config
 	cliHosts []string
 	groups   []ui.TargetGroup
+	// watched is the hosts file's state as the initial load read it.
+	watched *watchBaseline
 }
 
 // parseAndLoadHosts parses CLI args, merges the YAML hosts file (if any),
@@ -53,6 +55,12 @@ func parseAndLoadHosts(args []string, out, errOut io.Writer) (p startupParams, e
 	cliCfg := cfg
 	cliHosts := append([]string(nil), cliHostsRaw...)
 
+	// Recorded before the file is read: an edit made from here until the
+	// watcher is up is then reloaded rather than lost.
+	watched := &watchBaseline{}
+	if cfg.hostsFile != "" {
+		watched.record(hostsfile.WatchPaths(cfg.hostsFile))
+	}
 	var groups []ui.TargetGroup
 	hosts, groups, cfg, err := mergeHosts(cfg, fs, cliHostsRaw)
 	if err != nil {
@@ -65,12 +73,16 @@ func parseAndLoadHosts(args []string, out, errOut io.Writer) (p startupParams, e
 		fmt.Fprintf(errOut, "%s: %v\n", prefix, err)
 		return startupParams{}, 1, false
 	}
-	hosts, groups = expandTargets(hosts, groups, cfg)
+	hosts, groups, err = expandTargets(hosts, groups, cfg)
+	if err != nil {
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return startupParams{}, 1, false
+	}
 	if len(hosts) == 0 {
 		fmt.Fprint(errOut, usage)
 		return startupParams{}, 1, false
 	}
-	return startupParams{cfg: cfg, hosts: hosts, fs: fs, cliCfg: cliCfg, cliHosts: cliHosts, groups: groups}, 0, true
+	return startupParams{cfg: cfg, hosts: hosts, fs: fs, cliCfg: cliCfg, cliHosts: cliHosts, groups: groups, watched: watched}, 0, true
 }
 
 // runEnv holds the network family, source and display addresses, and parsed
@@ -153,17 +165,23 @@ func checkerBindConfig(cfg config, bindIP string) pinger.BindConfig {
 // live, so it resolves bindIP itself instead of receiving it as a parameter.
 // An unknown -I interface never gets this far: validateBinding, reached
 // through mergeHosts' validateMergedHosts, rejects it before expandTargets
-// runs. What is left to fail here is an interface that exists but has no
-// usable address, and that error is surfaced authoritatively by
-// determineSourceIPs in prepareRunEnv (or at the top of a reload iteration)
-// before any pinger starts — duplicating it here would add a second, redundant
-// error path, so --resolve-all's DNS lookups simply fall back to unbound.
-func resolverBindConfig(cfg config, specs []targetSpec) pinger.BindConfig {
-	bindIP, _, _, err := determineSourceIPs(cfg, specs)
+// runs. What can still fail is an interface that exists but has no usable
+// address. When -I or -S was given that error is returned, because an
+// unbound lookup would leave through a different interface than the one the
+// user asked for; with neither flag there is nothing to bind and the lookups
+// stay unbound.
+func resolverBindConfig(cfg config) (pinger.BindConfig, error) {
+	// No hosts: the bind address never depends on them, and detecting
+	// display hints would resolve every name once more before
+	// --resolve-all does.
+	bindIP, _, _, err := determineSourceIPs(cfg, nil)
 	if err != nil {
-		return pinger.BindConfig{}
+		if cfg.ifaceName != "" || cfg.sourceAddr != "" {
+			return pinger.BindConfig{}, fmt.Errorf("bind --resolve-all DNS lookups: %w", err)
+		}
+		return pinger.BindConfig{}, nil
 	}
-	return checkerBindConfig(cfg, bindIP)
+	return checkerBindConfig(cfg, bindIP), nil
 }
 
 // buildPingerOptions constructs the pinger.Options for one loop iteration,
@@ -195,7 +213,7 @@ func buildPingerOptions(cfg config, bind pinger.BindConfig, resNetwork string, c
 // watcher is restarted with backoff (see superviseWatcher). When hostsFile
 // isn't set, it returns a no-op cancel and a pre-closed done channel so
 // callers can treat both cases uniformly.
-func startWatcher(hostsFile string, onFileChange func(), logCh chan<- string) (cancel func(), done chan struct{}) {
+func startWatcher(hostsFile string, watched *watchBaseline, onFileChange func(), logCh chan<- string) (cancel func(), done chan struct{}) {
 	if hostsFile == "" {
 		done = make(chan struct{})
 		close(done)
@@ -206,7 +224,7 @@ func startWatcher(hostsFile string, onFileChange func(), logCh chan<- string) (c
 	go func() {
 		defer close(innerDone)
 		paths := func() []string { return hostsfile.WatchPaths(hostsFile) }
-		superviseWatcher(watchCtx, paths, onFileChange, logCh)
+		superviseWatcher(watchCtx, paths, watched, onFileChange, logCh)
 	}()
 	return cancelFn, innerDone
 }

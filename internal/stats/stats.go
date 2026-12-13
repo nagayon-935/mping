@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	historySize   = 3000 // Ping samples: about 5 minutes at the minimum ping interval (100ms).
-	jitterDivisor = 16   // RFC 1889 §A.8 smoothing factor: J = J + (|D| - J) / 16
+	// HistoryCapacity is the depth of each target's RTT ring: about 5 minutes
+	// of ping samples at the minimum ping interval (100ms).
+	HistoryCapacity = 3000
+	jitterDivisor   = 16 // RFC 1889 §A.8 smoothing factor: J = J + (|D| - J) / 16
 )
 
 // targetIDs allocates TargetStats.ID() values.
@@ -161,6 +163,40 @@ func (t *TargetStats) SetASNInfo(number, country, org string) {
 	}
 }
 
+// SetASNInfoForIP is SetASNInfo for a lookup of ip. It is dropped, and
+// reports false, when t has moved to another address since.
+func (t *TargetStats) SetASNInfoForIP(ip, number, country, org string) bool {
+	t.mu.Lock()
+	if t.ip != "" && t.ip != ip {
+		t.mu.Unlock()
+		return false
+	}
+	changed := t.asn != number || t.country != country || t.org != org
+	t.asn, t.country, t.org = number, country, org
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+	return true
+}
+
+// SetPTRForIP is SetPTR for a lookup of ip. It is dropped, and reports
+// false, when t has moved to another address since.
+func (t *TargetStats) SetPTRForIP(ip, name string) bool {
+	t.mu.Lock()
+	if t.ip != "" && t.ip != ip {
+		t.mu.Unlock()
+		return false
+	}
+	changed := t.ptr != name
+	t.ptr = name
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+	return true
+}
+
 // SetPTR records the resolved PTR (reverse DNS) hostname for t's IP.
 func (t *TargetStats) SetPTR(name string) {
 	t.mu.Lock()
@@ -203,6 +239,26 @@ func (t *TargetStats) SetPathMTU(info PathMTUInfo) {
 	if changed {
 		bumpGeneration()
 	}
+}
+
+// SetPathMTUForIP stores info only when ip is still the target's current IP
+// (or the target has none yet; SetIP then discards a mismatching estimate).
+// A probe that finishes after DNS moved the target must not resurrect the
+// previous address's estimate that SetIP just cleared. It reports whether
+// info was applied.
+func (t *TargetStats) SetPathMTUForIP(ip string, info PathMTUInfo) bool {
+	t.mu.Lock()
+	if t.ip != "" && t.ip != ip {
+		t.mu.Unlock()
+		return false
+	}
+	changed := t.pathMTU != info
+	t.pathMTU = info
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+	return true
 }
 
 // SetPortResults replaces the port check results slice atomically.
@@ -297,6 +353,17 @@ func (t *TargetStats) onFailureLocked(reason string) {
 // Reset starts a new statistics window, invalidating outstanding probes.
 // Target identity, address metadata, port results and health policy are retained.
 func (t *TargetStats) Reset() {
+	t.reset(false)
+}
+
+// ResetKeepingRoute is Reset for a stopped session: ping and per-hop counters
+// are cleared but the last discovered route (hop addresses and annotations)
+// stays visible, since nothing is running to rediscover it.
+func (t *TargetStats) ResetKeepingRoute() {
+	t.reset(true)
+}
+
+func (t *TargetStats) reset(keepRoute bool) {
 	defer bumpGeneration()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -325,7 +392,11 @@ func (t *TargetStats) Reset() {
 	t.health = targetHealth{policy: policy, configured: configured}
 	t.jitter = 0
 	if t.mtrStats != nil {
-		t.mtrStats.Reset()
+		if keepRoute {
+			t.mtrStats.ResetCounters()
+		} else {
+			t.mtrStats.Reset()
+		}
 	}
 }
 
@@ -382,6 +453,13 @@ func (t *TargetStats) CurrentIP() string {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.ip
+}
+
+// PortResults returns a copy of the live port check result slice.
+func (t *TargetStats) PortResults() []*PortCheckResult {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return append([]*PortCheckResult(nil), t.portResults...)
 }
 
 // PortCount returns the number of port check results without copying them.

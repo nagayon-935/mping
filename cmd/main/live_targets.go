@@ -45,6 +45,8 @@ func (s *supervisor) publishTargets() {
 		config:           s.cfg.config,
 		measurementState: s.currentMeasurementState(),
 	})
+	// After the Store: a reader that saw the old version then rebuilds.
+	s.targetPub.Add(1)
 }
 
 // currentMeasurementState runs on the command loop. A completed target does
@@ -154,7 +156,10 @@ func (s *supervisor) addHost(host string) error {
 				return fmt.Errorf("host %q is already in the list", host)
 			}
 		}
-		specs, _ := expandTargets([]targetSpec{{Host: host}}, nil, s.cfg.config)
+		specs, _, err := expandTargets([]targetSpec{{Host: host}}, nil, s.cfg.config)
+		if err != nil {
+			return err
+		}
 		added := make([]*stats.TargetStats, len(specs))
 		for i, spec := range specs {
 			added[i] = s.newLiveTarget(spec)

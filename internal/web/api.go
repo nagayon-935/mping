@@ -15,7 +15,7 @@ import (
 
 // maxHistoryPoints caps ?n= on the history endpoint; it matches the depth of
 // the RTT ring each target keeps.
-const maxHistoryPoints = 3000
+const maxHistoryPoints = stats.HistoryCapacity
 
 const defaultHistoryPoints = 300
 
@@ -81,7 +81,7 @@ func handleSnapshot(cache *snapshotCache) http.HandlerFunc {
 		case err != nil:
 			writeError(w, http.StatusInternalServerError, "failed to encode snapshot")
 		default:
-			tag := fmt.Sprintf(`"%d.%d"`, key.gen, key.version)
+			tag := fmt.Sprintf(`"%d.%d.%d"`, key.gen, key.version, key.publish)
 			w.Header().Set("ETag", tag)
 			if r.Header.Get("If-None-Match") == tag {
 				w.WriteHeader(http.StatusNotModified)
@@ -205,10 +205,19 @@ func handleBulkEvents(src *Source) http.HandlerFunc {
 }
 
 func compareTargetEventsNewestFirst(a, b TargetEvent) int {
-	if order := b.At.Compare(a.At); order != 0 {
+	if order := eventRecency(b).Compare(eventRecency(a)); order != 0 {
 		return order
 	}
 	return cmp.Compare(b.Sequence, a.Sequence)
+}
+
+// eventRecency is when the event last occurred: coalesced repeats only
+// advance LastAt, so ordering by At would drop ongoing failures.
+func eventRecency(e TargetEvent) time.Time {
+	if e.LastAt.IsZero() {
+		return e.At
+	}
+	return e.LastAt
 }
 
 func handleEvents(src *Source) http.HandlerFunc {

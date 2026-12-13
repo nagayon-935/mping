@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"syscall"
 	"time"
@@ -94,10 +95,11 @@ func (p *Pinger) discoverIPv4MaxPayload(ctx context.Context, dstAddr *net.IPAddr
 	}
 	defer release()
 	ok, hop, err := canSendPayloadFn(ctx, p, dstAddr, low, id)
-	if err != nil {
-		return 0, hop, err
+	// Cancellation closes the socket; report it rather than the read error.
+	if cerr := ctx.Err(); cerr != nil {
+		return 0, hop, cerr
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return 0, hop, err
 	}
 	if !ok {
@@ -116,10 +118,10 @@ func (p *Pinger) discoverIPv4MaxPayload(ctx context.Context, dstAddr *net.IPAddr
 		}
 		mid := (low + high + 1) / 2
 		ok, hopIP, err := canSendPayloadFn(ctx, p, dstAddr, mid, id)
-		if err != nil {
-			return 0, "", err
+		if cerr := ctx.Err(); cerr != nil {
+			return 0, "", cerr
 		}
-		if err := ctx.Err(); err != nil {
+		if err != nil {
 			return 0, "", err
 		}
 		if ok {
@@ -163,7 +165,7 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		Code: 0,
 		Body: &icmp.Echo{
 			ID:   id,
-			Seq:  0,
+			Seq:  pmtuProbeSeq(payloadLen),
 			Data: payload,
 		},
 	}
@@ -177,7 +179,9 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		return false, "", err
 	}
 	defer func() { _ = c.Close() }()
-	bindToInterfaceFn(c, p.Interface, false)
+	if err := bindToInterfaceFn(c, p.Interface, false); err != nil {
+		return false, "", err
+	}
 	defer closeOnCancel(ctx, func() { _ = c.Close() })()
 
 	rc, err := newRawConnFn(c)
@@ -212,7 +216,7 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		return false, "", err
 	}
 
-	return waitIPv4PMTUReply(rc, id)
+	return waitIPv4PMTUReply(rc, unmappedAddr(dstAddr), id, payloadLen)
 }
 
 // openIPv4PMTUSocket selects the source and opens a socket for header-included
@@ -233,8 +237,14 @@ func (p *Pinger) openIPv4PMTUSocket() (net.PacketConn, string, error) {
 }
 
 // waitIPv4PMTUReply accepts a matching echo or fragmentation-needed response.
-// All read errors remain equivalent to no reply.
-func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
+// Every probe of one discovery shares its ID, so each carries its payload
+// size as Seq (sizes never repeat within a discovery): a late echo or
+// Fragmentation Needed for an earlier probe must not count for this one.
+// An echo must also carry this probe's payload size and come from dst (the
+// socket is unconnected: another program's ping can match). A read timeout is no reply;
+// any other read or deadline failure is returned, not mistaken for a path
+// that drops the size.
+func waitIPv4PMTUReply(rc pmtuRawConn, dst netip.Addr, id, payloadLen int) (bool, string, error) {
 	deadline := time.Now().Add(pmtuProbeTimeout)
 	// The receive buffer must be large enough to hold a full ICMP Echo Reply
 	// for any probe size we send. Using probeBufferSize (1500) would cause
@@ -242,12 +252,15 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
 	// and producing false-positive OK results.
 	buf := make([]byte, receiverBufferSize)
 	for time.Now().Before(deadline) {
-		_ = rc.SetReadDeadline(deadline)
+		if err := rc.SetReadDeadline(deadline); err != nil {
+			return false, "", fmt.Errorf("PMTU read deadline: %w", err)
+		}
 		hdr, pld, _, err := rc.ReadFrom(buf)
 		if err != nil {
-			// A read timeout or any other read error (e.g. socket closed) is
-			// treated as no reply.
-			return false, "", nil
+			if isTimeout(err) {
+				return false, "", nil
+			}
+			return false, "", fmt.Errorf("PMTU read: %w", err)
 		}
 		parsed, err := icmp.ParseMessage(protoICMP, pld)
 		if err != nil {
@@ -256,14 +269,14 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id int) (bool, string, error) {
 		switch parsed.Type {
 		case ipv4.ICMPTypeEchoReply:
 			if echo, ok := parsed.Body.(*icmp.Echo); ok {
-				if echo.ID == id && echo.Seq == 0 {
+				if echo.ID == id && echo.Seq == pmtuProbeSeq(payloadLen) && len(echo.Data) == payloadLen && replyFromProbedHost(headerSrc(hdr), dst) {
 					return true, "", nil
 				}
 			}
 		case ipv4.ICMPTypeDestinationUnreachable:
 			if parsed.Code == 4 { // Fragmentation Needed
 				replyID, seq, ok := extractEchoIDSeq(parsed)
-				if ok && replyID == id && seq == 0 {
+				if ok && replyID == id && seq == pmtuProbeSeq(payloadLen) {
 					var srcIP string
 					if hdr != nil && hdr.Src != nil {
 						srcIP = hdr.Src.String()
@@ -283,4 +296,17 @@ func isMTUTooLarge(err error) bool {
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "message too long") || strings.Contains(msg, "EMSGSIZE")
+}
+
+// pmtuProbeSeq is the Seq of the IPv4 PMTU probe with payloadLen bytes.
+func pmtuProbeSeq(payloadLen int) int { return payloadLen & 0xffff }
+
+// headerSrc is hdr's source address, unmapped, or the zero Addr when the
+// header is missing (which replyFromProbedHost does not hold against it).
+func headerSrc(hdr *ipv4.Header) netip.Addr {
+	if hdr == nil {
+		return netip.Addr{}
+	}
+	a, _ := netip.AddrFromSlice(hdr.Src)
+	return a.Unmap()
 }

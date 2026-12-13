@@ -1,6 +1,56 @@
 package stats
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestGetPortViewMatchesFullViewPortFields(t *testing.T) {
+	// Arrange
+	target := NewTargetStats("example.com")
+	target.SetDisplayName("shown")
+	r1 := NewPortCheckResult(443, "tcp")
+	r1.SetResult("Open", 5*time.Millisecond)
+	r2 := NewPortCheckResult(53, "udp")
+	r2.SetResult("Filtered", 2*time.Millisecond)
+	target.SetPortResults([]*PortCheckResult{r1, r2})
+
+	// Act
+	got := target.GetPortView()
+	full := target.GetViewWindow(0)
+
+	// Assert
+	if got.ID != full.ID || got.Host != full.Host {
+		t.Fatalf("ID/Host = %d/%q, want %d/%q", got.ID, got.Host, full.ID, full.Host)
+	}
+	if !reflect.DeepEqual(got.PortResults, full.PortResults) {
+		t.Fatalf("PortResults = %+v, want %+v", got.PortResults, full.PortResults)
+	}
+}
+
+func TestGetPortViewSkipsUnrelatedMonitorData(t *testing.T) {
+	// Arrange
+	target := NewTargetStats("example.com")
+	target.SetIP("1.1.1.1")
+	target.MTR().EnsureLen(2)
+	target.MTR().SetIP(1, "10.0.0.1", HopAnnotation{})
+	target.MTR().SetError("boom")
+	r := NewPortCheckResult(80, "tcp")
+	r.SetResult("Open", time.Millisecond)
+	target.SetPortResults([]*PortCheckResult{r})
+
+	// Act
+	got := target.GetPortView()
+
+	// Assert
+	if got.MTRHops != nil || got.MTRError != "" || got.IPHistory != nil || got.IP != "" {
+		t.Fatalf("unrelated data copied: %+v", got)
+	}
+	if len(got.PortResults) != 1 {
+		t.Fatalf("PortResults = %d, want 1", len(got.PortResults))
+	}
+}
 
 func TestFormatASN(t *testing.T) {
 	tests := []struct {

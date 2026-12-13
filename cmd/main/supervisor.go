@@ -144,6 +144,7 @@ type supervisor struct {
 	routeEngine    *mtr.Engine
 	state          supervisorState
 	targetSnap     atomic.Pointer[targetSnapshot]
+	targetPub      atomic.Uint64 // bumped after each targetSnap publish
 	removed        []report.Target
 	removedDropped int
 
@@ -264,10 +265,16 @@ func (s *supervisor) resetAll() {
 	// Stop route writers before resetting their state. Ping workers keep
 	// their count budget; TargetStats.Reset invalidates their old probes.
 	s.stopRoute()
+	running := s.state == stateRunning
 	for _, t := range s.cfg.targets {
-		t.Reset()
+		if running {
+			t.Reset()
+		} else {
+			// Nothing will rediscover the route, so keep the last one.
+			t.ResetKeepingRoute()
+		}
 	}
-	if s.state != stateRunning {
+	if !running {
 		return
 	}
 	if s.cfg.config.routeEnabled() {

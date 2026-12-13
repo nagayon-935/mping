@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,23 +147,43 @@ func TestRunReceiverV4_KeepsRunningAfterUnparseablePacket(t *testing.T) {
 	stop()
 }
 
-func TestRunReceiver_ExitsOnFatalSocketError(t *testing.T) {
-	tests := []struct {
+// Only a closed socket ends the receiver; any other socket error keeps it
+// running and is recorded as the family's receive error.
+func TestRunReceiver_ExitsOnlyOnAClosedSocket(t *testing.T) {
+	t.Run("closed socket", func(t *testing.T) {
+		p := NewPingerWithOptions(nil, Options{})
+		p.connV4 = &fakePacketConn{readErr: net.ErrClosed}
+		_, done := startReceiver(t, p, p.runReceiverV4)
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("runReceiverV4 did not return on a closed socket")
+		}
+	})
+	for _, tt := range []struct {
 		name string
 		conn *fakePacketConn
+		want string
 	}{
-		{"non-timeout read error", &fakePacketConn{readErr: errors.New("connection refused")}},
-		{"read deadline cannot be set", &fakePacketConn{deadlineErr: errors.New("socket closed")}},
-	}
-	for _, tt := range tests {
+		{"non-timeout read error", &fakePacketConn{readErr: errors.New("connection refused")}, "connection refused"},
+		{"read deadline cannot be set", &fakePacketConn{deadlineErr: errors.New("invalid argument")}, "invalid argument"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := NewPingerWithOptions(nil, Options{})
 			p.connV4 = tt.conn
-			_, done := startReceiver(t, p, p.runReceiverV4)
+			stop, done := startReceiver(t, p, p.runReceiverV4)
+			defer stop()
+			deadline := time.Now().Add(time.Second)
+			for !strings.Contains(p.recvHealthV4.failure(), tt.want) {
+				if time.Now().After(deadline) {
+					t.Fatalf("receive error = %q, want it to contain %q", p.recvHealthV4.failure(), tt.want)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
 			select {
 			case <-done:
-			case <-time.After(time.Second):
-				t.Fatal("runReceiverV4 did not return")
+				t.Fatal("runReceiverV4 returned on a recoverable error")
+			default:
 			}
 		})
 	}
@@ -175,7 +197,7 @@ func TestHandleEchoReply(t *testing.T) {
 		ch := make(chan reply, 1)
 		p.targetChans[id] = ch
 
-		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 5}}, 64)
+		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 5}}, 64, nil)
 
 		select {
 		case reply := <-ch:
@@ -194,7 +216,7 @@ func TestHandleEchoReply(t *testing.T) {
 		ch <- reply{Seq: 1}
 		p.targetChans[id] = ch
 
-		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 2}}, 64)
+		p.handleEchoReply(&icmp.Message{Body: &icmp.Echo{ID: id, Seq: 2}}, 64, nil)
 
 		if got := <-ch; got.Seq != 1 {
 			t.Fatalf("channel head = %+v, want the original queued reply", got)
@@ -212,7 +234,7 @@ func TestHandleEchoReply(t *testing.T) {
 			ch := make(chan reply, 1)
 			p.targetChans[p.baseID&0xffff] = ch
 
-			p.handleEchoReply(msg, 64)
+			p.handleEchoReply(msg, 64, nil)
 
 			if len(ch) != 0 {
 				t.Fatalf("unexpected reply delivered: %+v", <-ch)
@@ -351,33 +373,79 @@ func TestBroadcastTrace_FullChannelDropsNewMessage(t *testing.T) {
 	}
 }
 
-// The receiver retries timeouts only when they contain a net.OpError. Keep
-// that gate while sharing timeout detection with the port checker.
-func TestRunReceiverTimeoutClassification(t *testing.T) {
+// The receiver keeps reading through every error except a closed socket:
+// exiting would turn every target of the family into silent loss.
+func TestRunReceiverRetriesUntilTheSocketIsClosed(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		readErr   error
-		wantReads int
+		name    string
+		readErr error
 	}{
-		{"socket timeout is retried", timeoutOpError(), 2},
-		{"wrapped socket timeout is retried", fmt.Errorf("read: %w", timeoutOpError()), 2},
-		{"bare timeout exits", &net.DNSError{IsTimeout: true}, 1},
-		{"wrapped bare timeout exits", fmt.Errorf("read: %w", &net.DNSError{IsTimeout: true}), 1},
+		{"socket timeout", timeoutOpError()},
+		{"wrapped socket timeout", fmt.Errorf("read: %w", timeoutOpError())},
+		{"transient read error", errors.New("no buffer space available")},
+		{"bare timeout", &net.DNSError{IsTimeout: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := NewPinger(nil)
 			defer p.Stop()
 			reads := 0
-			p.runReceiver(receiverV4Config, func([]byte) (int, int, net.Addr, error) {
+			p.runReceiver(receiverV4Config, &p.recvHealthV4, func([]byte) (int, int, net.Addr, error) {
 				reads++
-				if reads == 1 {
+				if reads < 3 {
 					return 0, 0, nil, tt.readErr
 				}
-				return 0, 0, nil, errors.New("socket closed")
+				return 0, 0, nil, net.ErrClosed
 			}, func(time.Time) error { return nil })
-			if reads != tt.wantReads {
-				t.Fatalf("reads=%d, want %d", reads, tt.wantReads)
+			if reads != 3 {
+				t.Fatalf("reads=%d, want 3 (retry until closed)", reads)
 			}
 		})
+	}
+}
+
+// A failing read deadline is retried as well, and the receive error is
+// recorded until a read succeeds again.
+func TestRunReceiverRecordsAndClearsReceiveErrors(t *testing.T) {
+	p := NewPinger(nil)
+	defer p.Stop()
+	deadlines, reads := 0, 0
+	var during, after string
+	p.runReceiver(receiverV4Config, &p.recvHealthV4, func([]byte) (int, int, net.Addr, error) {
+		reads++
+		switch reads {
+		case 1:
+			during = p.recvHealthV4.failure()
+			return 0, 0, nil, timeoutOpError() // the socket works again
+		case 2:
+			after = p.recvHealthV4.failure()
+		}
+		return 0, 0, nil, net.ErrClosed
+	}, func(time.Time) error {
+		deadlines++
+		if deadlines == 1 {
+			return errors.New("set deadline failed")
+		}
+		return nil
+	})
+	if !strings.Contains(during, "set deadline failed") {
+		t.Fatalf("failure while the deadline failed = %q", during)
+	}
+	if after != "" {
+		t.Fatalf("failure after a working read = %q, want cleared", after)
+	}
+}
+
+// While the family's receiver cannot read, timed-out probes carry the
+// receive error instead of a plain timeout.
+func TestSweepTimeouts_ReportsAFailingReceiver(t *testing.T) {
+	p := NewPinger(nil)
+	p.recvHealthV4.set(errors.New("read: permission denied"))
+	ts := stats.NewTargetStats("192.0.2.1")
+	probe := ts.NewProbe()
+	probe.IncSent()
+	unacked := map[int]pendingProbe{1: {start: time.Now().Add(-time.Hour), stats: probe, dst: netip.MustParseAddr("192.0.2.1")}}
+	p.sweepTimeouts(unacked, newRecentSeqHistory(), time.Second)
+	if got := ts.GetViewWindow(0).LastError; !strings.Contains(got, "permission denied") {
+		t.Fatalf("loss reason = %q, want the receive error", got)
 	}
 }

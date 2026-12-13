@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -80,6 +81,8 @@ func (p *Pinger) sendProbeWithStats(probe stats.Probe, id, seq int, payload []by
 type pendingProbe struct {
 	start time.Time
 	stats stats.Probe
+	// dst is the address the probe was sent to; zero when unknown.
+	dst netip.Addr
 }
 
 // nextExpiry returns the earliest deadline among unacked's entries, and
@@ -145,7 +148,8 @@ func rearmSweepTimer(sweepTimer *time.Timer, unacked map[int]pendingProbe, timeo
 // then returns. This is the same "wait out the stragglers before reporting
 // the final tally" idea as ping.c's almost_done.
 func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id int, interval, timeout time.Duration) {
-	dstAddr := p.resolveTargetContext(ctx, t)
+	// dstAddr stays nil until a lookup succeeds; sending is skipped meanwhile.
+	var dstAddr *net.IPAddr
 
 	seq := p.initialSeq
 	// sendTimer fires once immediately (duration 0) for the first probe,
@@ -160,6 +164,24 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 	}
 	dnsTicker := time.NewTicker(resInterval)
 	defer dnsTicker.Stop()
+	// Re-resolution runs beside the loop: a lookup can take up to
+	// resolveTimeout, and replies and timeouts must be handled meanwhile.
+	// The buffer lets a lookup finishing after the worker returned exit.
+	resolveCtx, cancelResolve := context.WithCancel(ctx)
+	defer cancelResolve()
+	resolved := make(chan *net.IPAddr, 1)
+	// resolving marks the single in-flight lookup. Every lookup (initial,
+	// retry while unresolved, periodic) goes through startResolve, so at most
+	// one runs per target and its result is applied on this goroutine.
+	resolving := false
+	startResolve := func() {
+		if resolving {
+			return
+		}
+		resolving = true
+		p.wg.Go(func() { resolved <- p.resolveTargetContext(resolveCtx, t) })
+	}
+	startResolve()
 
 	// sweepTimer is created stopped: it's only armed once the first probe
 	// is sent (rearmSweepTimer no-ops while unacked is empty).
@@ -208,8 +230,20 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			return
 
 		case <-dnsTicker.C:
-			if newAddr := p.resolveTargetContext(ctx, t); newAddr != nil {
+			startResolve()
+
+		case newAddr := <-resolved:
+			resolving = false
+			wasUnresolved := dstAddr == nil
+			if newAddr != nil {
 				dstAddr = newAddr
+			}
+			if wasUnresolved && !doneSending {
+				if dstAddr != nil {
+					sendTimer.Reset(0) // start probing as soon as the target resolves
+				} else {
+					sendTimer.Reset(interval) // retry resolution on the next tick
+				}
 			}
 
 		case <-sendTimer.C:
@@ -217,12 +251,10 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 				continue
 			}
 			if dstAddr == nil {
-				if addr := p.resolveTargetContext(ctx, t); addr != nil {
-					dstAddr = addr
-				} else {
-					sendTimer.Reset(interval) // retry resolution on the next tick
-					continue
-				}
+				// Unresolved: retry through the shared lookup. Its result
+				// re-arms sendTimer, so nothing is scheduled here.
+				startResolve()
+				continue
 			}
 
 			seq++
@@ -230,7 +262,7 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			probe := t.NewProbe()
 			start, ok := p.sendProbeWithStats(probe, id, seq, payload, dstAddr)
 			if ok {
-				unacked[seq&seqMask] = pendingProbe{start: start, stats: probe}
+				unacked[seq&seqMask] = pendingProbe{start: start, stats: probe, dst: unmappedAddr(dstAddr)}
 				if len(unacked) == 1 {
 					rearmSweepTimer(sweepTimer, unacked, timeout)
 				}
@@ -266,6 +298,9 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 // owns unacked and hist.
 func (p *Pinger) settleReply(rep reply, unacked map[int]pendingProbe, hist *recentSeqHistory) bool {
 	if pend, found := unacked[rep.Seq]; found {
+		if !replyFromProbedHost(rep.Src, pend.dst) {
+			return false
+		}
 		delete(unacked, rep.Seq)
 		if rep.Err != "" {
 			pend.stats.OnFailure(rep.Err)
@@ -288,10 +323,10 @@ func (p *Pinger) settleReply(rep reply, unacked map[int]pendingProbe, hist *rece
 		// Remember how this wire seq was resolved so a further reply
 		// for it (a genuine network-level duplicate) can be
 		// classified as a DUP below instead of silently discarded.
-		hist.record(rep.Seq, resolvedAcked, pend.stats)
+		hist.record(rep.Seq, resolvedAcked, pend.stats, pend.dst)
 		return true
 	}
-	if entry, foundHist := hist.lookup(rep.Seq); foundHist {
+	if entry, foundHist := hist.lookup(rep.Seq); foundHist && replyFromProbedHost(rep.Src, entry.dst) {
 		// No `unacked` entry, but this wire seq was recently
 		// resolved: classify instead of silently discarding.
 		switch entry.kind {
@@ -323,11 +358,11 @@ func (p *Pinger) sweepTimeouts(unacked map[int]pendingProbe, hist *recentSeqHist
 	for wireSeq, pend := range unacked {
 		if now.Sub(pend.start) >= timeout {
 			delete(unacked, wireSeq)
-			pend.stats.OnFailure(stats.PingTimeoutReason)
+			pend.stats.OnFailure(p.timeoutReason(pend.dst))
 			// Remember this seq timed out so a reply that shows up
 			// later is classified as a late arrival by settleReply,
 			// instead of silently discarded.
-			hist.record(wireSeq, resolvedTimeout, pend.stats)
+			hist.record(wireSeq, resolvedTimeout, pend.stats, pend.dst)
 		}
 	}
 }
@@ -367,3 +402,57 @@ func marshalProbe(msg *icmp.Message) ([]byte, error) {
 // marshalSendProbe is the ping worker's marshaller, swappable in tests to
 // exercise the failure path that a well-formed echo never takes.
 var marshalSendProbe = marshalProbe
+
+// unmappedAddr returns a's IP, unmapped, or the zero Addr for nil.
+func unmappedAddr(a *net.IPAddr) netip.Addr {
+	if a == nil {
+		return netip.Addr{}
+	}
+	ip, _ := netip.AddrFromSlice(a.IP)
+	return ip.Unmap()
+}
+
+// replyFromProbedHost reports whether an echo reply from src can answer a
+// probe sent to dst. Raw ICMP sockets see every echo reply on the host, so an
+// echo from an address the probe was not sent to belongs to another process
+// that shares the ID and Seq. Comparing with the address at send time keeps a
+// genuine reply valid after DNS moves the target. Both the live and the
+// duplicate/late-reply paths use it. An unknown src or dst is accepted;
+// a reply of another address family never matches; multicast, unspecified
+// and broadcast-like destinations are answered from unicast addresses of
+// that family.
+func replyFromProbedHost(src, dst netip.Addr) bool {
+	if !src.IsValid() || !dst.IsValid() {
+		return true
+	}
+	if src.Is4() != dst.Is4() {
+		return false
+	}
+	if dst.IsMulticast() || dst.IsUnspecified() || isBroadcastLike(dst) {
+		return true
+	}
+	return src == dst
+}
+
+// isBroadcastLike reports the limited broadcast address or an IPv4 address
+// ending in .255, either of which may be answered by other hosts. It is a
+// heuristic: without the interface prefix a /16 unicast host ending in .255
+// is treated as broadcast (relaxing the source check) and a /25 broadcast
+// ending in .127 is not recognized.
+func isBroadcastLike(a netip.Addr) bool {
+	return a.Is4() && a.As4()[3] == 255
+}
+
+// timeoutReason is the loss reason for a probe to dst that got no reply:
+// the receive error while that family's receiver cannot read, else a
+// plain timeout.
+func (p *Pinger) timeoutReason(dst netip.Addr) string {
+	health := &p.recvHealthV6
+	if !dst.IsValid() || dst.Is4() {
+		health = &p.recvHealthV4
+	}
+	if msg := health.failure(); msg != "" {
+		return msg
+	}
+	return stats.PingTimeoutReason
+}
