@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -245,7 +246,20 @@ func TestNewCustomResolverFallsBackFromTruncatedUDPToTCPWithBind(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r := newCustomResolver(udpConn.LocalAddr().String(), pinger.BindConfig{Source: "127.0.0.1"})
+	// Loopback defaults to 127.0.0.1 anyway, so record the bind each
+	// transport is dialed with instead of inferring it from the peer address.
+	wantBind := pinger.BindConfig{Source: "127.0.0.1"}
+	var mu sync.Mutex
+	dialBinds := map[string][]pinger.BindConfig{}
+	origDialer := newResolverDialer
+	newResolverDialer = func(network string, timeout time.Duration, bc pinger.BindConfig) *net.Dialer {
+		mu.Lock()
+		dialBinds[network] = append(dialBinds[network], bc)
+		mu.Unlock()
+		return origDialer(network, timeout, bc)
+	}
+	t.Cleanup(func() { newResolverDialer = origDialer })
+	r := newCustomResolver(udpConn.LocalAddr().String(), wantBind)
 	ips, err := r.LookupIP(ctx, "ip4", "example.test")
 	_ = udpConn.Close()
 	_ = tcpLn.Close()
@@ -259,6 +273,18 @@ func TestNewCustomResolverFallsBackFromTruncatedUDPToTCPWithBind(t *testing.T) {
 	}
 	if udpHits.Load() == 0 || tcpHits.Load() == 0 {
 		t.Fatalf("expected both UDP and TCP queries, got udp=%d tcp=%d", udpHits.Load(), tcpHits.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, nw := range []string{"udp", "tcp"} {
+		if len(dialBinds[nw]) == 0 {
+			t.Errorf("no %s dial recorded", nw)
+		}
+		for _, got := range dialBinds[nw] {
+			if got != wantBind {
+				t.Errorf("%s dial bind = %+v, want %+v", nw, got, wantBind)
+			}
+		}
 	}
 }
 

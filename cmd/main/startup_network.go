@@ -89,6 +89,10 @@ func determineSourceIPs(cfg config, hosts []targetSpec) (bindIP, displayIPv4, di
 // the ICMP probes and the port/HTTP checks; it only takes effect once
 // dnsServer picks a specific server to dial — the net.DefaultResolver
 // fallback can't be steered this way, so bind is a no-op in that case.
+// newResolverDialer is a seam over pinger.NewBoundDialer so tests can observe
+// the bind each DNS transport is dialed with.
+var newResolverDialer = pinger.NewBoundDialer
+
 func newCustomResolver(dnsServer string, bind pinger.BindConfig) *net.Resolver {
 	if dnsServer == "" {
 		return net.DefaultResolver
@@ -108,7 +112,7 @@ func newCustomResolver(dnsServer string, bind pinger.BindConfig) *net.Resolver {
 			if strings.HasPrefix(network, "tcp") {
 				nw = "tcp"
 			}
-			return pinger.NewBoundDialer(nw, 2*time.Second, bind).DialContext(ctx, nw, dnsAddress)
+			return newResolverDialer(nw, 2*time.Second, bind).DialContext(ctx, nw, dnsAddress)
 		},
 	}
 }
