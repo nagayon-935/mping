@@ -47,7 +47,7 @@ mping -f hosts.yaml -M --web
 | OS | アーキテクチャ | 備考 |
 | :--- | :--- | :--- |
 | Linux | amd64, arm64 | `setcap` による `CAP_NET_RAW` 付与を推奨 |
-| macOS | amd64, arm64 (Apple Silicon) | `setuid` を使用 |
+| macOS | arm64 (Apple Silicon) | `setuid` を使用 |
 
 > **Windows について** — Windows では、WSL (Windows Subsystem for Linux) 上での実行を推奨します。WSL 上では Linux と同じ手順でインストール・実行できます。
 

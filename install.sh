@@ -71,6 +71,11 @@ else
       ;;
   esac
 
+  if [ "$GOOS" = "darwin" ] && [ "$GOARCH" = "amd64" ] && [ -z "$VERSION" ]; then
+    echo "Error: Pre-built binaries are not provided for macOS Intel (darwin/amd64). Build from source or specify an older MPING_VERSION." >&2
+    exit 1
+  fi
+
   if [ -z "$VERSION" ]; then
     echo "Fetching latest release version..."
     LATEST_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")"

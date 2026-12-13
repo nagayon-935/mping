@@ -12,7 +12,7 @@ Linux / macOS で最新版を `/usr/local/bin/mping` にインストールする
 curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh
 ```
 
-OS とアーキテクチャ (`linux`/`darwin`, `amd64`/`arm64`) を自動判定し、GitHub Releases から最新版のアーカイブを取得して `/usr/local/bin/mping` に配置したうえで、必要な権限（Linux は `setcap`、macOS は `setuid` + コード署名）を設定します。
+OS とアーキテクチャ (`linux` `amd64`/`arm64`, `darwin` `arm64`) を自動判定し、GitHub Releases から最新版のアーカイブを取得して `/usr/local/bin/mping` に配置したうえで、必要な権限（Linux は `setcap`、macOS は `setuid` + コード署名）を設定します。
 
 オプション指定の例:
 
@@ -49,14 +49,6 @@ sudo ./install.sh
 ```bash
 curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-linux-arm64.tar.gz
 tar -xzf mping-v0.7.2-linux-arm64.tar.gz
-sudo ./install.sh
-```
-
-#### macOS (Intel)
-
-```bash
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-darwin-amd64.tar.gz
-tar -xzf mping-v0.7.2-darwin-amd64.tar.gz
 sudo ./install.sh
 ```
 

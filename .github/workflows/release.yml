@@ -12,6 +12,9 @@ jobs:
       matrix:
         goos: [linux, darwin]
         goarch: [amd64, arm64]
+        exclude:
+          - goos: darwin
+            goarch: amd64
     steps:
       - name: Checkout code
         uses: actions/checkout@v5

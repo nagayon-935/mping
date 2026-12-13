@@ -126,3 +126,28 @@ if grep -F 'releases/latest' calls >/dev/null; then
 fi
 grep -F 'https://github.com/nagayon-935/mping/releases/download/v0.7.5/mping-v0.7.5-linux-amd64.tar.gz' calls >/dev/null
 grep -Fx 'setcap cap_net_raw+ep dest/mping' calls >/dev/null
+
+# 3) Darwin amd64 rejects latest download, allows pinned older MPING_VERSION
+cat >bin/uname <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+  -m) echo x86_64 ;;
+  *)  echo Darwin ;;
+esac
+EOF
+printf '#!/bin/sh\necho "codesign $*" >>calls\n' >bin/codesign
+chmod +x bin/uname bin/codesign
+
+: >calls
+status=0
+PATH="$scratch/bin" INSTALL_DIR=dest /bin/sh "$installer" >output 2>&1 || status=$?
+if [ "$status" = 0 ] || [ -s calls ]; then
+  echo "expected refusal for darwin/amd64 latest download" >&2
+  exit 1
+fi
+grep -F 'darwin/amd64' output >/dev/null
+
+: >calls
+PATH="$scratch/bin" INSTALL_DIR=dest MPING_VERSION=v0.7.10 /bin/sh "$installer" >output 2>&1
+grep -F 'https://github.com/nagayon-935/mping/releases/download/v0.7.10/mping-v0.7.10-darwin-amd64.tar.gz' calls >/dev/null
+grep -Fx 'codesign --sign - --force dest/mping' calls >/dev/null

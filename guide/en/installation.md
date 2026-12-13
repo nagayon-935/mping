@@ -12,7 +12,7 @@ The quickest way to install the latest release to `/usr/local/bin/mping` on Linu
 curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo sh
 ```
 
-The script detects your OS and architecture (`linux`/`darwin`, `amd64`/`arm64`), downloads the latest release archive from GitHub Releases, installs `mping` to `/usr/local/bin/mping`, and configures the required privileges (`setcap` on Linux, `setuid` + code signing on macOS).
+The script detects your OS and architecture (`linux` `amd64`/`arm64`, `darwin` `arm64`), downloads the latest release archive from GitHub Releases, installs `mping` to `/usr/local/bin/mping`, and configures the required privileges (`setcap` on Linux, `setuid` + code signing on macOS).
 
 Optional settings with the one-liner:
 
@@ -49,14 +49,6 @@ sudo ./install.sh
 ```bash
 curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-linux-arm64.tar.gz
 tar -xzf mping-v0.7.2-linux-arm64.tar.gz
-sudo ./install.sh
-```
-
-#### macOS (Intel)
-
-```bash
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-darwin-amd64.tar.gz
-tar -xzf mping-v0.7.2-darwin-amd64.tar.gz
 sudo ./install.sh
 ```
 

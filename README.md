@@ -47,7 +47,7 @@ Press **q** to quit and **Enter** on a row for host details. See [Usage and opti
 | OS | Architecture | Notes |
 | :--- | :--- | :--- |
 | Linux | amd64, arm64 | Recommended: grant `CAP_NET_RAW` via `setcap` |
-| macOS | amd64, arm64 (Apple Silicon) | Uses `setuid` |
+| macOS | arm64 (Apple Silicon) | Uses `setuid` |
 
 > **Windows** — On Windows, we recommend running mping inside WSL (Windows Subsystem for Linux). Install and use it there just as on Linux.
 
