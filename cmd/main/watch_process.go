@@ -97,7 +97,7 @@ var startWatchChild = func() (*watchChild, error) {
 	stderr := &limitedBuffer{max: 4 << 10}
 	cmd.Stderr = stderr
 	// The child runs as the real user from the fork on (see childSysProcAttr).
-	if err := startUnprivileged(cmd, identity{uid: os.Getuid(), gid: os.Getgid()}); err != nil {
+	if err := startUnprivileged(cmd, identity{uid: os.Getuid(), gid: os.Getgid(), keepGroups: true}); err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
 	return &watchChild{

@@ -88,7 +88,12 @@ func startSplitWebUI(opts web.Options) (webServer, error) {
 }
 
 // identity is who the web process runs as.
-type identity struct{ uid, gid int }
+type identity struct {
+	uid, gid int
+	// keepGroups starts the child with the supplementary groups mping
+	// inherited instead of none (see childSysProcAttr).
+	keepGroups bool
+}
 
 // webProcessIdentity is the user who started mping (the caller under sudo),
 // or nobody when that is root itself: the web process never runs as root.

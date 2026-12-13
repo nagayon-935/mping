@@ -21,16 +21,18 @@ var (
 // who could swap in their own binary while a setuid mping runs. So a root
 // parent has the kernel switch the child to id between fork and exec. A
 // genuine setuid-root mping regains root through its setuid bit on exec and
-// then drops itself as before; a substituted binary only ever has id. The
-// supplementary groups are left as inherited (they are the invoking user's;
-// the web process clears them itself once it is running as root again).
+// then drops itself as before; a substituted binary only ever has id.
+// The supplementary groups are cleared unless id.keepGroups: the web process
+// may run as another user than the invoker (the caller under sudo, or
+// nobody), who must not get root's groups; the watcher of a setuid mping
+// keeps the inherited ones, which are the invoking user's own.
 func childSysProcAttr(id identity) *syscall.SysProcAttr {
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	if processEuid() == 0 {
 		attr.Credential = &syscall.Credential{
 			Uid:         uint32(id.uid), //nolint:gosec // IDs are non-negative and fit 32 bits
 			Gid:         uint32(id.gid), //nolint:gosec
-			NoSetGroups: true,
+			NoSetGroups: id.keepGroups,
 		}
 	}
 	return attr

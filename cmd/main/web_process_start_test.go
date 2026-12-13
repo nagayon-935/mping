@@ -29,20 +29,41 @@ func recordStart(t *testing.T, euid int, id identity) *exec.Cmd {
 }
 
 func TestStartUnprivilegedDropsCredentialsAtForkWhenRunningAsRoot(t *testing.T) {
-	// Arrange + Act: a setuid-root (or sudo) parent starting a child as id.
-	cmd := recordStart(t, 0, identity{uid: 501, gid: 20})
+	cases := []struct {
+		name          string
+		id            identity
+		wantKeepGroup bool
+	}{
+		// The web process may run as another user than the invoker (the
+		// caller under sudo, or nobody): root's supplementary groups must
+		// not follow it.
+		{"web identity clears the groups", identity{uid: 501, gid: 20}, false},
+		// The watcher runs as the invoking user of a setuid mping, whose
+		// inherited groups are that user's own.
+		{"watcher keeps the invoking user's groups", identity{uid: 501, gid: 20, keepGroups: true}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange + Act: a setuid-root (or sudo) parent starting a child as id.
+			cmd := recordStart(t, 0, tc.id)
 
-	// Assert: the kernel drops to id before exec, so a binary swapped into
-	// the executable's path never runs as root; the groups stay as inherited.
-	attr := cmd.SysProcAttr
-	if attr == nil || attr.Credential == nil {
-		t.Fatalf("SysProcAttr = %+v, want a Credential", attr)
-	}
-	if c := attr.Credential; c.Uid != 501 || c.Gid != 20 || !c.NoSetGroups {
-		t.Fatalf("Credential = %+v, want uid 501 gid 20 with NoSetGroups", c)
-	}
-	if !attr.Setpgid {
-		t.Fatal("the child must keep its own process group")
+			// Assert: the kernel drops to id before exec, so a binary swapped
+			// into the executable's path never runs as root.
+			attr := cmd.SysProcAttr
+			if attr == nil || attr.Credential == nil {
+				t.Fatalf("SysProcAttr = %+v, want a Credential", attr)
+			}
+			c := attr.Credential
+			if c.Uid != 501 || c.Gid != 20 {
+				t.Fatalf("Credential = %+v, want uid 501 gid 20", c)
+			}
+			if c.NoSetGroups != tc.wantKeepGroup || len(c.Groups) != 0 {
+				t.Fatalf("Credential = %+v, want NoSetGroups=%v and no groups set", c, tc.wantKeepGroup)
+			}
+			if !attr.Setpgid {
+				t.Fatal("the child must keep its own process group")
+			}
+		})
 	}
 }
 
