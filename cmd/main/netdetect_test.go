@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nagayon-935/mping/internal/pinger"
 )
 
 // ipNetAddr builds a *net.IPNet as returned by (*net.Interface).Addrs() for
@@ -376,5 +379,31 @@ func TestGetInterfaceMTU_ResolvesTheFirstHostThroughTheGivenResolver(t *testing.
 	}
 	if !slices.Equal(remotes, []string{"192.0.2.10"}) {
 		t.Fatalf("route probed to %v, want the resolved address", remotes)
+	}
+}
+
+// Detection resolves through the same dial-based route selection the pinger
+// uses, so a first address without a route cannot hide a later usable one.
+func TestNewDetectResolver_UsesUsableAddressSelection(t *testing.T) {
+	orig := resolveUsableFn
+	t.Cleanup(func() { resolveUsableFn = orig })
+	var gotNetwork, gotHost string
+	var gotResolver *net.Resolver
+	resolveUsableFn = func(_ context.Context, r *net.Resolver, network, address string, _ pinger.BindConfig) (*net.IPAddr, error) {
+		gotResolver, gotNetwork, gotHost = r, network, address
+		return &net.IPAddr{IP: net.ParseIP("198.51.100.7")}, nil
+	}
+	resolve := newDetectResolver(config{dnsServer: "192.0.2.53"})
+
+	addr, err := resolve("ip4", "multi.example")
+
+	if err != nil || addr.String() != "198.51.100.7" {
+		t.Fatalf("resolve = %v, %v; want the usable address", addr, err)
+	}
+	if gotNetwork != "ip4" || gotHost != "multi.example" {
+		t.Errorf("usable selection got (%q, %q), want (ip4, multi.example)", gotNetwork, gotHost)
+	}
+	if gotResolver == nil || gotResolver == net.DefaultResolver {
+		t.Errorf("resolver = %v, want the -d custom resolver", gotResolver)
 	}
 }

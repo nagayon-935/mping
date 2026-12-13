@@ -65,7 +65,11 @@ func parseAndLoadHosts(args []string, out, errOut io.Writer) (p startupParams, e
 		fmt.Fprintf(errOut, "%s: %v\n", prefix, err)
 		return startupParams{}, 1, false
 	}
-	hosts, groups = expandTargets(hosts, groups, cfg)
+	hosts, groups, err = expandTargets(hosts, groups, cfg)
+	if err != nil {
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return startupParams{}, 1, false
+	}
 	if len(hosts) == 0 {
 		fmt.Fprint(errOut, usage)
 		return startupParams{}, 1, false
@@ -153,20 +157,23 @@ func checkerBindConfig(cfg config, bindIP string) pinger.BindConfig {
 // live, so it resolves bindIP itself instead of receiving it as a parameter.
 // An unknown -I interface never gets this far: validateBinding, reached
 // through mergeHosts' validateMergedHosts, rejects it before expandTargets
-// runs. What is left to fail here is an interface that exists but has no
-// usable address, and that error is surfaced authoritatively by
-// determineSourceIPs in prepareRunEnv (or at the top of a reload iteration)
-// before any pinger starts — duplicating it here would add a second, redundant
-// error path, so --resolve-all's DNS lookups simply fall back to unbound.
-func resolverBindConfig(cfg config) pinger.BindConfig {
+// runs. What can still fail is an interface that exists but has no usable
+// address. When -I or -S was given that error is returned, because an
+// unbound lookup would leave through a different interface than the one the
+// user asked for; with neither flag there is nothing to bind and the lookups
+// stay unbound.
+func resolverBindConfig(cfg config) (pinger.BindConfig, error) {
 	// No hosts: the bind address never depends on them, and detecting
 	// display hints would resolve every name once more before
 	// --resolve-all does.
 	bindIP, _, _, err := determineSourceIPs(cfg, nil)
 	if err != nil {
-		return pinger.BindConfig{}
+		if cfg.ifaceName != "" || cfg.sourceAddr != "" {
+			return pinger.BindConfig{}, fmt.Errorf("bind --resolve-all DNS lookups: %w", err)
+		}
+		return pinger.BindConfig{}, nil
 	}
-	return checkerBindConfig(cfg, bindIP)
+	return checkerBindConfig(cfg, bindIP), nil
 }
 
 // buildPingerOptions constructs the pinger.Options for one loop iteration,

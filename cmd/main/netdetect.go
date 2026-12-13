@@ -187,15 +187,21 @@ const detectResolveTimeout = 2 * time.Second
 // detection.
 type hostResolver func(network, host string) (*net.IPAddr, error)
 
-// newDetectResolver resolves through the -d server when one is set, so
-// detection never sends target names to the system resolver behind its
-// back, and gives up after detectResolveTimeout.
+// resolveUsableFn is a seam over pinger.ResolveUsableIPAddrContext.
+var resolveUsableFn = pinger.ResolveUsableIPAddrContext
+
+// newDetectResolver selects a usable address through the -d server when one
+// is set, with the same dial-based route selection the pinger uses, so an
+// unroutable first address cannot hide a later usable one. Detection never
+// sends target names to the system resolver behind its back, and each lookup
+// gives up after detectResolveTimeout.
 func newDetectResolver(cfg config) hostResolver {
-	r := newCustomResolver(cfg.dnsServer, checkerBindConfig(cfg, ""))
+	bind := checkerBindConfig(cfg, "")
+	r := newCustomResolver(cfg.dnsServer, bind)
 	return func(network, host string) (*net.IPAddr, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), detectResolveTimeout)
 		defer cancel()
-		return pinger.ResolveIPAddrContext(ctx, r, network, host)
+		return resolveUsableFn(ctx, r, network, host, bind)
 	}
 }
 

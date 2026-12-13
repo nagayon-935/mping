@@ -132,21 +132,27 @@ func newTarget(spec targetSpec, cfg config) *stats.TargetStats {
 }
 
 // expandTargets keeps unresolved names available for the pinger to retry.
-func expandTargets(specs []targetSpec, groups []ui.TargetGroup, cfg config) ([]targetSpec, []ui.TargetGroup) {
+// It fails when -I/-S was given but the DNS lookups cannot be bound to it.
+func expandTargets(specs []targetSpec, groups []ui.TargetGroup, cfg config) ([]targetSpec, []ui.TargetGroup, error) {
 	if !cfg.resolveAll {
-		return specs, groups
+		return specs, groups, nil
 	}
-	resolver := newCustomResolver(cfg.dnsServer, resolverBindConfig(cfg))
+	bind, err := resolverBindConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	resolver := newCustomResolver(cfg.dnsServer, bind)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	network := resolveNetwork(cfg)
-	return expandHostAddresses(specs, groups, func(host string) []net.IP {
+	expanded, expandedGroups := expandHostAddresses(specs, groups, func(host string) []net.IP {
 		ips, err := resolver.LookupIP(ctx, network, host)
 		if err != nil {
 			return nil
 		}
 		return ips
 	})
+	return expanded, expandedGroups, nil
 }
 
 func expandHostAddresses(specs []targetSpec, groups []ui.TargetGroup, lookup func(string) []net.IP) ([]targetSpec, []ui.TargetGroup) {
