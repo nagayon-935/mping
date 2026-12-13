@@ -316,3 +316,43 @@ func TestSuperviseWatcher_DeliveredChangeIsNotReloadedAgainOnRecovery(t *testing
 		t.Errorf("reloads = %d, want 1 (delivered once, nothing new at recovery)", reloads)
 	}
 }
+
+func TestSuperviseWatcher_ReloadsChangeMadeBeforeTheFirstWatcherIsReady(t *testing.T) {
+	// Arrange: hosts is edited after mping loaded it but before the first
+	// watcher has registered its watches (a `mping __watch` child takes a
+	// moment to start).
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
+	h := newWatchHarness(t,
+		fakeWatchRun{before: func() {
+			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
+		}, ready: true, stop: true},
+	)
+	reloads := 0
+
+	// Act
+	lines := h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 1 {
+		t.Errorf("reloads = %d, want 1 (the edit predates the watches)", reloads)
+	}
+	if len(lines) != 0 {
+		t.Errorf("logs = %q, want none for a healthy first start", lines)
+	}
+}
+
+func TestSuperviseWatcher_NoReloadWhenNothingChangedBeforeTheFirstWatcherIsReady(t *testing.T) {
+	// Arrange
+	path := writeTestFile(t, t.TempDir(), "hosts.yaml", "hosts: [a]\n")
+	h := newWatchHarness(t, fakeWatchRun{ready: true, stop: true})
+	reloads := 0
+
+	// Act
+	h.run([]string{path}, func() { reloads++ })
+
+	// Assert
+	if reloads != 0 {
+		t.Errorf("reloads = %d, want 0", reloads)
+	}
+}

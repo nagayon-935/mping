@@ -28,14 +28,18 @@ var (
 // for the rest of the run.
 //
 // A change the watcher never delivered would otherwise be lost: one made
-// while no watcher was running, or one still held in the debounce window when
-// the watcher failed (queue overflow typically follows exactly such a burst).
-// So the watched files' size/mtime are recorded each time a watcher comes up
-// and just before each delivered change is applied; once a restarted watcher
-// is registered, any difference from that record triggers a reload.
+// before the first watcher was registered, one made while no watcher was
+// running, or one still held in the debounce window when the watcher failed
+// (queue overflow typically follows exactly such a burst).
+// So the watched files' size/mtime are recorded when supervision starts and
+// just before each delivered change is applied; once a watcher is registered,
+// any difference from that record triggers a reload.
 func superviseWatcher(ctx context.Context, paths func() []string, onFileChange func(), logCh chan<- string) {
 	delay := watchRetryInitial
-	var applied watchFingerprint // files as of the last state handed to a reload
+	// Taken before the first watcher starts, which is after the caller's
+	// initial load: an edit made before that watcher registers its watches
+	// is then caught at its first ready, like one made during an outage.
+	applied := fingerprintPaths(paths()) // files as of the last state handed to a reload
 	recovering := false
 	// Stat before reloading: the reload then reads this state or a newer
 	// one, so a later comparison can only over-report a change, never miss it.
@@ -47,12 +51,10 @@ func superviseWatcher(ctx context.Context, paths func() []string, onFileChange f
 		var readyAt time.Time
 		onReady := func() {
 			readyAt = time.Now()
-			if !recovering {
-				applied = fingerprintPaths(paths())
-				return
+			if recovering {
+				recovering = false
+				postLog(logCh, logLine("green", "Watcher restarted — auto-reload re-enabled"))
 			}
-			recovering = false
-			postLog(logCh, logLine("green", "Watcher restarted — auto-reload re-enabled"))
 			if !applied.equal(fingerprintPaths(paths())) {
 				reload()
 			}
