@@ -122,10 +122,13 @@ func TestWatchProcessReportsChangesAndFollowsNewPaths(t *testing.T) {
 	// child the path set it reads after it.
 	waitSignal(t, c.change, "the change to the hosts file")
 	waitSignal(t, sent, "the path set sent after the change")
+	// Wait past the child's debounce window (200ms): a duplicate report
+	// would arrive within it, and would otherwise satisfy the include check
+	// below by itself.
 	select {
 	case <-c.change:
 		t.Fatal("a second change was reported for a single edit")
-	default:
+	case <-time.After(600 * time.Millisecond):
 	}
 
 	// Only the include can be reported now: nothing else is touched.

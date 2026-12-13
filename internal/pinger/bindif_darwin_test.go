@@ -39,6 +39,7 @@ func TestBindToInterface_Darwin(t *testing.T) {
 			wantErr: true,
 		},
 		{name: "loopback, ipv4", ifaceName: "lo0"},
+		{name: "loopback, ipv6", ifaceName: "lo0", isIPv6: true},
 	}
 
 	for _, tt := range tests {
@@ -48,7 +49,11 @@ func TestBindToInterface_Darwin(t *testing.T) {
 			} else {
 				interfaceByNameFn = origLookup
 			}
-			conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			network, ip := "udp4", net.IPv4(127, 0, 0, 1)
+			if tt.isIPv6 {
+				network, ip = "udp6", net.IPv6loopback
+			}
+			conn, err := net.ListenUDP(network, &net.UDPAddr{IP: ip})
 			if err != nil {
 				t.Fatalf("open test socket: %v", err)
 			}
@@ -66,5 +71,7 @@ func TestBindToInterface_Darwin(t *testing.T) {
 // tests elsewhere in this package) is handled gracefully rather than via a
 // failed type assertion panic.
 func TestBindToInterface_Darwin_NonSyscallConn(t *testing.T) {
-	bindToInterface(&fakeNetPacketConn{}, "lo0", false)
+	if err := bindToInterface(&fakeNetPacketConn{}, "lo0", false); err != nil {
+		t.Fatal(err)
+	}
 }

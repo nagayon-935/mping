@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -288,24 +289,29 @@ func TestNewCustomResolverFallsBackFromTruncatedUDPToTCPWithBind(t *testing.T) {
 	}
 }
 
+// -I on a dual-stack interface binds the interface, not one address: both
+// families stay usable and the OS picks the source per destination.
 func TestDetermineSourceIPsAutomaticInterfaceDoesNotPinFamily(t *testing.T) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, iface := range interfaces {
-		v4, err4 := getInterfaceIP(iface.Name, false)
-		v6, err6 := getInterfaceIP(iface.Name, true)
-		if err4 != nil && err6 != nil {
-			continue
+	// Arrange
+	orig := getInterfaceIPFn
+	t.Cleanup(func() { getInterfaceIPFn = orig })
+	getInterfaceIPFn = func(name string, v6 bool) (string, error) {
+		if name != "eth9" {
+			return "", fmt.Errorf("no such interface %s", name)
 		}
-		bind, got4, got6, err := determineSourceIPs(config{ifaceName: iface.Name}, nil)
-		if err != nil || bind != "" || got4 != v4 || got6 != v6 {
-			t.Fatalf("auto interface: bind=%q v4=%q v6=%q err=%v", bind, got4, got6, err)
+		if v6 {
+			return "2001:db8::10", nil
 		}
-		return
+		return "192.0.2.10", nil
 	}
-	t.Skip("no addressed non-loopback interface")
+
+	// Act
+	bind, got4, got6, err := determineSourceIPs(config{ifaceName: "eth9"}, nil)
+
+	// Assert
+	if err != nil || bind != "" || got4 != "192.0.2.10" || got6 != "2001:db8::10" {
+		t.Fatalf("determineSourceIPs = bind %q, v4 %q, v6 %q, err %v; want no bind and both families", bind, got4, got6, err)
+	}
 }
 
 // TestNewCustomResolver_DialHonoursBindConfig is the behavioral proof that
