@@ -97,10 +97,12 @@ func newBindTestSupervisor() *supervisor {
 	})
 }
 
-// TestSupervisor_StartAllPassesBindConfigToCheckers verifies the supervisor
-// forwards its configured binding when it first brings the checkers up
-// (through setupPortChecker / setupHTTPChecker).
-func TestSupervisor_StartAllPassesBindConfigToCheckers(t *testing.T) {
+// TestSupervisor_CheckersPassBindConfig verifies the supervisor forwards its
+// configured binding when it first brings the checkers up (through
+// setupPortChecker / setupHTTPChecker), and again on the reset paths ('p' and
+// 'h' in the TUI), which build brand-new checkers and would otherwise be able
+// to drop the binding the initial start applied.
+func TestSupervisor_CheckersPassBindConfig(t *testing.T) {
 	sup := newBindTestSupervisor()
 	if err := sup.handle(command{kind: cmdStart}); err != nil {
 		t.Fatalf("cmdStart: %v", err)
@@ -113,17 +115,6 @@ func TestSupervisor_StartAllPassesBindConfigToCheckers(t *testing.T) {
 	if got := sup.httpChecker.BindConfig(); got != testBind {
 		t.Errorf("httpChecker.BindConfig() = %+v, want %+v", got, testBind)
 	}
-}
-
-// TestSupervisor_RestartCheckersPassBindConfig covers the reset paths ('p' and
-// 'h' in the TUI), which build brand-new checkers and would otherwise be able
-// to drop the binding the initial start applied.
-func TestSupervisor_RestartCheckersPassBindConfig(t *testing.T) {
-	sup := newBindTestSupervisor()
-	if err := sup.handle(command{kind: cmdStart}); err != nil {
-		t.Fatalf("cmdStart: %v", err)
-	}
-	defer sup.tearDownAll()
 
 	sup.restartPortChecker()
 	if got := sup.portChecker.BindConfig(); got != testBind {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -115,25 +116,52 @@ func countContaining(lines []string, sub string) int {
 	return n
 }
 
-func TestSuperviseWatcher_RestartsAfterRuntimeErrorAndAnnouncesRecovery(t *testing.T) {
-	// Arrange
-	h := newWatchHarness(t,
-		fakeWatchRun{ready: true, err: errors.New("fsnotify: queue overflow")},
-		fakeWatchRun{ready: true, stop: true},
-	)
-
-	// Act
-	lines := h.run(nil, func() {})
-
-	// Assert
-	if h.calls != 2 {
-		t.Fatalf("watchPaths calls = %d, want 2", h.calls)
+func TestSuperviseWatcher_RestartsAfterWatcherEnds(t *testing.T) {
+	type wantLog struct {
+		sub string
+		n   int
 	}
-	if countContaining(lines, "queue overflow") != 1 || countContaining(lines, "retrying in 1s") != 1 {
-		t.Errorf("missing error/retry log, got %q", lines)
+	tests := []struct {
+		name     string
+		runs     []fakeWatchRun
+		wantLogs []wantLog
+	}{
+		{
+			name: "runtime error announces the retry and the recovery",
+			runs: []fakeWatchRun{
+				{ready: true, err: errors.New("fsnotify: queue overflow")},
+				{ready: true, stop: true},
+			},
+			wantLogs: []wantLog{{"queue overflow", 1}, {"retrying in 1s", 1}, {"auto-reload re-enabled", 1}},
+		},
+		{
+			// nil without cancellation means the event channels closed.
+			name: "an unexpected nil return is retried",
+			runs: []fakeWatchRun{
+				{ready: true, err: nil},
+				{ready: true, stop: true},
+			},
+			wantLogs: []wantLog{{"stopped unexpectedly", 1}},
+		},
 	}
-	if countContaining(lines, "auto-reload re-enabled") != 1 {
-		t.Errorf("missing recovery log, got %q", lines)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			h := newWatchHarness(t, tt.runs...)
+
+			// Act
+			lines := h.run(nil, func() {})
+
+			// Assert
+			if h.calls != 2 {
+				t.Fatalf("watchPaths calls = %d, want 2 (logs = %q)", h.calls, lines)
+			}
+			for _, w := range tt.wantLogs {
+				if got := countContaining(lines, w.sub); got != w.n {
+					t.Errorf("log lines containing %q = %d, want %d, got %q", w.sub, got, w.n, lines)
+				}
+			}
+		})
 	}
 }
 
@@ -150,110 +178,48 @@ func TestSuperviseWatcher_HealthyFirstStartLogsNothing(t *testing.T) {
 	}
 }
 
-func TestSuperviseWatcher_BackoffDoublesUpToMaxWhileSetupKeepsFailing(t *testing.T) {
-	// Arrange: five setup failures never reach onReady.
+func TestSuperviseWatcher_BackoffSleeps(t *testing.T) {
 	setupErr := errors.New("watch directory: no such file")
-	h := newWatchHarness(t,
-		fakeWatchRun{err: setupErr}, fakeWatchRun{err: setupErr},
-		fakeWatchRun{err: setupErr}, fakeWatchRun{err: setupErr},
-		fakeWatchRun{err: setupErr},
-	)
-
-	// Act
-	h.run(nil, func() {})
-
-	// Assert
-	want := []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second}
-	if len(h.sleeps) != len(want) {
-		t.Fatalf("sleeps = %v, want %v", h.sleeps, want)
+	tests := []struct {
+		name         string
+		runs         []fakeWatchRun
+		healthyAfter time.Duration // 0 treats any ready run as healthy
+		want         []time.Duration
+	}{
+		{
+			// Five setup failures never reach onReady.
+			name: "doubles up to the max while setup keeps failing",
+			runs: []fakeWatchRun{
+				{err: setupErr}, {err: setupErr}, {err: setupErr}, {err: setupErr}, {err: setupErr},
+			},
+			healthyAfter: time.Hour,
+			want:         []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second},
+		},
+		{
+			name: "resets after a healthy run",
+			runs: []fakeWatchRun{
+				{err: setupErr},                     // sleep 1s
+				{err: setupErr},                     // sleep 2s
+				{ready: true, err: errors.New("x")}, // healthy run -> reset, sleep 1s
+			},
+			healthyAfter: 0,
+			want:         []time.Duration{time.Second, 2 * time.Second, time.Second},
+		},
 	}
-	for i := range want {
-		if h.sleeps[i] != want[i] {
-			t.Fatalf("sleeps = %v, want %v", h.sleeps, want)
-		}
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			h := newWatchHarness(t, tt.runs...)
+			watchHealthyAfter = tt.healthyAfter
 
-func TestSuperviseWatcher_BackoffResetsAfterHealthyRun(t *testing.T) {
-	// Arrange
-	setupErr := errors.New("setup failed")
-	h := newWatchHarness(t,
-		fakeWatchRun{err: setupErr},                     // sleep 1s
-		fakeWatchRun{err: setupErr},                     // sleep 2s
-		fakeWatchRun{ready: true, err: errors.New("x")}, // healthy run → reset, sleep 1s
-	)
-	watchHealthyAfter = 0
+			// Act
+			h.run(nil, func() {})
 
-	// Act
-	h.run(nil, func() {})
-
-	// Assert
-	want := []time.Duration{time.Second, 2 * time.Second, time.Second}
-	if len(h.sleeps) != 3 || h.sleeps[0] != want[0] || h.sleeps[1] != want[1] || h.sleeps[2] != want[2] {
-		t.Fatalf("sleeps = %v, want %v", h.sleeps, want)
-	}
-}
-
-func TestSuperviseWatcher_UnexpectedNilReturnIsRetried(t *testing.T) {
-	// Arrange: nil without cancellation means the event channels closed.
-	h := newWatchHarness(t,
-		fakeWatchRun{ready: true, err: nil},
-		fakeWatchRun{ready: true, stop: true},
-	)
-
-	// Act
-	lines := h.run(nil, func() {})
-
-	// Assert
-	if h.calls != 2 || countContaining(lines, "stopped unexpectedly") != 1 {
-		t.Errorf("calls = %d, logs = %q", h.calls, lines)
-	}
-}
-
-func TestSuperviseWatcher_ReloadsWhenFileChangedDuringOutage(t *testing.T) {
-	// Arrange
-	path := filepath.Join(t.TempDir(), "hosts.yaml")
-	if err := os.WriteFile(path, []byte("hosts: [a]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	edit := func() {
-		if err := os.WriteFile(path, []byte("hosts: [a, b]\n"), 0o600); err != nil {
-			t.Error(err)
-		}
-	}
-	h := newWatchHarness(t,
-		fakeWatchRun{ready: true, err: errors.New("boom")},
-		fakeWatchRun{before: edit, ready: true, stop: true},
-	)
-	reloads := 0
-
-	// Act
-	h.run([]string{path}, func() { reloads++ })
-
-	// Assert
-	if reloads != 1 {
-		t.Errorf("reloads = %d, want 1", reloads)
-	}
-}
-
-func TestSuperviseWatcher_NoReloadWhenFilesUnchangedDuringOutage(t *testing.T) {
-	// Arrange
-	path := filepath.Join(t.TempDir(), "hosts.yaml")
-	if err := os.WriteFile(path, []byte("hosts: [a]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := newWatchHarness(t,
-		fakeWatchRun{ready: true, err: errors.New("boom")},
-		fakeWatchRun{ready: true, stop: true},
-	)
-	reloads := 0
-
-	// Act
-	h.run([]string{path}, func() { reloads++ })
-
-	// Assert
-	if reloads != 0 {
-		t.Errorf("reloads = %d, want 0", reloads)
+			// Assert
+			if !reflect.DeepEqual(h.sleeps, tt.want) {
+				t.Fatalf("sleeps = %v, want %v", h.sleeps, tt.want)
+			}
+		})
 	}
 }
 
@@ -274,88 +240,101 @@ func TestSuperviseWatcher_CancelDuringBackoffStopsWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestSuperviseWatcher_ReloadsChangeLostInDebounceWindow(t *testing.T) {
-	// Arrange: the file changes while the watcher holds the event in its
-	// debounce window, then the watcher fails (queue overflow typically
-	// follows exactly such a burst) before calling onChange.
-	dir := t.TempDir()
-	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
-	h := newWatchHarness(t,
-		fakeWatchRun{ready: true, after: func(func()) {
-			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
-		}, err: errors.New("fsnotify: queue overflow")},
-		fakeWatchRun{ready: true, stop: true},
-	)
-	reloads := 0
-
-	// Act
-	h.run([]string{path}, func() { reloads++ })
-
-	// Assert
-	if reloads != 1 {
-		t.Errorf("reloads = %d, want 1 (the change was never delivered)", reloads)
+// TestSuperviseWatcher_ReloadsOnlyChangesTheWatcherNeverDelivered covers the
+// reload decision: a change made while no watcher was up (outage, debounce
+// window, before the first watcher is ready) is reloaded once, while a change
+// that was delivered or never happened is not reloaded again.
+func TestSuperviseWatcher_ReloadsOnlyChangesTheWatcherNeverDelivered(t *testing.T) {
+	tests := []struct {
+		name        string
+		runs        func(edit func()) []fakeWatchRun
+		wantReloads int
+		wantNoLogs  bool
+	}{
+		{
+			name: "reloads when the file changed during an outage",
+			runs: func(edit func()) []fakeWatchRun {
+				return []fakeWatchRun{
+					{ready: true, err: errors.New("boom")},
+					{before: edit, ready: true, stop: true},
+				}
+			},
+			wantReloads: 1,
+		},
+		{
+			name: "no reload when the files are unchanged during an outage",
+			runs: func(func()) []fakeWatchRun {
+				return []fakeWatchRun{
+					{ready: true, err: errors.New("boom")},
+					{ready: true, stop: true},
+				}
+			},
+		},
+		{
+			// The file changes while the watcher holds the event in its
+			// debounce window, then the watcher fails (queue overflow
+			// typically follows exactly such a burst) before calling onChange.
+			name: "reloads a change lost in the debounce window",
+			runs: func(edit func()) []fakeWatchRun {
+				return []fakeWatchRun{
+					{ready: true, after: func(func()) { edit() }, err: errors.New("fsnotify: queue overflow")},
+					{ready: true, stop: true},
+				}
+			},
+			wantReloads: 1,
+		},
+		{
+			// The watcher delivers the change, then fails.
+			name: "a delivered change is not reloaded again on recovery",
+			runs: func(edit func()) []fakeWatchRun {
+				return []fakeWatchRun{
+					{ready: true, after: func(onChange func()) {
+						edit()
+						onChange()
+					}, err: errors.New("boom")},
+					{ready: true, stop: true},
+				}
+			},
+			wantReloads: 1,
+		},
+		{
+			// hosts is edited after mping loaded it but before the first
+			// watcher has registered its watches (a `mping __watch` child
+			// takes a moment to start).
+			name: "reloads a change made before the first watcher is ready",
+			runs: func(edit func()) []fakeWatchRun {
+				return []fakeWatchRun{{before: edit, ready: true, stop: true}}
+			},
+			wantReloads: 1,
+			wantNoLogs:  true,
+		},
+		{
+			name: "no reload when nothing changed before the first watcher is ready",
+			runs: func(func()) []fakeWatchRun {
+				return []fakeWatchRun{{ready: true, stop: true}}
+			},
+		},
 	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			dir := t.TempDir()
+			path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
+			edit := func() { writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n") }
+			h := newWatchHarness(t, tt.runs(edit)...)
+			reloads := 0
 
-func TestSuperviseWatcher_DeliveredChangeIsNotReloadedAgainOnRecovery(t *testing.T) {
-	// Arrange: the watcher delivers the change, then fails.
-	dir := t.TempDir()
-	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
-	h := newWatchHarness(t,
-		fakeWatchRun{ready: true, after: func(onChange func()) {
-			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
-			onChange()
-		}, err: errors.New("boom")},
-		fakeWatchRun{ready: true, stop: true},
-	)
-	reloads := 0
+			// Act
+			lines := h.run([]string{path}, func() { reloads++ })
 
-	// Act
-	h.run([]string{path}, func() { reloads++ })
-
-	// Assert
-	if reloads != 1 {
-		t.Errorf("reloads = %d, want 1 (delivered once, nothing new at recovery)", reloads)
-	}
-}
-
-func TestSuperviseWatcher_ReloadsChangeMadeBeforeTheFirstWatcherIsReady(t *testing.T) {
-	// Arrange: hosts is edited after mping loaded it but before the first
-	// watcher has registered its watches (a `mping __watch` child takes a
-	// moment to start).
-	dir := t.TempDir()
-	path := writeTestFile(t, dir, "hosts.yaml", "hosts: [a]\n")
-	h := newWatchHarness(t,
-		fakeWatchRun{before: func() {
-			writeTestFile(t, dir, "hosts.yaml", "hosts: [a, b]\n")
-		}, ready: true, stop: true},
-	)
-	reloads := 0
-
-	// Act
-	lines := h.run([]string{path}, func() { reloads++ })
-
-	// Assert
-	if reloads != 1 {
-		t.Errorf("reloads = %d, want 1 (the edit predates the watches)", reloads)
-	}
-	if len(lines) != 0 {
-		t.Errorf("logs = %q, want none for a healthy first start", lines)
-	}
-}
-
-func TestSuperviseWatcher_NoReloadWhenNothingChangedBeforeTheFirstWatcherIsReady(t *testing.T) {
-	// Arrange
-	path := writeTestFile(t, t.TempDir(), "hosts.yaml", "hosts: [a]\n")
-	h := newWatchHarness(t, fakeWatchRun{ready: true, stop: true})
-	reloads := 0
-
-	// Act
-	h.run([]string{path}, func() { reloads++ })
-
-	// Assert
-	if reloads != 0 {
-		t.Errorf("reloads = %d, want 0", reloads)
+			// Assert
+			if reloads != tt.wantReloads {
+				t.Errorf("reloads = %d, want %d", reloads, tt.wantReloads)
+			}
+			if tt.wantNoLogs && len(lines) != 0 {
+				t.Errorf("logs = %q, want none for a healthy first start", lines)
+			}
+		})
 	}
 }
 
