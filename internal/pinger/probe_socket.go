@@ -196,20 +196,20 @@ var bindRawConnToInterfaceHeldFn = bindRawConnToInterface
 
 // rawConnOf extracts the syscall.RawConn behind a net.PacketConn, reporting
 // ok=false for conns that don't expose one (notably the fakes used in this
-// package's seam-based unit tests). Callers treat !ok as "skip the bind",
-// so tests with fake conns need no raw socket.
-func rawConnOf(c net.PacketConn) (syscall.RawConn, bool) {
+// package's seam-based unit tests). A conn that exposes SyscallConn but fails
+// to produce a raw conn returns that error.
+func rawConnOf(c net.PacketConn) (raw syscall.RawConn, ok bool, err error) {
 	sc, ok := c.(interface {
 		SyscallConn() (syscall.RawConn, error)
 	})
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	rawConn, err := sc.SyscallConn()
+	raw, err = sc.SyscallConn()
 	if err != nil {
-		return nil, false
+		return nil, true, err
 	}
-	return rawConn, true
+	return raw, true, nil
 }
 
 // bindToInterface binds the underlying socket of c to the network interface
@@ -218,13 +218,20 @@ func rawConnOf(c net.PacketConn) (syscall.RawConn, bool) {
 // of the same address being assigned to more than one interface. The
 // platform-specific part lives in bindRawConnToInterface (bindif_darwin.go:
 // IP_BOUND_IF / IPV6_BOUND_IF; bindif_linux.go: SO_BINDTODEVICE;
-// bindif_other.go: a no-op).
+// bindif_other.go: a no-op, skipped here).
 //
 // A failure to resolve the interface or set the option is returned: with an
 // explicit --interface, sending by the routing table instead would measure a
-// different path. A c without a raw socket (the fakes in tests) is skipped.
+// different path. A c without SyscallConn (the fakes in tests) is skipped; one whose
+// SyscallConn fails is an error.
 func bindToInterface(c net.PacketConn, ifaceName string, isIPv6 bool) error {
-	rawConn, ok := rawConnOf(c)
+	if ifaceName == "" || !interfaceBindingSupported {
+		return nil // nothing requested, or bound by source address instead
+	}
+	rawConn, ok, err := rawConnOf(c)
+	if err != nil {
+		return fmt.Errorf("bind to interface %s: raw socket: %w", ifaceName, err)
+	}
 	if !ok {
 		return nil
 	}

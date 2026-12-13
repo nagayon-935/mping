@@ -249,9 +249,10 @@ func TestNewBoundTransport_KeepsDefaultTransportSettings(t *testing.T) {
 // A dial whose socket cannot be bound to the interface fails instead of
 // leaving by the routing table.
 func TestNewBoundDialer_InterfaceBindFailureFailsTheDial(t *testing.T) {
-	orig := bindRawConnToInterfaceFn
+	orig, origSupported := bindRawConnToInterfaceFn, interfaceBindingSupported
 	bindRawConnToInterfaceFn = func(syscall.RawConn, string, bool) error { return errors.New("no such interface") }
-	t.Cleanup(func() { bindRawConnToInterfaceFn = orig })
+	interfaceBindingSupported = true // exercise the native bind on every GOOS
+	t.Cleanup(func() { bindRawConnToInterfaceFn, interfaceBindingSupported = orig, origSupported })
 	d := NewBoundDialer("tcp", time.Second, BindConfig{Interface: "eth9"})
 	if err := d.Control("tcp4", "192.0.2.1:80", nil); err == nil {
 		t.Fatal("Control succeeded although the interface bind failed")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -311,7 +312,37 @@ func TestOpenHopSocket_InterfaceBindFailureIsAnError(t *testing.T) {
 		ListenPacket: func(string, string) (net.PacketConn, error) { return &fakeNetPacketConn{}, nil },
 	})
 	p.Interface = "eth9"
+	// Platforms without native interface binding need a source address for
+	// the socket to be opened (and so reach the bind) at all.
+	p.SourceV4, p.SourceV6 = "192.0.2.1", "2001:db8::1"
 	if _, err := p.OpenHopSocketContext(context.Background(), "192.0.2.1"); err == nil || !strings.Contains(err.Error(), "no such interface") {
 		t.Fatalf("OpenHopSocket = %v, want the bind error", err)
+	}
+}
+
+// syscallConnErrConn is a PacketConn whose raw socket cannot be obtained.
+type syscallConnErrConn struct{ fakeNetPacketConn }
+
+func (*syscallConnErrConn) SyscallConn() (syscall.RawConn, error) {
+	return nil, errors.New("raw socket unavailable")
+}
+
+// When the platform must bind natively, a socket whose raw conn cannot be
+// reached is an error: skipping the bind would send by the routing table.
+func TestBindToInterface_RawConnFailureIsAnError(t *testing.T) {
+	orig := interfaceBindingSupported
+	t.Cleanup(func() { interfaceBindingSupported = orig })
+
+	interfaceBindingSupported = true
+	if err := bindToInterface(&syscallConnErrConn{}, "eth9", false); err == nil || !strings.Contains(err.Error(), "raw socket unavailable") {
+		t.Fatalf("bindToInterface = %v, want the SyscallConn error", err)
+	}
+	if err := bindToInterface(&syscallConnErrConn{}, "", false); err != nil {
+		t.Fatalf("no interface requested: bindToInterface = %v, want nil", err)
+	}
+
+	interfaceBindingSupported = false // source-address binding instead: nothing to do here
+	if err := bindToInterface(&syscallConnErrConn{}, "eth9", false); err != nil {
+		t.Fatalf("native bind not required: bindToInterface = %v, want nil", err)
 	}
 }

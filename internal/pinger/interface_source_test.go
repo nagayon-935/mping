@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -202,5 +203,28 @@ func TestNewBoundDialer_FallbackPropagatesBindFailure(t *testing.T) {
 
 	if !errors.Is(err, syscall.EADDRNOTAVAIL) {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+// An IPv4 PMTU probe whose socket cannot be bound to the -I interface is
+// never sent: it would measure the path the routing table picks.
+func TestCanSendPayload_InterfaceBindFailureAbortsBeforeSending(t *testing.T) {
+	p := NewPingerWithOptions(nil, Options{ListenPacket: func(string, string) (net.PacketConn, error) {
+		return &fakeNetPacketConn{}, nil
+	}})
+	p.Interface, p.SourceV4 = "eth9", "192.0.2.10"
+	failBindToInterface(t)
+	raw := &fakeRawConn{}
+	orig := newRawConnFn
+	t.Cleanup(func() { newRawConnFn = orig })
+	newRawConnFn = func(net.PacketConn) (pmtuRawConn, error) { return raw, nil }
+
+	_, _, err := p.canSendPayload(context.Background(), &net.IPAddr{IP: net.ParseIP("198.51.100.1")}, 56, 1234)
+
+	if err == nil || !strings.Contains(err.Error(), "no such interface") {
+		t.Fatalf("canSendPayload = %v, want the bind error", err)
+	}
+	if raw.header != nil {
+		t.Fatalf("a probe was sent despite the bind failure: %+v", raw.header)
 	}
 }
