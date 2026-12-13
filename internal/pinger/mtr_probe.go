@@ -63,6 +63,15 @@ type HopSocket struct {
 	sendMu sync.Mutex
 }
 
+// Addr is the address the socket probes, as the pinger records a resolved
+// target's IP.
+func (s *HopSocket) Addr() string {
+	if s.dstAddr == nil {
+		return ""
+	}
+	return s.dstAddr.String()
+}
+
 // Close releases the socket.
 func (s *HopSocket) Close() {
 	if s.isV4 && s.sendV4 != nil {

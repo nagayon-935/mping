@@ -5,6 +5,7 @@ package mtr
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -191,7 +192,21 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 	// Until then there is no baseline to flap against, however many probe
 	// slots exist.
 	haveRoute := false
+	// adoptResolved keeps the route when a target opened by name gets the
+	// very address its socket resolved: that is the same destination, not a
+	// move (the pinger's first lookup usually finishes after the route
+	// engine has started).
+	adoptResolved := func() {
+		current := ts.EffectiveAddress()
+		if current == routeDest || sock == nil || net.ParseIP(routeDest) != nil {
+			return
+		}
+		if a, ok := sock.(interface{ Addr() string }); ok && a.Addr() == current {
+			routeDest, dest = current, current
+		}
+	}
 	rediscover := func() {
+		adoptResolved()
 		current := ts.EffectiveAddress()
 		if current != routeDest {
 			// Nothing learned about the old destination applies to the new
@@ -247,11 +262,6 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			cfg.OnFlap(ts.DisplayName(), desc)
 		}
 	}
-	// Discovering by name and then by the address the pinger resolves would
-	// count as a destination change and throw the first route away.
-	if !waitForAddress(ctx, ts, maxResolveWait) {
-		return
-	}
 	rediscover()
 
 	rediscoverTicker := time.NewTicker(cfg.RediscoverEvery)
@@ -271,6 +281,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		case <-probeC:
 			// Follow a DNS change (or retry a socket that failed to
 			// open) at the probe tick, not at the next rediscovery.
+			adoptResolved()
 			if sock == nil || ts.EffectiveAddress() != dest {
 				rediscover()
 				continue
@@ -295,32 +306,6 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			}
 		}
 	}
-}
-
-// maxResolveWait bounds how long a target waits for the pinger's first
-// resolution before discovery starts by name anyway.
-const maxResolveWait = 5 * time.Second
-
-// waitForAddress waits up to limit for ts to have a resolved IP. It reports
-// false only when ctx ends first.
-func waitForAddress(ctx context.Context, ts *stats.TargetStats, limit time.Duration) bool {
-	if ts.CurrentIP() != "" {
-		return true
-	}
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	deadline := time.NewTimer(limit)
-	defer deadline.Stop()
-	for ts.CurrentIP() == "" {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-deadline.C:
-			return true
-		case <-tick.C:
-		}
-	}
-	return true
 }
 
 // Each target has its own lifetime, while all share the engine's probe limit.

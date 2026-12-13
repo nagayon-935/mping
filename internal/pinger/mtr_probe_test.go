@@ -651,3 +651,20 @@ func TestProbeHop_ReusesResolvedAddrFromOpenHopSocket(t *testing.T) {
 		t.Fatalf("ResolveIPAddr called %d times, want 1 (ProbeHop must reuse HopSocket's resolved address)", resolves)
 	}
 }
+
+// The MTR engine compares a socket's address with the IP the pinger records
+// for the target, so both must be formatted the same way.
+func TestHopSocketAddrMatchesTheRecordedTargetIP(t *testing.T) {
+	for _, addr := range []*net.IPAddr{
+		{IP: net.ParseIP("192.0.2.1")},
+		{IP: net.ParseIP("fe80::1"), Zone: "en0"},
+	} {
+		// Act
+		got := (&HopSocket{dstAddr: addr}).Addr()
+
+		// Assert: resolveTargetContext records addr.String().
+		if got != addr.String() {
+			t.Errorf("Addr() = %q, want %q", got, addr.String())
+		}
+	}
+}
