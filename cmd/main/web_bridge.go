@@ -21,23 +21,19 @@ var (
 )
 
 // defaultOpenBrowser launches the user's default browser on targetURL in the
-// background (best-effort). When mping runs under sudo or setuid-root,
-// privileges are dropped so the browser is never started as root.
+// background (best-effort). The browser is never started as root: a
+// setuid run drops to the real user, a sudo run starts it as the caller,
+// and a run as root itself does not open one (the TUI shows the URL).
 func defaultOpenBrowser(targetURL string) {
 	_ = asRealUser(func() error {
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "darwin":
-			cmd = exec.Command("open", targetURL)
-		default:
-			if os.Geteuid() == 0 {
-				if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
-					cmd = exec.Command("sudo", "-u", sudoUser, "xdg-open", targetURL)
-					break
-				}
-			}
-			cmd = exec.Command("xdg-open", targetURL)
+		args := browserCommand(runtime.GOOS, os.Geteuid(), os.Getenv("SUDO_USER"), targetURL)
+		if args == nil {
+			return nil
 		}
+		cmd := exec.Command(args[0], args[1:]...)
+		// The browser and everything it starts outlive this call: keep the
+		// control token out of their environment.
+		cmd.Env = browserEnv(os.Environ())
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -45,6 +41,25 @@ func defaultOpenBrowser(targetURL string) {
 		return nil
 	})
 }
+
+// browserCommand is the command that opens targetURL, or nil when no
+// non-root user to open it as is known (euid 0 without a sudo caller).
+func browserCommand(goos string, euid int, sudoUser, targetURL string) []string {
+	opener := "xdg-open"
+	if goos == "darwin" {
+		opener = "open"
+	}
+	if euid != 0 {
+		return []string{opener, targetURL}
+	}
+	if sudoUser == "" || sudoUser == "root" {
+		return nil
+	}
+	return []string{"sudo", "-u", sudoUser, "--", opener, targetURL}
+}
+
+// browserEnv is env without the web control token.
+func browserEnv(env []string) []string { return webProcessEnv(env) }
 
 // startWebUI starts the dashboard when --web is set, returning a nil server
 // when it is off. ok=false means it was requested but could not start; the
