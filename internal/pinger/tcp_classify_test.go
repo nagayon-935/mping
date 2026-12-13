@@ -62,3 +62,31 @@ func TestCheckTCPRefusedIsClosed(t *testing.T) {
 		t.Fatalf("status = %q, want Closed for ECONNREFUSED", status)
 	}
 }
+
+// A UDP read error is Closed only for an ICMP port unreachable; an
+// unreachable host or network says nothing about the port.
+func TestClassifyUDPReadError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"port unreachable", &net.OpError{Op: "read", Err: syscall.ECONNREFUSED}, "Closed"},
+		{"no reply", timeoutOpError(), "Open|Filtered"},
+		{"cancelled check closed the socket", net.ErrClosed, "Open|Filtered"},
+		{"host unreachable", &net.OpError{Op: "read", Err: syscall.EHOSTUNREACH}, "Error"},
+		{"network unreachable", &net.OpError{Op: "read", Err: syscall.ENETUNREACH}, "Error"},
+		{"administratively prohibited", &net.OpError{Op: "read", Err: syscall.EACCES}, "Error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Act
+			got := classifyUDPReadError(tt.err)
+
+			// Assert
+			if got != tt.want {
+				t.Errorf("classifyUDPReadError(%v) = %q, want %q", tt.err, got, tt.want)
+			}
+		})
+	}
+}

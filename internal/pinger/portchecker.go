@@ -231,14 +231,25 @@ func checkUDP(ctx context.Context, dialer *net.Dialer, addr string, payload []by
 	_, err = conn.Read(make([]byte, 1))
 	rtt := time.Since(start)
 	if err != nil {
-		if isTimeout(err) {
-			// No ICMP port unreachable received — port is open or filtered
-			return "Open|Filtered", rtt
-		}
-		// ICMP port unreachable received — port is closed
-		return "Closed", rtt
+		return classifyUDPReadError(err), rtt
 	}
 	return "Open", replyRTT(rtt)
+}
+
+// classifyUDPReadError maps a failed read on the connected UDP socket to a
+// port status. Only an ICMP port unreachable (ECONNREFUSED) proves the port
+// closed; silence, or the socket closed by a cancelled check, leaves it
+// open or filtered. Any other ICMP error (host, network or administratively
+// unreachable) says nothing about the port and is reported as Error.
+func classifyUDPReadError(err error) string {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "Closed"
+	case isTimeout(err), errors.Is(err, net.ErrClosed):
+		return "Open|Filtered"
+	default:
+		return "Error"
+	}
 }
 
 func isTimeout(err error) bool {
