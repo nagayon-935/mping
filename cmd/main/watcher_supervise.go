@@ -7,14 +7,12 @@ import (
 	"maps"
 	"os"
 	"time"
-
-	"github.com/nagayon-935/mping/internal/watcher"
 )
 
 // Watcher restart policy. Variables so tests can script the watcher and skip
 // the real waits.
 var (
-	watchPaths        = watcher.WatchPaths
+	watchPaths        = hostsWatchPaths
 	watchSleep        = sleepCtx
 	watchRetryInitial = time.Second
 	watchRetryMax     = 30 * time.Second
