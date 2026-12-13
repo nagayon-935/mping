@@ -101,3 +101,26 @@ test("concurrent refresh calls are serialized so an older response cannot clear 
   assert.equal(control.allowed, true);
   assert.equal(storage.get("mping.token"), GOOD);
 });
+
+test("a stale candidate refresh failing after a successful manual authenticate keeps control", async (t) => {
+  const storage = mockBrowser(t, {
+    hash: `#token=${BAD}`,
+    session: () => reply(200, { control: true }),
+  });
+  let failStale;
+  const staleFetch = new Promise((_, reject) => { failStale = reject; });
+  const manualFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (url, opts) => (++calls === 1 ? staleFetch : manualFetch(url, opts));
+  const control = createControl();
+
+  const refresh = control.refresh();
+  await new Promise((resolve) => setImmediate(resolve)); // let the refresh start and block on its fetch
+  const auth = await control.authenticate(GOOD);
+  failStale(new Error("network down"));
+  await refresh;
+
+  assert.deepEqual(auth, { ok: true });
+  assert.equal(control.allowed, true, "late failure of an outdated refresh must not revoke control");
+  assert.equal(storage.get("mping.token"), GOOD);
+});

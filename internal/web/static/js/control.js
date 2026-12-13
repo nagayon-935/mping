@@ -76,7 +76,9 @@ export function createControl() {
         if (resp.ok || resp.status === 403) pending = null;
         else return (allowed = false);
       } catch {
-        // Unreachable: keep the candidate for the next refresh.
+        // Unreachable: keep the candidate for the next refresh. An outdated
+        // refresh must not revoke a token a manual authenticate has verified.
+        if (version !== revision) return allowed;
         return (allowed = false);
       }
     }
