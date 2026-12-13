@@ -35,74 +35,86 @@ func TestBuildGroupRows_NoGroups(t *testing.T) {
 	}
 }
 
-func TestBuildGroupRows_UngroupedFirst(t *testing.T) {
-	// targets: 0=ungrouped, 1+2=group G1
-	targets := []*stats.TargetStats{
-		stats.NewTargetStats("ungrouped"),
-		stats.NewTargetStats("g1-a"),
-		stats.NewTargetStats("g1-b"),
+func TestBuildGroupRows_Layout(t *testing.T) {
+	// Each wantRow checks: header -> groupIdx and group name; ungrouped/target
+	// -> targetIdx; subheader/spacer -> kind only.
+	type wantRow struct {
+		kind      groupTableRowKind
+		groupIdx  int
+		groupName string
+		targetIdx int
 	}
-	groups := []TargetGroup{{Name: "G1", Indices: []int{1, 2}}}
-	rows := buildGroupRows(targets, groups)
-	// expect: ungrouped(0), spacer, header(G1), subheader, target(1), target(2) = 6 rows
-	if len(rows) != 6 {
-		t.Fatalf("want 6 rows, got %d: %v", len(rows), rows)
+	tests := []struct {
+		name    string
+		targets []string
+		groups  []TargetGroup
+		want    []wantRow
+	}{
+		{
+			// targets: 0=ungrouped, 1+2=group G1
+			// expect: ungrouped(0), spacer, header(G1), subheader, target(1), target(2)
+			name:    "ungrouped targets come first",
+			targets: []string{"ungrouped", "g1-a", "g1-b"},
+			groups:  []TargetGroup{{Name: "G1", Indices: []int{1, 2}}},
+			want: []wantRow{
+				{kind: groupRowUngrouped, targetIdx: 0},
+				{kind: groupRowSpacer},
+				{kind: groupRowHeader, groupIdx: 0, groupName: "G1"},
+				{kind: groupRowSubHeader},
+				{kind: groupRowTarget, targetIdx: 1},
+				{kind: groupRowTarget, targetIdx: 2},
+			},
+		},
+		{
+			// expect: header(G1), subheader, target(0), spacer, header(G2), subheader, target(1)
+			// (no ungrouped targets, so no spacer precedes the first group's header)
+			name:    "multiple groups are separated by a spacer",
+			targets: []string{"g1-a", "g2-a"},
+			groups: []TargetGroup{
+				{Name: "G1", Indices: []int{0}},
+				{Name: "G2", Indices: []int{1}},
+			},
+			want: []wantRow{
+				{kind: groupRowHeader, groupIdx: 0, groupName: "G1"},
+				{kind: groupRowSubHeader},
+				{kind: groupRowTarget, targetIdx: 0},
+				{kind: groupRowSpacer},
+				{kind: groupRowHeader, groupIdx: 1, groupName: "G2"},
+				{kind: groupRowSubHeader},
+				{kind: groupRowTarget, targetIdx: 1},
+			},
+		},
 	}
-	if rows[0].kind != groupRowUngrouped || rows[0].targetIdx != 0 {
-		t.Errorf("row0: want ungrouped target 0, got %+v", rows[0])
-	}
-	if rows[1].kind != groupRowSpacer {
-		t.Errorf("row1: want spacer, got %+v", rows[1])
-	}
-	if rows[2].kind != groupRowHeader || rows[2].groupIdx != 0 || groups[rows[2].groupIdx].Name != "G1" {
-		t.Errorf("row2: want header G1, got %+v", rows[2])
-	}
-	if rows[3].kind != groupRowSubHeader {
-		t.Errorf("row3: want subheader, got %+v", rows[3])
-	}
-	if rows[4].kind != groupRowTarget || rows[4].targetIdx != 1 {
-		t.Errorf("row4: want target 1, got %+v", rows[4])
-	}
-	if rows[5].kind != groupRowTarget || rows[5].targetIdx != 2 {
-		t.Errorf("row5: want target 2, got %+v", rows[5])
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targets := make([]*stats.TargetStats, len(tt.targets))
+			for i, host := range tt.targets {
+				targets[i] = stats.NewTargetStats(host)
+			}
 
-func TestBuildGroupRows_MultipleGroups(t *testing.T) {
-	targets := []*stats.TargetStats{
-		stats.NewTargetStats("g1-a"), // 0
-		stats.NewTargetStats("g2-a"), // 1
-	}
-	groups := []TargetGroup{
-		{Name: "G1", Indices: []int{0}},
-		{Name: "G2", Indices: []int{1}},
-	}
-	rows := buildGroupRows(targets, groups)
-	// expect: header(G1), subheader, target(0), spacer, header(G2), subheader, target(1) = 7
-	// (no ungrouped targets, so no spacer precedes the first group's header)
-	if len(rows) != 7 {
-		t.Fatalf("want 7 rows, got %d", len(rows))
-	}
-	if rows[0].kind != groupRowHeader || rows[0].groupIdx != 0 || groups[rows[0].groupIdx].Name != "G1" {
-		t.Errorf("row0: %+v", rows[0])
-	}
-	if rows[1].kind != groupRowSubHeader {
-		t.Errorf("row1: want subheader, got %+v", rows[1])
-	}
-	if rows[2].kind != groupRowTarget || rows[2].targetIdx != 0 {
-		t.Errorf("row2: %+v", rows[2])
-	}
-	if rows[3].kind != groupRowSpacer {
-		t.Errorf("row3: want spacer, got %+v", rows[3])
-	}
-	if rows[4].kind != groupRowHeader || rows[4].groupIdx != 1 || groups[rows[4].groupIdx].Name != "G2" {
-		t.Errorf("row4: %+v", rows[4])
-	}
-	if rows[5].kind != groupRowSubHeader {
-		t.Errorf("row5: want subheader, got %+v", rows[5])
-	}
-	if rows[6].kind != groupRowTarget || rows[6].targetIdx != 1 {
-		t.Errorf("row6: %+v", rows[6])
+			rows := buildGroupRows(targets, tt.groups)
+
+			if len(rows) != len(tt.want) {
+				t.Fatalf("want %d rows, got %d: %v", len(tt.want), len(rows), rows)
+			}
+			for i, w := range tt.want {
+				r := rows[i]
+				if r.kind != w.kind {
+					t.Errorf("row%d: want kind %v, got %+v", i, w.kind, r)
+					continue
+				}
+				switch w.kind {
+				case groupRowHeader:
+					if r.groupIdx != w.groupIdx || tt.groups[r.groupIdx].Name != w.groupName {
+						t.Errorf("row%d: want header %s (group %d), got %+v", i, w.groupName, w.groupIdx, r)
+					}
+				case groupRowUngrouped, groupRowTarget:
+					if r.targetIdx != w.targetIdx {
+						t.Errorf("row%d: want target %d, got %+v", i, w.targetIdx, r)
+					}
+				}
+			}
+		})
 	}
 }
 
