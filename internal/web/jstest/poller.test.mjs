@@ -87,3 +87,34 @@ test("createVisibilityPoller routes load errors to onError and runs onFinally", 
   assert.equal(finallyCalls, 1);
   assert.equal(SESSION_ENDED_MSG, "Session ended — events are not available.");
 });
+
+test("createVisibilityPoller aborts a load that hangs so polling resumes", async (t) => {
+  withMockBrowser(t);
+  const timeouts = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; });
+  t.mock.method(globalThis, "clearTimeout", () => {});
+  let loads = 0;
+  let seenErr = null;
+
+  const refresh = createVisibilityPoller({
+    intervalMs: 1000,
+    // A response that never arrives: only the signal can end it.
+    load: (signal) => {
+      loads++;
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    },
+    onError: (err) => { seenErr = err; },
+  });
+
+  const first = refresh();
+  assert.equal(timeouts.length, 1);
+  assert.equal(timeouts[0].ms, 10000);
+  timeouts[0].fn(); // the timeout elapses
+  await first;
+  assert.ok(seenErr, "the hung load must be reported");
+
+  const second = refresh();
+  assert.equal(loads, 2, "polling must resume after the timeout");
+  timeouts[1].fn();
+  await second;
+});

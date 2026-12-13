@@ -67,8 +67,8 @@ export function createLog(dom) {
         dom.requestRender();
       }
     },
-    load: async () => {
-      const result = await fetchJSON(`api/v1/events?limit=${LIMIT}`);
+    load: async (signal) => {
+      const result = await fetchJSON(`api/v1/events?limit=${LIMIT}`, signal);
       if (error || JSON.stringify(events) !== JSON.stringify(result.events)) {
         events = result.events;
         error = null;

@@ -113,8 +113,8 @@ export function createActivity(dom) {
       if (!events) error = SESSION_ENDED_MSG;
       dom.requestRender();
     },
-    load: async () => {
-      events = (await fetchJSON(`api/v1/events?limit=${EVENTS_LIMIT}`)).events ?? [];
+    load: async (signal) => {
+      events = (await fetchJSON(`api/v1/events?limit=${EVENTS_LIMIT}`, signal)).events ?? [];
       error = null;
     },
     onError: (err) => {

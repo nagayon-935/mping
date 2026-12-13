@@ -63,9 +63,9 @@ export function createRecentEvents({ isStopped }) {
         status.textContent = SESSION_ENDED_MSG;
       }
     },
-    load: async () => {
+    load: async (signal) => {
       const id = inFlightId = targetId;
-      const body = await fetchJSON(`api/v1/targets/${encodeURIComponent(id)}/events`);
+      const body = await fetchJSON(`api/v1/targets/${encodeURIComponent(id)}/events`, signal);
       if (id === targetId) draw(body.events);
     },
     onError: (err) => {
