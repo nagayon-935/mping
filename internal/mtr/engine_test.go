@@ -442,7 +442,7 @@ func TestEngine_OnFlap_NotCalledOnSameRoute(t *testing.T) {
 }
 
 func TestEngineTargetEditsKeepSurvivingRunAndSharedLimit(t *testing.T) {
-	a, b := stats.NewTargetStats("a"), stats.NewTargetStats("b")
+	a, b := newTestTarget("192.0.2.1"), newTestTarget("192.0.2.2")
 	prober := newFakeProber(map[int]pinger.HopReply{1: {SrcIP: "127.0.0.1", Responded: true, ReachedDest: true}})
 	e := NewEngine(prober, []*stats.TargetStats{a}, Config{MaxHops: 1, ProbeInterval: 10 * time.Millisecond, MaxConcurrentProbes: 2})
 	e.Start()

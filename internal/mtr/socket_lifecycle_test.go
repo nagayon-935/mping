@@ -73,7 +73,7 @@ func (p *cancelableOpenProber) OpenHopSocket(ctx context.Context, _ string) (Hop
 // is cancelled.
 func TestEngineStopCancelsSocketResolution(t *testing.T) {
 	p := &cancelableOpenProber{entered: make(chan struct{})}
-	engine := NewEngine(p, []*stats.TargetStats{stats.NewTargetStats("example.invalid")}, Config{})
+	engine := NewEngine(p, []*stats.TargetStats{newTestTarget("192.0.2.1")}, Config{})
 	engine.Start()
 	<-p.entered
 	done := make(chan struct{})

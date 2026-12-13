@@ -247,16 +247,20 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			cfg.OnFlap(ts.DisplayName(), desc)
 		}
 	}
+	// Discovering by name and then by the address the pinger resolves would
+	// count as a destination change and throw the first route away.
+	if !waitForAddress(ctx, ts, maxResolveWait) {
+		return
+	}
 	rediscover()
 
 	rediscoverTicker := time.NewTicker(cfg.RediscoverEvery)
 	defer rediscoverTicker.Stop()
-	var probeC <-chan time.Time
-	if !cfg.PathOnly {
-		probeTicker := time.NewTicker(cfg.ProbeInterval)
-		defer probeTicker.Stop()
-		probeC = probeTicker.C
-	}
+	// PathOnly sends nothing at this tick, but still follows a DNS change
+	// (or retries a socket that failed to open) here.
+	probeTicker := time.NewTicker(cfg.ProbeInterval)
+	defer probeTicker.Stop()
+	probeC := probeTicker.C
 
 	for {
 		select {
@@ -271,7 +275,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 				rediscover()
 				continue
 			}
-			if hopCount > 0 && !waitingForRoute {
+			if !cfg.PathOnly && hopCount > 0 && !waitingForRoute {
 				err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
 				var sendErr *routeSendError
 				switch {
@@ -291,6 +295,32 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			}
 		}
 	}
+}
+
+// maxResolveWait bounds how long a target waits for the pinger's first
+// resolution before discovery starts by name anyway.
+const maxResolveWait = 5 * time.Second
+
+// waitForAddress waits up to limit for ts to have a resolved IP. It reports
+// false only when ctx ends first.
+func waitForAddress(ctx context.Context, ts *stats.TargetStats, limit time.Duration) bool {
+	if ts.CurrentIP() != "" {
+		return true
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	for ts.CurrentIP() == "" {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return true
+		case <-tick.C:
+		}
+	}
+	return true
 }
 
 // Each target has its own lifetime, while all share the engine's probe limit.
