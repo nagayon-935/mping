@@ -168,7 +168,7 @@ func TestPinger_LookupASN(t *testing.T) {
 		LookupTXT:  mockLookup,
 	})
 	p.asnJitter = func() time.Duration { return 0 }
-	p.lookupASN(target, "8.8.8.8")
+	p.lookupASN(context.Background(), target, "8.8.8.8")
 	if target.GetView().ASN != "AS15169" {
 		t.Errorf("lookupASN did not set ASN on target")
 	}
@@ -241,7 +241,7 @@ func TestLookupASN_ReturnsEarlyAfterStop(t *testing.T) {
 	p.asnJitter = func() time.Duration { return 0 }
 	p.Stop()
 
-	p.lookupASN(target, "8.8.8.8")
+	p.lookupASN(context.Background(), target, "8.8.8.8")
 
 	if called {
 		t.Error("lookupASN invoked LookupTXT after Stop(); expected early return")
@@ -488,4 +488,24 @@ func TestGetASNInfo_SkipsPrivateAndCGNATByDefaultAndCachesOrgByASN(t *testing.T)
 			t.Fatalf("org TXT queries = %d, want 1 (second IP in AS15169 must reuse cached org)", orgQueries)
 		}
 	})
+}
+
+// A lookup for an address the target has since moved away from must not
+// label the new address with the old one's ASN.
+func TestLookupASN_DropsTheResultForAnAddressNoLongerInUse(t *testing.T) {
+	// Arrange
+	target := stats.NewTargetStats("example.test")
+	target.SetIP("192.0.2.2")
+	p := NewPingerWithOptions(nil, Options{AsnEnabled: true, LookupTXT: func(string) ([]string, error) {
+		return []string{"64500 | 192.0.2.0/24 | JP | apnic | 2000-01-01"}, nil
+	}})
+	p.asnJitter = func() time.Duration { return 0 }
+
+	// Act
+	p.lookupASN(context.Background(), target, "192.0.2.1")
+
+	// Assert
+	if asn := target.GetView().ASN; asn != "" {
+		t.Fatalf("ASN = %q from the old address's lookup", asn)
+	}
 }

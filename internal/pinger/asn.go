@@ -45,18 +45,20 @@ type ASNInfo struct {
 	Org     string // "Google LLC"
 }
 
-// lookupASN runs on a pinger-owned metadata goroutine.
-// Its DNS calls share the pinger lifetime, so Stop cancels them and Wait
-// joins the metadata goroutine before its statistics can be reused.
-func (p *Pinger) lookupASN(t *stats.TargetStats, ipStr string) {
+// lookupASN runs on a pinger-owned metadata goroutine. ctx is the target's
+// resolution context, so removing the target cancels it; the pinger lifetime
+// cancels its DNS calls too, and Wait joins the goroutine before the
+// statistics can be reused. A result for an address the target has since
+// left is dropped.
+func (p *Pinger) lookupASN(ctx context.Context, t *stats.TargetStats, ipStr string) {
 	select {
 	case <-p.done:
 		return
 	default:
 	}
-	info := p.getASNInfo(ipStr)
-	if info.Number != "" {
-		t.SetASNInfo(info.Number, info.Country, info.Org)
+	info := p.getASNInfoContext(ctx, ipStr)
+	if info.Number != "" && ctx.Err() == nil {
+		t.SetASNInfoForIP(ipStr, info.Number, info.Country, info.Org)
 	}
 }
 

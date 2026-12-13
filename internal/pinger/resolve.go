@@ -165,12 +165,12 @@ func (p *Pinger) resolveTargetContext(ctx context.Context, t *stats.TargetStats)
 	t.SetIP(ipStr)
 	if p.AsnEnabled {
 		p.wg.Go(func() {
-			p.lookupASN(t, ipStr)
+			p.lookupASN(ctx, t, ipStr)
 		})
 	}
 	if p.PtrEnabled {
 		p.wg.Go(func() {
-			p.lookupPTR(t, ipStr)
+			p.lookupPTR(ctx, t, ipStr)
 		})
 	}
 	return addr

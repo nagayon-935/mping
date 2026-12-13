@@ -14,26 +14,22 @@ import (
 var ptrLookupTimeout = 3 * time.Second
 
 // lookupPTR performs a (potentially slow) reverse DNS (PTR) lookup for ipStr
-// and records the result on t. The pinger lifetime cancels its DNS calls;
-// Wait joins the metadata goroutine before the target statistics are reused.
-func (p *Pinger) lookupPTR(t *stats.TargetStats, ipStr string) {
+// and records the result on t, unless t has left that address since. ctx is
+// the target's resolution context, so removing the target cancels it; the
+// pinger lifetime cancels its DNS calls too, and Wait joins the goroutine
+// before the target statistics are reused.
+func (p *Pinger) lookupPTR(ctx context.Context, t *stats.TargetStats, ipStr string) {
 	select {
 	case <-p.done:
 		return
 	default:
 	}
-	name := p.getPTR(ipStr)
-	if name != "" {
-		t.SetPTR(name)
+	name := p.getPTRContext(ctx, ipStr)
+	if name != "" && ctx.Err() == nil {
+		t.SetPTRForIP(ipStr, name)
 	}
 }
 
-// getPTR resolves ipStr's PTR (reverse DNS) record, using ptrCache to avoid
-// repeat lookups for the same IP. Returns "" on any failure — no PTR
-// record, timeout, or Stop() firing mid-lookup — so callers fall back to
-// displaying the plain IP. Failures are deliberately not cached (mirroring
-// getASNInfo's NA handling): a transient resolver hiccup shouldn't
-// permanently block a later retry.
 func (p *Pinger) getPTR(ipStr string) string {
 	return p.getPTRContext(context.Background(), ipStr)
 }

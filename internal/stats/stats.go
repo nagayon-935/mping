@@ -163,6 +163,40 @@ func (t *TargetStats) SetASNInfo(number, country, org string) {
 	}
 }
 
+// SetASNInfoForIP is SetASNInfo for a lookup of ip. It is dropped, and
+// reports false, when t has moved to another address since.
+func (t *TargetStats) SetASNInfoForIP(ip, number, country, org string) bool {
+	t.mu.Lock()
+	if t.ip != "" && t.ip != ip {
+		t.mu.Unlock()
+		return false
+	}
+	changed := t.asn != number || t.country != country || t.org != org
+	t.asn, t.country, t.org = number, country, org
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+	return true
+}
+
+// SetPTRForIP is SetPTR for a lookup of ip. It is dropped, and reports
+// false, when t has moved to another address since.
+func (t *TargetStats) SetPTRForIP(ip, name string) bool {
+	t.mu.Lock()
+	if t.ip != "" && t.ip != ip {
+		t.mu.Unlock()
+		return false
+	}
+	changed := t.ptr != name
+	t.ptr = name
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+	return true
+}
+
 // SetPTR records the resolved PTR (reverse DNS) hostname for t's IP.
 func (t *TargetStats) SetPTR(name string) {
 	t.mu.Lock()

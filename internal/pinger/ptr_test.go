@@ -82,7 +82,7 @@ func TestPinger_LookupPTR(t *testing.T) {
 	p := NewPingerWithOptions(nil, Options{PtrEnabled: true, LookupAddr: mockLookup})
 	p.ptrJitter = func() time.Duration { return 0 }
 
-	p.lookupPTR(target, "8.8.8.8")
+	p.lookupPTR(context.Background(), target, "8.8.8.8")
 	if target.GetView().PTR != "dns.google" {
 		t.Errorf("lookupPTR did not set PTR on target, got %q", target.GetView().PTR)
 	}
@@ -102,7 +102,7 @@ func TestLookupPTR_ReturnsEarlyAfterStop(t *testing.T) {
 	p.ptrJitter = func() time.Duration { return 0 }
 	p.Stop()
 
-	p.lookupPTR(target, "8.8.8.8")
+	p.lookupPTR(context.Background(), target, "8.8.8.8")
 
 	if called {
 		t.Error("lookupPTR invoked LookupAddr after Stop(); expected early return")
@@ -272,4 +272,24 @@ func TestGetPTR_JitterAndEmptyName(t *testing.T) {
 			t.Fatal("empty name was cached")
 		}
 	})
+}
+
+// A reverse lookup for an address the target has since moved away from must
+// not name the new address.
+func TestLookupPTR_DropsTheResultForAnAddressNoLongerInUse(t *testing.T) {
+	// Arrange
+	target := stats.NewTargetStats("example.test")
+	target.SetIP("192.0.2.2")
+	p := NewPingerWithOptions(nil, Options{PtrEnabled: true, LookupAddr: func(string) ([]string, error) {
+		return []string{"old.example."}, nil
+	}})
+	p.ptrJitter = func() time.Duration { return 0 }
+
+	// Act
+	p.lookupPTR(context.Background(), target, "192.0.2.1")
+
+	// Assert
+	if ptr := target.GetView().PTR; ptr != "" {
+		t.Fatalf("PTR = %q from the old address's lookup", ptr)
+	}
 }
