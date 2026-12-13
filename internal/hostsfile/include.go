@@ -54,6 +54,11 @@ func resolveIncludePath(baseDir, path string) string {
 	return filepath.Join(baseDir, path)
 }
 
+// includeReader reads one include file. It is a variable so fuzzing, whose
+// inputs can name absolute, "~/" or "../" paths, can be isolated from the
+// host's filesystem; production always uses readIncludeFile.
+var includeReader = readIncludeFile
+
 // readIncludeFile reads a NetBox IP addresses CSV export named by include:
 // and returns its entries; plain host lists are rejected.
 //
@@ -117,7 +122,7 @@ func collectHosts(entries []Entry, includes IncludeList, location, baseDir strin
 		return nil, err
 	}
 	for _, inc := range includes {
-		included, err := readIncludeFile(resolveIncludePath(baseDir, inc))
+		included, err := includeReader(resolveIncludePath(baseDir, inc))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", location, err)
 		}

@@ -1,6 +1,7 @@
 package hostsfile
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,6 +49,11 @@ func FuzzParseYAML(f *testing.F) {
 	} {
 		f.Add([]byte(seed))
 	}
+	// Includes may name absolute, "~/" or "../" paths: never let fuzzing read
+	// the host's files. Every include behaves as a missing file.
+	orig := includeReader
+	includeReader = func(string) ([]Entry, error) { return nil, fs.ErrNotExist }
+	f.Cleanup(func() { includeReader = orig })
 	f.Fuzz(func(t *testing.T, data []byte) {
 		path := filepath.Join(t.TempDir(), "hosts.yaml")
 		if err := os.WriteFile(path, data, 0o600); err != nil {

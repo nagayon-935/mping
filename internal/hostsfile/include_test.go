@@ -1,7 +1,9 @@
 package hostsfile
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -155,5 +157,33 @@ func TestParse_IncludeTildePathIsRelativeToHome(t *testing.T) {
 	}
 	if want := []Entry{{Host: "192.0.2.1"}, {Host: "192.0.2.2", Name: "edge"}}; !reflect.DeepEqual(doc.Hosts, want) {
 		t.Fatalf("hosts = %+v, want %+v", doc.Hosts, want)
+	}
+}
+
+func TestParse_ReadsIncludesThroughTheInjectedReader(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.csv")
+	if err := os.WriteFile(real, []byte("Address\n10.0.0.1/24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hosts := filepath.Join(dir, "hosts.yaml")
+	if err := os.WriteFile(hosts, []byte("include: "+real+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orig := includeReader
+	var asked []string
+	includeReader = func(path string) ([]Entry, error) {
+		asked = append(asked, path)
+		return nil, fs.ErrNotExist
+	}
+	t.Cleanup(func() { includeReader = orig })
+
+	_, err := Parse(hosts)
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Parse error = %v, want the injected reader's error (the real file must not be read)", err)
+	}
+	if len(asked) != 1 || asked[0] != real {
+		t.Fatalf("injected reader asked for %v, want [%s]", asked, real)
 	}
 }
