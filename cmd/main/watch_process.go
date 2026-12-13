@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/privilege"
@@ -53,58 +54,151 @@ func hostsWatchPaths(ctx context.Context, paths func() []string, onChange, onRea
 	return watcher.WatchPaths(ctx, paths, onChange, onReady)
 }
 
-// watchProcessStopTimeout bounds how long the watch process may take to
-// exit once its stdin is closed.
-const watchProcessStopTimeout = 2 * time.Second
+// Timeouts of the watch process's life; variables so tests can shorten them.
+var (
+	// watchProcessStopTimeout bounds how long the watch process may take to
+	// exit once its stdin is closed, before it is killed.
+	watchProcessStopTimeout = 2 * time.Second
+	// watchProcessReadyTimeout bounds how long it may take to register its
+	// first watches and say "ready".
+	watchProcessReadyTimeout = 10 * time.Second
+)
 
-// watchPathsViaProcess has watcher.WatchPaths's contract, with the watching
-// done by `mping __watch`. onChange and onReady run on the calling
-// goroutine; the path set paths returns after each onChange is handed to
-// the process before it looks for further changes.
-func watchPathsViaProcess(ctx context.Context, paths func() []string, onChange, onReady func()) (err error) {
+// maxWatchOutputLine bounds one line from the watch process (an error
+// message is the longest thing it says).
+const maxWatchOutputLine = 64 << 10
+
+// watchChild is a started watch process as watchPathsViaProcess sees it.
+type watchChild struct {
+	stdin  io.WriteCloser
+	stdout io.Reader
+	stderr *limitedBuffer
+	// wait reaps the process; call it only once stdout has been read to EOF.
+	wait func() error
+	kill func()
+}
+
+// startWatchChild starts `mping __watch`; a seam for tests.
+var startWatchChild = func() (*watchChild, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("watch process: %w", err)
+		return nil, err
 	}
 	cmd := exec.Command(exe, watchProcessCommand)
 	cmd.Env = webProcessEnv(os.Environ())
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("watch process: %w", err)
+		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return fmt.Errorf("watch process: %w", err)
+		return nil, err
 	}
 	stderr := &limitedBuffer{max: 4 << 10}
 	cmd.Stderr = stderr
+	// The child runs as the real user from the fork on (see childSysProcAttr).
 	if err := startUnprivileged(cmd, identity{uid: os.Getuid(), gid: os.Getgid()}); err != nil {
-		return fmt.Errorf("watch process: start: %w", err)
+		return nil, fmt.Errorf("start: %w", err)
 	}
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
+	return &watchChild{
+		stdin: stdin, stdout: stdout, stderr: stderr,
+		wait: cmd.Wait,
+		kill: func() { _ = cmd.Process.Kill() },
+	}, nil
+}
+
+// childStderr is what the child wrote to its stderr, if anything.
+func childStderr(c *watchChild) string {
+	if c.stderr == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.stderr.String())
+}
+
+// childExit is what the reader goroutine learned when the child's stdout
+// ended.
+type childExit struct {
+	scanErr error
+	waitErr error
+}
+
+// watchPathsViaProcess has watcher.WatchPaths's contract, with the watching
+// done by `mping __watch`. onChange and onReady run on the calling
+// goroutine; the path set paths returns after each onChange is handed to
+// the process before it looks for further changes.
+//
+// Writes to the child run on their own goroutine and the child is stopped
+// by its own supervisor when ctx ends, so a child that stops reading its
+// stdin cannot keep this function from returning. The child's stdout is
+// read to EOF before it is reaped, so its last line (typically "error ...")
+// is never lost.
+func watchPathsViaProcess(ctx context.Context, paths func() []string, onChange, onReady func()) error {
+	child, err := startWatchChild()
+	if err != nil {
+		return fmt.Errorf("watch process: %w", err)
+	}
 	quit := make(chan struct{})
-	defer func() {
-		close(quit)
-		_ = stdin.Close()
+	finished := make(chan struct{}) // the reader goroutine has reaped the child
+
+	// terminate closes the child's stdin, its signal to exit, and kills it
+	// if it does not.
+	var once sync.Once
+	terminate := func() {
+		once.Do(func() {
+			_ = child.stdin.Close()
+			t := time.AfterFunc(watchProcessStopTimeout, child.kill)
+			go func() {
+				<-finished
+				t.Stop()
+			}()
+		})
+	}
+	go func() { // supervisor
 		select {
-		case <-exited:
-		case <-time.After(watchProcessStopTimeout):
-			_ = cmd.Process.Kill()
-			<-exited
+		case <-ctx.Done():
+			terminate()
+		case <-quit:
 		}
 	}()
+	defer func() {
+		close(quit)
+		terminate()
+		<-finished
+	}()
 
+	var exit childExit
 	lines := make(chan string)
 	go func() {
+		defer close(finished)
 		defer close(lines)
-		sc := bufio.NewScanner(stdout)
+		sc := bufio.NewScanner(child.stdout)
+		sc.Buffer(make([]byte, 0, 4096), maxWatchOutputLine)
+	scan:
 		for sc.Scan() {
 			select {
 			case lines <- sc.Text():
+			case <-quit:
+				break scan
+			}
+		}
+		exit.scanErr = sc.Err()
+		if exit.scanErr != nil {
+			child.kill() // it is not speaking our protocol
+		}
+		_, _ = io.Copy(io.Discard, child.stdout) // never leave the child blocked on a full pipe
+		exit.waitErr = child.wait()
+	}()
+
+	sendCh := make(chan []byte, 1)
+	writeErr := make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case b := <-sendCh:
+				if _, err := child.stdin.Write(b); err != nil {
+					writeErr <- err
+					return
+				}
 			case <-quit:
 				return
 			}
@@ -115,32 +209,60 @@ func watchPathsViaProcess(ctx context.Context, paths func() []string, onChange, 
 		if err != nil {
 			return fmt.Errorf("watch process: %w", err)
 		}
-		if _, err := stdin.Write(append(b, '\n')); err != nil {
-			return fmt.Errorf("watch process: send paths: %w", err)
+		if len(b)+1 > maxWatchInputLine {
+			return fmt.Errorf("watch process: the watched path set is too large (%d bytes, at most %d)", len(b)+1, maxWatchInputLine)
 		}
-		return nil
+		select {
+		case sendCh <- append(b, '\n'):
+			return nil
+		default:
+			// The child alternates with us, so the last set is long gone.
+			return errors.New("watch process: it is not reading its input")
+		}
 	}
 	if err := send(); err != nil {
 		return err
 	}
+
+	readyTimer := time.NewTimer(watchProcessReadyTimeout)
+	defer readyTimer.Stop()
+	readyTimeout := readyTimer.C
+	ready := false
+	var sendFailure error
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-readyTimeout:
+			return fmt.Errorf("watch process: not ready within %s", watchProcessReadyTimeout)
+		case err := <-writeErr:
+			// The child most likely died; what it said before is the better
+			// report, so read on (killing it if it is merely stuck).
+			sendFailure = fmt.Errorf("send paths: %w", err)
+			writeErr = nil
+			child.kill()
 		case line, ok := <-lines:
 			if !ok {
 				err := errors.New("watch process exited unexpectedly")
-				if detail := strings.TrimSpace(stderr.String()); detail != "" {
+				if detail := childStderr(child); detail != "" {
 					err = fmt.Errorf("%w (%s)", err, detail)
 				}
-				return err
+				return errors.Join(err, exit.scanErr, sendFailure)
 			}
 			switch line {
 			case "ready":
+				if ready {
+					return errors.New("watch process: protocol error: ready twice")
+				}
+				ready = true
+				readyTimeout = nil
 				if onReady != nil {
 					onReady()
 				}
 			case "change":
+				if !ready {
+					return errors.New("watch process: protocol error: change before ready")
+				}
 				onChange()
 				if err := send(); err != nil {
 					return err
@@ -222,9 +344,22 @@ func runWatchProcess(in io.Reader, out io.Writer) int {
 	// paths, onChange and onReady all run on WatchPaths's goroutine, so
 	// current needs no lock.
 	paths := func() []string { return current }
-	onReady := func() { fmt.Fprintln(out, "ready") }
+	// A parent that no longer reads our output is gone or stuck: stop
+	// watching rather than carry on unheard.
+	var outErr error
+	say := func(line string) bool {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			outErr = fmt.Errorf("watch process: write: %w", err)
+			cancel()
+			return false
+		}
+		return true
+	}
+	onReady := func() { say("ready") }
 	onChange := func() {
-		fmt.Fprintln(out, "change")
+		if !say("change") {
+			return
+		}
 		select {
 		case current = <-sets:
 		case <-ctx.Done():
@@ -232,6 +367,9 @@ func runWatchProcess(in io.Reader, out io.Writer) int {
 	}
 	if err := watcher.WatchPaths(ctx, paths, onChange, onReady); err != nil {
 		return fail(err)
+	}
+	if outErr != nil {
+		return 1 // the parent cannot hear a report
 	}
 	if err := inputErr(); err != nil {
 		return fail(err)

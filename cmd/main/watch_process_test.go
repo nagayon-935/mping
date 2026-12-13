@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -56,9 +58,10 @@ func waitSignal(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-// writeUntilChange rewrites path until the watcher reports a change: the
-// first write can land before the child's directory watch is effective on
-// some backends only in theory, but retrying keeps the test free of sleeps.
+// writeUntilChange rewrites path until the watcher reports a change. The
+// first write can precede the child's registration of path's directory, so
+// a later one is what gets reported; the caller must know no other change
+// can be pending, or this would return on that one.
 func writeUntilChange(t *testing.T, path string, ch <-chan struct{}) {
 	t.Helper()
 	deadline := time.After(10 * time.Second)
@@ -77,36 +80,59 @@ func writeUntilChange(t *testing.T, path string, ch <-chan struct{}) {
 }
 
 func TestWatchProcessReportsChangesAndFollowsNewPaths(t *testing.T) {
-	// Arrange: a hosts file whose first change names an include that does
-	// not exist yet, as an edit adding `include:` would.
-	dir := t.TempDir()
-	hosts := filepath.Join(dir, "hosts.yaml")
-	include := filepath.Join(dir, "more.yaml")
+	// Arrange: the hosts file's directory is watched from the start; the
+	// include lives in a second directory the child knows nothing about.
+	root := t.TempDir()
+	hostsDir, includeDir := filepath.Join(root, "hosts"), filepath.Join(root, "inc")
+	for _, d := range []string{hostsDir, includeDir} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hosts := filepath.Join(hostsDir, "hosts.yaml")
+	include := filepath.Join(includeDir, "more.yaml")
 	if err := os.WriteFile(hosts, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
 	set := []string{hosts}
+	calls := 0
+	sent := make(chan struct{}, 8) // one per path set handed to the child
 	paths := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
+		calls++
+		sent <- struct{}{}
 		return append([]string(nil), set...)
 	}
 	c := startWatchCall(t, paths)
+	waitSignal(t, sent, "the initial path set")
 	waitSignal(t, c.ready, "the watch process to register its watches")
 
-	// Act + Assert: a change to the hosts file reaches the parent.
+	// Act: one edit to the hosts file, which now names the include (as an
+	// `include:` edit would).
 	mu.Lock()
 	set = []string{hosts, include}
 	mu.Unlock()
-	writeUntilChange(t, hosts, c.change)
+	if err := os.WriteFile(hosts, []byte("include: [../inc/more.yaml]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	// The parent hands the child the path set it read after the change, so
-	// creating the newly named include is reported too.
+	// Assert: that edit is reported once, and the parent then hands the
+	// child the path set it reads after it.
+	waitSignal(t, c.change, "the change to the hosts file")
+	waitSignal(t, sent, "the path set sent after the change")
+	select {
+	case <-c.change:
+		t.Fatal("a second change was reported for a single edit")
+	default:
+	}
+
+	// Only the include can be reported now: nothing else is touched.
 	writeUntilChange(t, include, c.change)
 }
 
-func TestWatchProcessCancelEndsTheChild(t *testing.T) {
+func TestWatchPathsViaProcessCancelReturnsNil(t *testing.T) {
 	// Arrange
 	dir := t.TempDir()
 	hosts := filepath.Join(dir, "hosts.yaml")
@@ -125,6 +151,51 @@ func TestWatchProcessCancelEndsTheChild(t *testing.T) {
 		c.done <- nil // for the cleanup
 	case <-time.After(10 * time.Second):
 		t.Fatal("watchPathsViaProcess did not return after cancel")
+	}
+}
+
+func TestWatchProcessExitsByItselfWhenItsStdinCloses(t *testing.T) {
+	// Arrange: run the real child directly, so nothing but its own logic
+	// (no kill) can end it.
+	dir := t.TempDir()
+	hosts := filepath.Join(dir, "hosts.yaml")
+	cmd := exec.Command(os.Args[0], watchProcessCommand)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() }) // only if the test failed before Wait
+	if _, err := io.WriteString(stdin, `["`+hosts+`"]`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(stdout)
+	if line, err := r.ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("first line = %q, %v; want ready", line, err)
+	}
+
+	// Act
+	_ = stdin.Close()
+
+	// Assert: it ends on its own, successfully.
+	waited := make(chan error, 1)
+	go func() {
+		_, _ = io.Copy(io.Discard, r)
+		waited <- cmd.Wait()
+	}()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("watch process exit = %v, want status 0", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watch process did not exit after its stdin closed")
 	}
 }
 
