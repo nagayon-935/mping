@@ -158,19 +158,40 @@ func TestGetASNInfo_NA_ReturnsEmpty(t *testing.T) {
 	}
 }
 
+// TestPinger_LookupASN verifies lookupASN sets the target's ASN field on a
+// successful lookup, and that a lookup for an address the target has since
+// moved away from does not label the new address with the old one's ASN.
 func TestPinger_LookupASN(t *testing.T) {
-	mockLookup := func(query string) ([]string, error) {
-		return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
+	tests := []struct {
+		name     string
+		targetIP string // address the target currently uses; "" leaves the default
+		lookupIP string
+		txt      string
+		wantASN  string
+	}{
+		{name: "sets ASN on the target", lookupIP: "8.8.8.8", txt: "15169 | 8.8.8.0/24 | US | arin | 1992-12-01", wantASN: "AS15169"},
+		{name: "drops the result for an address no longer in use", targetIP: "192.0.2.2", lookupIP: "192.0.2.1", txt: "64500 | 192.0.2.0/24 | JP | apnic | 2000-01-01", wantASN: ""},
 	}
-	target := stats.NewTargetStats("8.8.8.8")
-	p := NewPingerWithOptions(nil, Options{
-		AsnEnabled: true,
-		LookupTXT:  mockLookup,
-	})
-	p.asnJitter = func() time.Duration { return 0 }
-	p.lookupASN(context.Background(), target, "8.8.8.8")
-	if target.GetView().ASN != "AS15169" {
-		t.Errorf("lookupASN did not set ASN on target")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			target := stats.NewTargetStats("example.test")
+			if tt.targetIP != "" {
+				target.SetIP(tt.targetIP)
+			}
+			p := NewPingerWithOptions(nil, Options{AsnEnabled: true, LookupTXT: func(string) ([]string, error) {
+				return []string{tt.txt}, nil
+			}})
+			p.asnJitter = func() time.Duration { return 0 }
+
+			// Act
+			p.lookupASN(context.Background(), target, tt.lookupIP)
+
+			// Assert
+			if asn := target.GetView().ASN; asn != tt.wantASN {
+				t.Fatalf("ASN = %q, want %q", asn, tt.wantASN)
+			}
+		})
 	}
 }
 
@@ -488,26 +509,6 @@ func TestGetASNInfo_SkipsPrivateAndCGNATByDefaultAndCachesOrgByASN(t *testing.T)
 			t.Fatalf("org TXT queries = %d, want 1 (second IP in AS15169 must reuse cached org)", orgQueries)
 		}
 	})
-}
-
-// A lookup for an address the target has since moved away from must not
-// label the new address with the old one's ASN.
-func TestLookupASN_DropsTheResultForAnAddressNoLongerInUse(t *testing.T) {
-	// Arrange
-	target := stats.NewTargetStats("example.test")
-	target.SetIP("192.0.2.2")
-	p := NewPingerWithOptions(nil, Options{AsnEnabled: true, LookupTXT: func(string) ([]string, error) {
-		return []string{"64500 | 192.0.2.0/24 | JP | apnic | 2000-01-01"}, nil
-	}})
-	p.asnJitter = func() time.Duration { return 0 }
-
-	// Act
-	p.lookupASN(context.Background(), target, "192.0.2.1")
-
-	// Assert
-	if asn := target.GetView().ASN; asn != "" {
-		t.Fatalf("ASN = %q from the old address's lookup", asn)
-	}
 }
 
 // TestLookupsForContext_StopWhenCallerCancels verifies the MTR hop annotator

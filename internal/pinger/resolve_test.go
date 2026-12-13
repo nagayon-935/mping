@@ -100,42 +100,39 @@ func (f *fakeDNS) resolver() *net.Resolver {
 	}
 }
 
-func TestResolveIPAddrContext_IP4DoesNotWaitForAAAA(t *testing.T) {
-	// Arrange: a DNS server that answers A immediately but never answers AAAA.
-	dns := startFakeDNS(t, true)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	// Act
-	addr, err := ResolveIPAddrContext(ctx, dns.resolver(), "ip4", "host.example.test.")
-
-	// Assert
-	if err != nil {
-		t.Fatalf("ip4 lookup failed while only AAAA was unanswered: %v", err)
+func TestResolveIPAddrContext_QueriesOnlyTheRequestedFamily(t *testing.T) {
+	tests := []struct {
+		name        string
+		network     string
+		dropAAAA    bool // a DNS server that answers A immediately but never answers AAAA
+		wantAddr    string
+		unwantedQ   dnsmessage.Type
+		unwantedMsg string
+	}{
+		{"ip4 does not wait for AAAA", "ip4", true, "192.0.2.10", dnsmessage.TypeAAAA, "ip4 lookup sent an AAAA query; want A only"},
+		{"ip6 queries only AAAA", "ip6", false, "2001:db8::10", dnsmessage.TypeA, "ip6 lookup sent an A query; want AAAA only"},
 	}
-	if got := addr.IP.String(); got != "192.0.2.10" {
-		t.Errorf("addr = %s, want 192.0.2.10", got)
-	}
-	if dns.queried(dnsmessage.TypeAAAA) {
-		t.Error("ip4 lookup sent an AAAA query; want A only")
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			dns := startFakeDNS(t, tt.dropAAAA)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
 
-func TestResolveIPAddrContext_IP6QueriesOnlyAAAA(t *testing.T) {
-	dns := startFakeDNS(t, false)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+			// Act
+			addr, err := ResolveIPAddrContext(ctx, dns.resolver(), tt.network, "host.example.test.")
 
-	addr, err := ResolveIPAddrContext(ctx, dns.resolver(), "ip6", "host.example.test.")
-
-	if err != nil {
-		t.Fatalf("ip6 lookup: %v", err)
-	}
-	if got := addr.IP.String(); got != "2001:db8::10" {
-		t.Errorf("addr = %s, want 2001:db8::10", got)
-	}
-	if dns.queried(dnsmessage.TypeA) {
-		t.Error("ip6 lookup sent an A query; want AAAA only")
+			// Assert
+			if err != nil {
+				t.Fatalf("%s lookup failed: %v", tt.network, err)
+			}
+			if got := addr.IP.String(); got != tt.wantAddr {
+				t.Errorf("addr = %s, want %s", got, tt.wantAddr)
+			}
+			if dns.queried(tt.unwantedQ) {
+				t.Error(tt.unwantedMsg)
+			}
+		})
 	}
 }
 
