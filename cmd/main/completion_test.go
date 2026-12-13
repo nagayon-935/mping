@@ -55,59 +55,35 @@ func TestGenerateCompletion_AllShellsIncludeEveryFlag(t *testing.T) {
 	}
 }
 
+// TestGenerateCompletion_ShellMarkers checks each shell's registration marker
+// and the file-taking flag handling (file completion for zsh, file-forcing -F
+// for fish, the -f|--file case branch for bash).
 func TestGenerateCompletion_ShellMarkers(t *testing.T) {
+	tests := []struct {
+		name  string
+		shell string
+		want  string
+		desc  string
+	}{
+		{"bash registration", "bash", "complete -o filenames -F _mping mping", "registration marker"},
+		{"zsh compdef", "zsh", "#compdef mping", "#compdef marker"},
+		{"fish registration", "fish", "complete -c mping", "complete -c mping marker"},
+		{"zsh file flags", "zsh", "_files", "_files for file-taking flags"},
+		{"fish file long option", "fish", "-l file", "file-forcing (-F) for --file"},
+		{"fish force file", "fish", "-F", "file-forcing (-F) for --file"},
+		{"bash file case branch", "bash", "-f|--file", "-f|--file case branch"},
+	}
 	fs := newCompletionFlagSet()
-
-	bash, err := generateCompletion("bash", fs)
-	if err != nil {
-		t.Fatalf("bash: %v", err)
-	}
-	if !strings.Contains(bash, "complete -o filenames -F _mping mping") {
-		t.Errorf("bash completion missing registration marker; got:\n%s", bash)
-	}
-
-	zsh, err := generateCompletion("zsh", fs)
-	if err != nil {
-		t.Fatalf("zsh: %v", err)
-	}
-	if !strings.Contains(zsh, "#compdef mping") {
-		t.Errorf("zsh completion missing #compdef marker; got:\n%s", zsh)
-	}
-
-	fish, err := generateCompletion("fish", fs)
-	if err != nil {
-		t.Fatalf("fish: %v", err)
-	}
-	if !strings.Contains(fish, "complete -c mping") {
-		t.Errorf("fish completion missing complete -c mping marker; got:\n%s", fish)
-	}
-}
-
-func TestGenerateCompletion_FileFlags(t *testing.T) {
-	fs := newCompletionFlagSet()
-
-	zsh, err := generateCompletion("zsh", fs)
-	if err != nil {
-		t.Fatalf("zsh: %v", err)
-	}
-	if !strings.Contains(zsh, "_files") {
-		t.Errorf("zsh completion missing _files for file-taking flags; got:\n%s", zsh)
-	}
-
-	fish, err := generateCompletion("fish", fs)
-	if err != nil {
-		t.Fatalf("fish: %v", err)
-	}
-	if !strings.Contains(fish, "-l file") || !strings.Contains(fish, "-F") {
-		t.Errorf("fish completion missing file-forcing (-F) for --file; got:\n%s", fish)
-	}
-
-	bash, err := generateCompletion("bash", fs)
-	if err != nil {
-		t.Fatalf("bash: %v", err)
-	}
-	if !strings.Contains(bash, "-f|--file") {
-		t.Errorf("bash completion missing -f|--file case branch; got:\n%s", bash)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script, err := generateCompletion(tt.shell, fs)
+			if err != nil {
+				t.Fatalf("%s: %v", tt.shell, err)
+			}
+			if !strings.Contains(script, tt.want) {
+				t.Errorf("%s completion missing %s (%q); got:\n%s", tt.shell, tt.desc, tt.want, script)
+			}
+		})
 	}
 }
 

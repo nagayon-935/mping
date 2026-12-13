@@ -110,25 +110,6 @@ func TestNewPortChecker_EmptySpecsAndTargets(t *testing.T) {
 
 // ---- PortChecker.Stop/Wait tests ----
 
-func TestPortChecker_StartStop(t *testing.T) {
-	targets := []*stats.TargetStats{stats.NewTargetStats("host1")}
-	specs := []PortSpec{{Port: 9, Protocol: "tcp"}} // discard port, won't connect
-	pc := NewPortChecker(targets, specs, 10*time.Second, 10*time.Millisecond, BindConfig{})
-
-	pc.Start()
-	// Stop should not block or panic
-	done := make(chan struct{})
-	go func() {
-		pc.Stop()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Stop() did not return within timeout")
-	}
-}
-
 // TestPortChecker_Wait verifies that Wait() actually joins every per-(target,spec)
 // loop goroutine spawned by Start(), rather than just cancelling their context.
 func TestPortChecker_Wait(t *testing.T) {
@@ -425,13 +406,24 @@ func TestPortChecker_LoopWaitsForIP(t *testing.T) {
 
 // TestPortChecker_LoopStopsWhileWaitingForIP verifies that Stop() cancels the
 // DNS-wait loop before maxDNSWait expires.
-func TestPortChecker_LoopStopsWhileWaitingForIP(t *testing.T) {
+// Stop must not block or panic, and the loop must exit (Wait returns) even
+// when the target never resolves to an IP.
+func TestPortChecker_StopReturnsAndLoopStopsWhileWaitingForIP(t *testing.T) {
 	tgt := stats.NewTargetStats("never-resolved")
-	spec := PortSpec{Port: 9, Protocol: "tcp"}
+	spec := PortSpec{Port: 9, Protocol: "tcp"} // discard port, won't connect
 	pc := NewPortChecker([]*stats.TargetStats{tgt}, []PortSpec{spec}, time.Hour, 10*time.Millisecond, BindConfig{})
 
 	pc.Start()
-	pc.Stop()
+	stopped := make(chan struct{})
+	go func() {
+		pc.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop() did not return within timeout")
+	}
 
 	done := make(chan struct{})
 	go func() {

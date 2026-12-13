@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nagayon-935/mping/internal/mtr"
+	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/stats"
-	ui "github.com/nagayon-935/mping/internal/ui"
+	"github.com/nagayon-935/mping/internal/ui"
 )
 
 type partialRegistrationPinger struct {
@@ -171,5 +175,113 @@ func TestDeletingDuplicateOccurrencePreservesExactGroup(t *testing.T) {
 	}
 	if !reflect.DeepEqual(s.cfg.groups, []ui.TargetGroup{{Name: "second", Indices: []int{0}}}) {
 		t.Fatalf("wrong duplicate retained: %v", s.cfg.groups)
+	}
+}
+
+func TestPublishTargetsAdvancesPublishVersionAfterStore(t *testing.T) {
+	s := &supervisor{}
+	p := webProvider{snapshot: s.targetSnap.Load, publishVersion: s.targetPub.Load}
+	before := p.PublishVersion()
+	s.publishTargets()
+	if s.targetSnap.Load() == nil {
+		t.Fatal("snapshot not published")
+	}
+	if p.PublishVersion() == before {
+		t.Fatal("publish version did not advance")
+	}
+}
+
+// TestLiveReloadSwitchesRouteModeWithoutRestarting checks that a reload that
+// only switches between traceroute and mtr replaces the route engine in
+// place, keeping the ping counters, while turning route monitoring off still
+// takes the full-rebuild path.
+func TestLiveReloadSwitchesRouteModeWithoutRestarting(t *testing.T) {
+	cfg, _, _, _, err := parseArgs([]string{"-T", "192.0.2.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := []targetSpec{{Host: "192.0.2.1"}}
+	targets := buildTargetsForIteration(specs, cfg)
+	s := newSupervisor(supervisorConfig{config: cfg, specs: specs, targets: targets,
+		makePinger: fixedPinger(&fakePinger{}), interval: time.Second, timeout: time.Second})
+	s.Start()
+	defer s.Shutdown()
+	if err := s.startPinger(); err != nil {
+		t.Fatal(err)
+	}
+	targets[0].OnSuccess(3*time.Millisecond, 64)
+	engine := func() (e *mtr.Engine) {
+		_ = s.editTargets(func(s *supervisor) error { e = s.routeEngine; return nil })
+		return e
+	}
+	before := engine()
+
+	monitor := cfg
+	monitor.trace, monitor.mtr = false, true
+	applied, reason, err := s.reloadLive(monitor, specs, nil)
+	if err != nil || !applied || !strings.Contains(reason, "switched to mtr") {
+		t.Fatalf("reload = %v %q %v, want a live switch to mtr", applied, reason, err)
+	}
+	if after := engine(); after == nil || after == before {
+		t.Fatal("the route engine was not replaced")
+	}
+	set := s.liveTargets()
+	if set.Route != ui.RouteMonitor {
+		t.Errorf("route mode = %v, want RouteMonitor", set.Route)
+	}
+	if v := set.Targets[0].GetView(); v.Recv != 1 {
+		t.Errorf("ping counters lost: recv = %d", v.Recv)
+	}
+
+	off := monitor
+	off.mtr = false
+	if ok, reason, err := s.reloadLive(off, specs, nil); ok || err != nil || !strings.Contains(reason, "traceroute/mtr") {
+		t.Fatalf("turning route monitoring off = %v %q %v, want a rebuild", ok, reason, err)
+	}
+}
+
+// TestRun_LiveHostEdits drives the TUI's OnAddHost / OnDeleteTarget callbacks
+// through run(): valid edits apply live to the running session (one
+// persistent UI run, no reload), and rejected edits leave the target list
+// untouched.
+func TestRun_LiveHostEdits(t *testing.T) {
+	tests := []struct {
+		name        string
+		hosts       []string
+		edit        func(ui.RunOptions) error
+		wantErr     bool
+		wantTargets int
+	}{
+		{"adding a new host keeps the session", []string{"example.com"}, func(o ui.RunOptions) error { return o.OnAddHost("newhost.example.com") }, false, 2},
+		{"adding a duplicate host is rejected", []string{"example.com"}, func(o ui.RunOptions) error { return o.OnAddHost("example.com") }, true, 1},
+		{"deleting one host keeps the session", []string{"host-a", "host-b"}, func(o ui.RunOptions) error { return o.OnDeleteTarget(o.Targets[1].ID()) }, false, 1},
+		{"deleting the last host is rejected", []string{"example.com"}, func(o ui.RunOptions) error { return o.OnDeleteTarget(o.Targets[0].ID()) }, true, 1},
+		{"deleting an unknown target is rejected", []string{"example.com"}, func(o ui.RunOptions) error { return o.OnDeleteTarget(0) }, true, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			uiRuns := 0
+			stubRunSeams(t, func(opts ui.RunOptions) error {
+				uiRuns++
+				if err := tt.edit(opts); (err != nil) != tt.wantErr {
+					t.Errorf("edit error = %v, wantErr %v", err, tt.wantErr)
+				}
+				if got := len(opts.TargetSource().Targets); got != tt.wantTargets {
+					t.Errorf("live target count = %d, want %d", got, tt.wantTargets)
+				}
+				return nil
+			})
+			newPinger = func([]*stats.TargetStats, pinger.Options) pingerController { return newLiveFakePinger() }
+
+			var out, errOut bytes.Buffer
+			code := run(append([]string{"-S", "10.0.0.2"}, tt.hosts...), &out, &errOut)
+
+			if code != 0 {
+				t.Fatalf("expected 0, got %d; stderr: %s", code, errOut.String())
+			}
+			if uiRuns != 1 {
+				t.Fatalf("expected one persistent UI run, got %d", uiRuns)
+			}
+		})
 	}
 }

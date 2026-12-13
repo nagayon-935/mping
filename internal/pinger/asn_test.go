@@ -158,19 +158,40 @@ func TestGetASNInfo_NA_ReturnsEmpty(t *testing.T) {
 	}
 }
 
+// TestPinger_LookupASN verifies lookupASN sets the target's ASN field on a
+// successful lookup, and that a lookup for an address the target has since
+// moved away from does not label the new address with the old one's ASN.
 func TestPinger_LookupASN(t *testing.T) {
-	mockLookup := func(query string) ([]string, error) {
-		return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
+	tests := []struct {
+		name     string
+		targetIP string // address the target currently uses; "" leaves the default
+		lookupIP string
+		txt      string
+		wantASN  string
+	}{
+		{name: "sets ASN on the target", lookupIP: "8.8.8.8", txt: "15169 | 8.8.8.0/24 | US | arin | 1992-12-01", wantASN: "AS15169"},
+		{name: "drops the result for an address no longer in use", targetIP: "192.0.2.2", lookupIP: "192.0.2.1", txt: "64500 | 192.0.2.0/24 | JP | apnic | 2000-01-01", wantASN: ""},
 	}
-	target := stats.NewTargetStats("8.8.8.8")
-	p := NewPingerWithOptions(nil, Options{
-		AsnEnabled: true,
-		LookupTXT:  mockLookup,
-	})
-	p.asnJitter = func() time.Duration { return 0 }
-	p.lookupASN(context.Background(), target, "8.8.8.8")
-	if target.GetView().ASN != "AS15169" {
-		t.Errorf("lookupASN did not set ASN on target")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			target := stats.NewTargetStats("example.test")
+			if tt.targetIP != "" {
+				target.SetIP(tt.targetIP)
+			}
+			p := NewPingerWithOptions(nil, Options{AsnEnabled: true, LookupTXT: func(string) ([]string, error) {
+				return []string{tt.txt}, nil
+			}})
+			p.asnJitter = func() time.Duration { return 0 }
+
+			// Act
+			p.lookupASN(context.Background(), target, tt.lookupIP)
+
+			// Assert
+			if asn := target.GetView().ASN; asn != tt.wantASN {
+				t.Fatalf("ASN = %q, want %q", asn, tt.wantASN)
+			}
+		})
 	}
 }
 
@@ -490,22 +511,61 @@ func TestGetASNInfo_SkipsPrivateAndCGNATByDefaultAndCachesOrgByASN(t *testing.T)
 	})
 }
 
-// A lookup for an address the target has since moved away from must not
-// label the new address with the old one's ASN.
-func TestLookupASN_DropsTheResultForAnAddressNoLongerInUse(t *testing.T) {
-	// Arrange
-	target := stats.NewTargetStats("example.test")
-	target.SetIP("192.0.2.2")
-	p := NewPingerWithOptions(nil, Options{AsnEnabled: true, LookupTXT: func(string) ([]string, error) {
-		return []string{"64500 | 192.0.2.0/24 | JP | apnic | 2000-01-01"}, nil
-	}})
-	p.asnJitter = func() time.Duration { return 0 }
+// TestLookupsForContext_StopWhenCallerCancels verifies the MTR hop annotator
+// can abandon a slow ASN or PTR lookup: the call returns once the caller's
+// context is cancelled, and the abandoned result is not cached.
+func TestLookupsForContext_StopWhenCallerCancels(t *testing.T) {
+	blockUntilCancelled := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	tests := []struct {
+		name   string
+		opts   Options
+		lookup func(p *Pinger, ctx context.Context) string
+		cached func(p *Pinger) bool
+	}{
+		{
+			name: "ASN",
+			opts: Options{LookupTXTContext: func(ctx context.Context, _ string) ([]string, error) { return nil, blockUntilCancelled(ctx) }},
+			lookup: func(p *Pinger, ctx context.Context) string {
+				return p.GetASNInfoForContext(ctx, "192.0.2.1").Number
+			},
+			cached: func(p *Pinger) bool { _, ok := p.asnCache["192.0.2.1"]; return ok },
+		},
+		{
+			name: "PTR",
+			opts: Options{LookupAddrContext: func(ctx context.Context, _ string) ([]string, error) { return nil, blockUntilCancelled(ctx) }},
+			lookup: func(p *Pinger, ctx context.Context) string {
+				return p.GetPTRForContext(ctx, "192.0.2.1")
+			},
+			cached: func(p *Pinger) bool { _, ok := p.ptrCache["192.0.2.1"]; return ok },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			p := NewPingerWithOptions(nil, tt.opts)
+			p.AsnEnabled, p.PtrEnabled = true, true
+			p.asnJitter = func() time.Duration { return 0 }
+			p.ptrJitter = func() time.Duration { return 0 }
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan string, 1)
 
-	// Act
-	p.lookupASN(context.Background(), target, "192.0.2.1")
+			// Act
+			go func() { done <- tt.lookup(p, ctx) }()
+			time.Sleep(20 * time.Millisecond)
+			cancel()
 
-	// Assert
-	if asn := target.GetView().ASN; asn != "" {
-		t.Fatalf("ASN = %q from the old address's lookup", asn)
+			// Assert
+			select {
+			case got := <-done:
+				if got != "" {
+					t.Fatalf("got %q, want empty result for a cancelled lookup", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("lookup ignored the caller's cancellation")
+			}
+			if tt.cached(p) {
+				t.Fatal("cancelled lookup was cached")
+			}
+		})
 	}
 }

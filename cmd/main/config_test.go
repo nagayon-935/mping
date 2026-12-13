@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nagayon-935/mping/internal/hostsfile"
+	"github.com/nagayon-935/mping/internal/stats"
 	"github.com/spf13/pflag"
 )
 
@@ -50,45 +51,62 @@ func TestApplyDocToCfg_Duration(t *testing.T) {
 	}
 }
 
-func TestOverlayThresholdsDoc_YAMLApplied(t *testing.T) {
-	// No threshold flags set → YAML values apply.
-	cfg, _, fs, _, err := parseArgs([]string{"example.com"})
-	if err != nil {
-		t.Fatalf("parseArgs: %v", err)
-	}
+func TestOverlayThresholdsDoc_PrecedenceOfFlagsAndYAML(t *testing.T) {
 	mi := func(v int) *int { return &v }
 	mf := func(v float64) *float64 { return &v }
-	cfg.thresholds = overlayThresholdsDoc(cfg.thresholds, fs, &hostsfile.Thresholds{
-		RTTWarn: mi(25), RTTCrit: mi(90),
-		LossWarn: mf(15), LossCrit: mf(60),
-	})
-	if cfg.thresholds.RTTWarn != 25*time.Millisecond || cfg.thresholds.RTTCrit != 90*time.Millisecond {
-		t.Errorf("rtt from YAML: got %v/%v, want 25ms/90ms", cfg.thresholds.RTTWarn, cfg.thresholds.RTTCrit)
+	tests := []struct {
+		name  string
+		args  []string
+		doc   *hostsfile.Thresholds
+		check func(t *testing.T, th stats.Thresholds)
+	}{
+		{
+			// No threshold flags set -> YAML values apply.
+			name: "YAML values apply when no flag is set",
+			args: []string{"example.com"},
+			doc: &hostsfile.Thresholds{
+				RTTWarn: mi(25), RTTCrit: mi(90),
+				LossWarn: mf(15), LossCrit: mf(60),
+			},
+			check: func(t *testing.T, th stats.Thresholds) {
+				if th.RTTWarn != 25*time.Millisecond || th.RTTCrit != 90*time.Millisecond {
+					t.Errorf("rtt from YAML: got %v/%v, want 25ms/90ms", th.RTTWarn, th.RTTCrit)
+				}
+				if th.LossWarn != 15 || th.LossCrit != 60 {
+					t.Errorf("loss from YAML: got %g/%g, want 15/60", th.LossWarn, th.LossCrit)
+				}
+				// Untouched fields keep flag defaults.
+				if th.JitterWarn != 10*time.Millisecond || th.JitterCrit != 50*time.Millisecond {
+					t.Errorf("jitter should keep defaults: got %v/%v", th.JitterWarn, th.JitterCrit)
+				}
+			},
+		},
+		{
+			// rtt-warn set on CLI -> YAML rtt-warn ignored, others apply.
+			name: "an explicit flag wins over YAML while other YAML values apply",
+			args: []string{"--rtt-warn", "40", "example.com"},
+			doc:  &hostsfile.Thresholds{RTTWarn: mi(25), RTTCrit: mi(90)},
+			check: func(t *testing.T, th stats.Thresholds) {
+				if th.RTTWarn != 40*time.Millisecond {
+					t.Errorf("CLI rtt-warn should win: got %v, want 40ms", th.RTTWarn)
+				}
+				if th.RTTCrit != 90*time.Millisecond {
+					t.Errorf("YAML rtt-crit should apply: got %v, want 90ms", th.RTTCrit)
+				}
+			},
+		},
 	}
-	if cfg.thresholds.LossWarn != 15 || cfg.thresholds.LossCrit != 60 {
-		t.Errorf("loss from YAML: got %g/%g, want 15/60", cfg.thresholds.LossWarn, cfg.thresholds.LossCrit)
-	}
-	// Untouched fields keep flag defaults.
-	if cfg.thresholds.JitterWarn != 10*time.Millisecond || cfg.thresholds.JitterCrit != 50*time.Millisecond {
-		t.Errorf("jitter should keep defaults: got %v/%v", cfg.thresholds.JitterWarn, cfg.thresholds.JitterCrit)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, _, fs, _, err := parseArgs(tt.args)
+			if err != nil {
+				t.Fatalf("parseArgs: %v", err)
+			}
 
-func TestOverlayThresholdsDoc_FlagOverridesYAML(t *testing.T) {
-	// rtt-warn set on CLI → YAML rtt-warn ignored, others apply.
-	cfg, _, fs, _, err := parseArgs([]string{"--rtt-warn", "40", "example.com"})
-	if err != nil {
-		t.Fatalf("parseArgs: %v", err)
-	}
-	mi := func(v int) *int { return &v }
-	cfg.thresholds = overlayThresholdsDoc(cfg.thresholds, fs, &hostsfile.Thresholds{
-		RTTWarn: mi(25), RTTCrit: mi(90),
-	})
-	if cfg.thresholds.RTTWarn != 40*time.Millisecond {
-		t.Errorf("CLI rtt-warn should win: got %v, want 40ms", cfg.thresholds.RTTWarn)
-	}
-	if cfg.thresholds.RTTCrit != 90*time.Millisecond {
-		t.Errorf("YAML rtt-crit should apply: got %v, want 90ms", cfg.thresholds.RTTCrit)
+			cfg.thresholds = overlayThresholdsDoc(cfg.thresholds, fs, tt.doc)
+
+			tt.check(t, cfg.thresholds)
+		})
 	}
 }
 
@@ -235,7 +253,19 @@ func TestMergeHosts_IPv4AndIPv6Conflict(t *testing.T) {
 }
 
 func TestMergeHosts_Groups(t *testing.T) {
-	yaml := `hosts:
+	type wantGroup struct {
+		name    string
+		indices []int
+	}
+	tests := []struct {
+		name       string
+		yaml       string
+		wantHosts  []string
+		wantGroups []wantGroup
+	}{
+		{
+			name: "ungrouped hosts come first, then each group in order",
+			yaml: `hosts:
   - google.com
 groups:
   - name: DC1
@@ -245,65 +275,55 @@ groups:
   - name: DC2
     hosts:
       - 10.0.1.1
-`
-	path := writeHostsYAML(t, yaml)
-	cfg, _, _, _, err := parseArgs([]string{"-f", path})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
-	hosts, groups, _, err := mergeHosts(cfg, fs, nil)
-	if err != nil {
-		t.Fatalf("mergeHosts: %v", err)
-	}
-	// ungrouped first, then DC1, then DC2
-	want := []string{"google.com", "192.168.1.1", "192.168.1.2", "10.0.1.1"}
-	if len(hosts) != len(want) {
-		t.Fatalf("hosts: want %v, got %v", want, hosts)
-	}
-	for i, h := range want {
-		if hosts[i].Host != h {
-			t.Errorf("hosts[%d]: want %q, got %q", i, h, hosts[i].Host)
-		}
-	}
-	if len(groups) != 2 {
-		t.Fatalf("groups: want 2, got %d", len(groups))
-	}
-	if groups[0].Name != "DC1" {
-		t.Errorf("groups[0].Name: want DC1, got %q", groups[0].Name)
-	}
-	if len(groups[0].Indices) != 2 || groups[0].Indices[0] != 1 || groups[0].Indices[1] != 2 {
-		t.Errorf("groups[0].Indices: want [1,2], got %v", groups[0].Indices)
-	}
-	if groups[1].Name != "DC2" {
-		t.Errorf("groups[1].Name: want DC2, got %q", groups[1].Name)
-	}
-	if len(groups[1].Indices) != 1 || groups[1].Indices[0] != 3 {
-		t.Errorf("groups[1].Indices: want [3], got %v", groups[1].Indices)
-	}
-}
-
-func TestMergeHosts_GroupsOnly(t *testing.T) {
-	yaml := `groups:
+`,
+			wantHosts:  []string{"google.com", "192.168.1.1", "192.168.1.2", "10.0.1.1"},
+			wantGroups: []wantGroup{{"DC1", []int{1, 2}}, {"DC2", []int{3}}},
+		},
+		{
+			name: "groups without top-level hosts start at index 0",
+			yaml: `groups:
   - name: DC1
     hosts:
       - 192.168.1.1
-`
-	path := writeHostsYAML(t, yaml)
-	cfg, _, _, _, err := parseArgs([]string{"-f", path})
-	if err != nil {
-		t.Fatal(err)
+`,
+			wantHosts:  []string{"192.168.1.1"},
+			wantGroups: []wantGroup{{"DC1", []int{0}}},
+		},
 	}
-	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
-	hosts, groups, _, err := mergeHosts(cfg, fs, nil)
-	if err != nil {
-		t.Fatalf("mergeHosts: %v", err)
-	}
-	if len(hosts) != 1 || hosts[0].Host != "192.168.1.1" {
-		t.Fatalf("hosts: want [192.168.1.1], got %v", hosts)
-	}
-	if len(groups) != 1 || groups[0].Indices[0] != 0 {
-		t.Fatalf("groups: want [{DC1 [0]}], got %v", groups)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeHostsYAML(t, tt.yaml)
+			cfg, _, _, _, err := parseArgs([]string{"-f", path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+
+			hosts, groups, _, err := mergeHosts(cfg, fs, nil)
+
+			if err != nil {
+				t.Fatalf("mergeHosts: %v", err)
+			}
+			if len(hosts) != len(tt.wantHosts) {
+				t.Fatalf("hosts: want %v, got %v", tt.wantHosts, hosts)
+			}
+			for i, h := range tt.wantHosts {
+				if hosts[i].Host != h {
+					t.Errorf("hosts[%d]: want %q, got %q", i, h, hosts[i].Host)
+				}
+			}
+			if len(groups) != len(tt.wantGroups) {
+				t.Fatalf("groups: want %d, got %d", len(tt.wantGroups), len(groups))
+			}
+			for i, g := range tt.wantGroups {
+				if groups[i].Name != g.name {
+					t.Errorf("groups[%d].Name: want %s, got %q", i, g.name, groups[i].Name)
+				}
+				if !reflect.DeepEqual(groups[i].Indices, g.indices) {
+					t.Errorf("groups[%d].Indices: want %v, got %v", i, g.indices, groups[i].Indices)
+				}
+			}
+		})
 	}
 }
 

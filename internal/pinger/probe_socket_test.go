@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -34,115 +35,71 @@ func spyBindToInterface(t *testing.T) *[]bindCall {
 	return calls
 }
 
-// TestStart_DualStack_DispatchesBindToInterfaceForBothFamilies verifies that
-// when Interface is set and neither Source nor -4/-6 restricts the pinger to
-// a single family, Start() asks the platform layer to bind both the v4 and
-// v6 sockets to the requested interface.
-func TestStart_DualStack_DispatchesBindToInterfaceForBothFamilies(t *testing.T) {
-	calls := spyBindToInterface(t)
-
-	p := NewPingerWithOptions(nil, Options{
-		ListenPacket: func(network, address string) (net.PacketConn, error) {
-			return &fakeNetPacketConn{}, nil
-		},
-	})
-	p.Interface = "eth0"
-	p.SourceV4, p.SourceV6 = "192.0.2.1", "2001:db8::1"
-	if err := p.Start(10*time.Millisecond, 10*time.Millisecond); err != nil {
-		t.Fatalf("start: %v", err)
+// TestStart_DispatchesBindToInterface verifies Start()'s dispatch of
+// bindToInterfaceFn:
+//   - dual stack: when Interface is set and neither Source nor -4/-6
+//     restricts the pinger to a single family, both the v4 and v6 sockets are
+//     bound to the requested interface
+//   - an IPv4 or IPv6 Source pins the pinger to that family, so the seam is
+//     called exactly once, for that socket
+//   - with no Interface, Start() still calls the seam (so the platform layer,
+//     not Start, is the single place that decides whether an empty interface
+//     name is a no-op) and always with an empty name
+func TestStart_DispatchesBindToInterface(t *testing.T) {
+	tests := []struct {
+		name      string
+		source    string
+		sourceV4  string
+		sourceV6  string
+		iface     string
+		wantCalls []bindCall
+		anyCount  bool // the number of calls is not pinned, only their contents
+	}{
+		{name: "dual stack binds both families", sourceV4: "192.0.2.1", sourceV6: "2001:db8::1", iface: "eth0",
+			wantCalls: []bindCall{{"eth0", false}, {"eth0", true}}},
+		{name: "IPv4 source binds once", source: "1.1.1.1", iface: "eth0",
+			wantCalls: []bindCall{{"eth0", false}}},
+		{name: "IPv6 source binds once", source: "2001:db8::1", iface: "eth0",
+			wantCalls: []bindCall{{"eth0", true}}},
+		{name: "no interface still dispatches with empty name", anyCount: true},
 	}
-	defer p.Close()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			calls := spyBindToInterface(t)
+			p := NewPingerWithOptions(nil, Options{
+				ListenPacket: func(network, address string) (net.PacketConn, error) {
+					return &fakeNetPacketConn{}, nil
+				},
+			})
+			p.Source = tt.source
+			p.SourceV4, p.SourceV6 = tt.sourceV4, tt.sourceV6
+			p.Interface = tt.iface
 
-	if len(*calls) != 2 {
-		t.Fatalf("expected 2 bindToInterfaceFn calls (v4+v6), got %d: %+v", len(*calls), *calls)
-	}
-	sawV4, sawV6 := false, false
-	for _, c := range *calls {
-		if c.ifaceName != "eth0" {
-			t.Errorf("expected ifaceName %q, got %q", "eth0", c.ifaceName)
-		}
-		if c.isIPv6 {
-			sawV6 = true
-		} else {
-			sawV4 = true
-		}
-	}
-	if !sawV4 || !sawV6 {
-		t.Errorf("expected one v4 call and one v6 call, got %+v", *calls)
-	}
-}
+			// Act
+			if err := p.Start(10*time.Millisecond, 10*time.Millisecond); err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			defer p.Close()
 
-// TestStart_IPv4Source_DispatchesBindToInterfaceOnce verifies that when
-// Source pins the pinger to IPv4 only, Start() calls bindToInterfaceFn
-// exactly once, for the v4 socket, with isIPv6=false.
-func TestStart_IPv4Source_DispatchesBindToInterfaceOnce(t *testing.T) {
-	calls := spyBindToInterface(t)
-
-	p := NewPingerWithOptions(nil, Options{
-		ListenPacket: func(network, address string) (net.PacketConn, error) {
-			return &fakeNetPacketConn{}, nil
-		},
-	})
-	p.Source = "1.1.1.1"
-	p.Interface = "eth0"
-	if err := p.Start(10*time.Millisecond, 10*time.Millisecond); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	defer p.Close()
-
-	if len(*calls) != 1 {
-		t.Fatalf("expected exactly 1 bindToInterfaceFn call, got %d: %+v", len(*calls), *calls)
-	}
-	if (*calls)[0].ifaceName != "eth0" || (*calls)[0].isIPv6 {
-		t.Errorf("unexpected call: %+v", (*calls)[0])
-	}
-}
-
-// TestStart_IPv6Source_DispatchesBindToInterfaceOnce mirrors the IPv4 case
-// above for an IPv6 Source.
-func TestStart_IPv6Source_DispatchesBindToInterfaceOnce(t *testing.T) {
-	calls := spyBindToInterface(t)
-
-	p := NewPingerWithOptions(nil, Options{
-		ListenPacket: func(network, address string) (net.PacketConn, error) {
-			return &fakeNetPacketConn{}, nil
-		},
-	})
-	p.Source = "2001:db8::1"
-	p.Interface = "eth0"
-	if err := p.Start(10*time.Millisecond, 10*time.Millisecond); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	defer p.Close()
-
-	if len(*calls) != 1 {
-		t.Fatalf("expected exactly 1 bindToInterfaceFn call, got %d: %+v", len(*calls), *calls)
-	}
-	if (*calls)[0].ifaceName != "eth0" || !(*calls)[0].isIPv6 {
-		t.Errorf("unexpected call: %+v", (*calls)[0])
-	}
-}
-
-// TestStart_NoInterface_StillDispatchesWithEmptyName documents that Start()
-// always calls the seam (so the platform layer, not Start, is the single
-// place that decides whether an empty interface name is a no-op).
-func TestStart_NoInterface_StillDispatchesWithEmptyName(t *testing.T) {
-	calls := spyBindToInterface(t)
-
-	p := NewPingerWithOptions(nil, Options{
-		ListenPacket: func(network, address string) (net.PacketConn, error) {
-			return &fakeNetPacketConn{}, nil
-		},
-	})
-	if err := p.Start(10*time.Millisecond, 10*time.Millisecond); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	defer p.Close()
-
-	for _, c := range *calls {
-		if c.ifaceName != "" {
-			t.Errorf("expected empty ifaceName when Interface unset, got %+v", c)
-		}
+			// Assert
+			if !tt.anyCount && len(*calls) != len(tt.wantCalls) {
+				t.Fatalf("expected %d bindToInterfaceFn calls, got %d: %+v", len(tt.wantCalls), len(*calls), *calls)
+			}
+			for _, want := range tt.wantCalls {
+				if !slices.Contains(*calls, want) {
+					t.Errorf("expected call %+v, got %+v", want, *calls)
+				}
+			}
+			for _, c := range *calls {
+				if tt.iface == "" && c.ifaceName != "" {
+					t.Errorf("expected empty ifaceName when Interface unset, got %+v", c)
+				}
+				if tt.iface != "" && c.ifaceName != tt.iface {
+					t.Errorf("expected ifaceName %q, got %q", tt.iface, c.ifaceName)
+				}
+			}
+		})
 	}
 }
 

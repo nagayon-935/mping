@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nagayon-935/mping/internal/hostsfile"
 	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/stats"
+	"github.com/spf13/pflag"
 )
 
 // testBind is the -S/-I pair used throughout this file. 192.0.2.5 is TEST-NET-1
@@ -95,10 +97,12 @@ func newBindTestSupervisor() *supervisor {
 	})
 }
 
-// TestSupervisor_StartAllPassesBindConfigToCheckers verifies the supervisor
-// forwards its configured binding when it first brings the checkers up
-// (through setupPortChecker / setupHTTPChecker).
-func TestSupervisor_StartAllPassesBindConfigToCheckers(t *testing.T) {
+// TestSupervisor_CheckersPassBindConfig verifies the supervisor forwards its
+// configured binding when it first brings the checkers up (through
+// setupPortChecker / setupHTTPChecker), and again on the reset paths ('p' and
+// 'h' in the TUI), which build brand-new checkers and would otherwise be able
+// to drop the binding the initial start applied.
+func TestSupervisor_CheckersPassBindConfig(t *testing.T) {
 	sup := newBindTestSupervisor()
 	if err := sup.handle(command{kind: cmdStart}); err != nil {
 		t.Fatalf("cmdStart: %v", err)
@@ -111,17 +115,6 @@ func TestSupervisor_StartAllPassesBindConfigToCheckers(t *testing.T) {
 	if got := sup.httpChecker.BindConfig(); got != testBind {
 		t.Errorf("httpChecker.BindConfig() = %+v, want %+v", got, testBind)
 	}
-}
-
-// TestSupervisor_RestartCheckersPassBindConfig covers the reset paths ('p' and
-// 'h' in the TUI), which build brand-new checkers and would otherwise be able
-// to drop the binding the initial start applied.
-func TestSupervisor_RestartCheckersPassBindConfig(t *testing.T) {
-	sup := newBindTestSupervisor()
-	if err := sup.handle(command{kind: cmdStart}); err != nil {
-		t.Fatalf("cmdStart: %v", err)
-	}
-	defer sup.tearDownAll()
 
 	sup.restartPortChecker()
 	if got := sup.portChecker.BindConfig(); got != testBind {
@@ -131,5 +124,57 @@ func TestSupervisor_RestartCheckersPassBindConfig(t *testing.T) {
 	sup.restartHTTPChecker()
 	if got := sup.httpChecker.BindConfig(); got != testBind {
 		t.Errorf("after restartHTTPChecker: BindConfig() = %+v, want %+v", got, testBind)
+	}
+}
+
+func TestValidateBindingUnmapsIPv4MappedSource(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     config
+		wantErr bool
+	}{
+		{"-6 with mapped IPv4 source", config{ipv6Only: true, sourceAddr: "::ffff:192.0.2.1"}, true},
+		{"-4 with mapped IPv4 source", config{ipv4Only: true, sourceAddr: "::ffff:192.0.2.1"}, false},
+		{"-4 with zoned mapped IPv4 source", config{ipv4Only: true, sourceAddr: "::ffff:192.0.2.1%en0"}, true},
+		{"-6 with native IPv6 source", config{ipv6Only: true, sourceAddr: "2001:db8::1"}, false},
+		{"-4 with native IPv6 source", config{ipv4Only: true, sourceAddr: "2001:db8::1"}, true},
+		{"-6 with IPv4 source", config{ipv6Only: true, sourceAddr: "192.0.2.1"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := validateBinding(tt.cfg); (err != nil) != tt.wantErr {
+				t.Fatalf("validateBinding error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestSourceAddrNormalizesIPv4MappedAtInput(t *testing.T) {
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	cfg := config{
+		intervalMs:       1000,
+		timeoutMs:        1000,
+		packetSize:       56,
+		webPort:          8080,
+		healthFailures:   3,
+		healthRecoveries: 2,
+		healthWindow:     10 * time.Second,
+		thresholds:       stats.DefaultThresholds(),
+		ipv4Only:         true,
+		sourceAddr:       "::ffff:192.0.2.1",
+	}
+	_, _, merged, err := mergeHostsDocument(cfg, fs, hostsfile.Document{}, []string{"192.0.2.2"})
+	if err != nil {
+		t.Fatalf("mergeHostsDocument: %v", err)
+	}
+	if merged.sourceAddr != "192.0.2.1" {
+		t.Fatalf("merged.sourceAddr = %q, want 192.0.2.1", merged.sourceAddr)
+	}
+	bind, v4, v6, err := determineSourceIPs(config{sourceAddr: "::ffff:192.0.2.1"}, nil)
+	if err != nil {
+		t.Fatalf("determineSourceIPs: %v", err)
+	}
+	if bind != "192.0.2.1" || v4 != "192.0.2.1" || v6 != "" {
+		t.Fatalf("determineSourceIPs = (%q, %q, %q), want (192.0.2.1, 192.0.2.1, \"\")", bind, v4, v6)
 	}
 }

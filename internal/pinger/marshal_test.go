@@ -41,74 +41,73 @@ func newEchoMessage(msgType icmp.Type, size int) *icmp.Message {
 	}
 }
 
-// TestMarshalProbe_IPv6_MatchesNilMarshal verifies marshalProbe produces
-// byte-for-byte the same output as msg.Marshal(nil) for IPv6, across
-// sizes that straddle every boundary that matters:
+// TestMarshalProbe_MatchesNilMarshalAndPreservesPayload verifies, for both
+// address families, that marshalProbe produces byte-for-byte the same output
+// as msg.Marshal(nil) and that a known payload round-trips through
+// icmp.ParseMessage with every byte intact.
+//
+// The IPv6 sizes straddle every boundary that matters:
 //   - the old size<=1400 vs size>1400 branch point
 //   - offset 32 in the marshaled buffer, where a non-nil-but-empty
 //     pseudo header causes x/net to stomp a 4-byte length field
 //     (offset 32 corresponds to payload byte 24, since the ICMP echo
 //     header occupies the first 8 bytes: type/code/checksum + id/seq)
-func TestMarshalProbe_IPv6_MatchesNilMarshal(t *testing.T) {
-	sizes := []int{0, 1, 20, 23, 24, 27, 28, 32, 33, 56, 100, 1399, 1400, 1401, 1500, 2000}
-
-	for _, size := range sizes {
-		t.Run("size_"+strconv.Itoa(size), func(t *testing.T) {
-			msg := newEchoMessage(ipv6.ICMPTypeEchoRequest, size)
-
-			got, err := marshalProbe(msg)
-			if err != nil {
-				t.Fatalf("marshalProbe returned error: %v", err)
-			}
-
-			want, err := msg.Marshal(nil)
-			if err != nil {
-				t.Fatalf("msg.Marshal(nil) returned error: %v", err)
-			}
-
-			if !bytes.Equal(got, want) {
-				t.Fatalf("marshalProbe output diverges from Marshal(nil) at size=%d\n got=% x\nwant=% x", size, got, want)
-			}
-		})
+//
+// The payload round-trip is the core regression test for that bug: before
+// the fix, sizes >= 28 corrupt payload bytes 24-27 because x/net's
+// icmp.Message.Marshal writes a 4-byte pseudo-header length field at buffer
+// offset 32 whenever psh is non-nil -- even when psh is an empty-but-non-nil
+// buf[:0] slice.
+//
+// IPv4 output must be unaffected both before and after the fix: the x/net
+// pseudo-header branch is gated on proto == ProtocolIPv6ICMP, so IPv4 was
+// never affected by the bug, and the fix must not change its output.
+func TestMarshalProbe_MatchesNilMarshalAndPreservesPayload(t *testing.T) {
+	tests := []struct {
+		name    string
+		msgType icmp.Type
+		proto   int
+		sizes   []int
+	}{
+		{"IPv4", ipv4.ICMPTypeEcho, icmpv4Proto, []int{0, 20, 27, 28, 56, 1399, 1400, 1401, 1500}},
+		{"IPv6", ipv6.ICMPTypeEchoRequest, icmpv6Proto, []int{0, 1, 8, 20, 23, 24, 27, 28, 29, 32, 33, 56, 100, 1399, 1400, 1401, 1500, 2000}},
 	}
-}
+	for _, tt := range tests {
+		for _, size := range tt.sizes {
+			t.Run(tt.name+"/size_"+strconv.Itoa(size), func(t *testing.T) {
+				payload := buildTestPayload(size)
+				msg := &icmp.Message{
+					Type: tt.msgType,
+					Code: 0,
+					Body: &icmp.Echo{ID: 1, Seq: 1, Data: payload},
+				}
 
-// TestMarshalProbe_IPv6_PayloadIntegrity is the core regression test for
-// the bug: it round-trips a known payload through marshalProbe and
-// verifies every byte survives. Before the fix, sizes >= 28 corrupt
-// payload bytes 24-27 because x/net's icmp.Message.Marshal writes a
-// 4-byte pseudo-header length field at buffer offset 32 whenever psh is
-// non-nil -- even when psh is an empty-but-non-nil buf[:0] slice.
-func TestMarshalProbe_IPv6_PayloadIntegrity(t *testing.T) {
-	sizes := []int{0, 8, 20, 23, 24, 27, 28, 29, 32, 56, 100, 1400, 1401, 1500}
+				got, err := marshalProbe(msg)
+				if err != nil {
+					t.Fatalf("marshalProbe returned error: %v", err)
+				}
 
-	for _, size := range sizes {
-		t.Run("size_"+strconv.Itoa(size), func(t *testing.T) {
-			payload := buildTestPayload(size)
-			msg := &icmp.Message{
-				Type: ipv6.ICMPTypeEchoRequest,
-				Code: 0,
-				Body: &icmp.Echo{ID: 1, Seq: 1, Data: payload},
-			}
+				want, err := msg.Marshal(nil)
+				if err != nil {
+					t.Fatalf("msg.Marshal(nil) returned error: %v", err)
+				}
+				if !bytes.Equal(got, want) {
+					t.Fatalf("%s marshalProbe output diverges from Marshal(nil) at size=%d\n got=% x\nwant=% x", tt.name, size, got, want)
+				}
 
-			b, err := marshalProbe(msg)
-			if err != nil {
-				t.Fatalf("marshalProbe returned error: %v", err)
-			}
-
-			parsed, err := icmp.ParseMessage(icmpv6Proto, b)
-			if err != nil {
-				t.Fatalf("icmp.ParseMessage failed: %v", err)
-			}
-			echo, ok := parsed.Body.(*icmp.Echo)
-			if !ok {
-				t.Fatalf("parsed body is %T, want *icmp.Echo", parsed.Body)
-			}
-
-			if !bytes.Equal(echo.Data, payload) {
-				t.Fatalf("payload corrupted for size=%d\n got=% x\nwant=% x", size, echo.Data, payload)
-			}
-		})
+				parsed, err := icmp.ParseMessage(tt.proto, got)
+				if err != nil {
+					t.Fatalf("icmp.ParseMessage failed: %v", err)
+				}
+				echo, ok := parsed.Body.(*icmp.Echo)
+				if !ok {
+					t.Fatalf("parsed body is %T, want *icmp.Echo", parsed.Body)
+				}
+				if !bytes.Equal(echo.Data, payload) {
+					t.Fatalf("%s payload corrupted for size=%d\n got=% x\nwant=% x", tt.name, size, echo.Data, payload)
+				}
+			})
+		}
 	}
 }
 
@@ -130,50 +129,5 @@ func TestMarshalProbe_IPv6_ChecksumComputedByKernel(t *testing.T) {
 	}
 	if b[2] != 0 || b[3] != 0 {
 		t.Fatalf("checksum field not zero, got % x; expected the kernel to fill it in for IPv6", b[2:4])
-	}
-}
-
-// TestMarshalProbe_IPv4_Unaffected pins down that IPv4 output is
-// identical to msg.Marshal(nil) both before and after the fix: the x/net
-// pseudo-header branch is gated on proto == ProtocolIPv6ICMP, so IPv4
-// was never affected by the bug, and the fix must not change its output.
-func TestMarshalProbe_IPv4_Unaffected(t *testing.T) {
-	sizes := []int{0, 20, 27, 28, 56, 1399, 1400, 1401, 1500}
-
-	for _, size := range sizes {
-		t.Run("size_"+strconv.Itoa(size), func(t *testing.T) {
-			payload := buildTestPayload(size)
-			msg := &icmp.Message{
-				Type: ipv4.ICMPTypeEcho,
-				Code: 0,
-				Body: &icmp.Echo{ID: 1, Seq: 1, Data: payload},
-			}
-
-			got, err := marshalProbe(msg)
-			if err != nil {
-				t.Fatalf("marshalProbe returned error: %v", err)
-			}
-
-			want, err := msg.Marshal(nil)
-			if err != nil {
-				t.Fatalf("msg.Marshal(nil) returned error: %v", err)
-			}
-
-			if !bytes.Equal(got, want) {
-				t.Fatalf("IPv4 marshalProbe output diverges from Marshal(nil) at size=%d\n got=% x\nwant=% x", size, got, want)
-			}
-
-			parsed, err := icmp.ParseMessage(icmpv4Proto, got)
-			if err != nil {
-				t.Fatalf("icmp.ParseMessage failed: %v", err)
-			}
-			echo, ok := parsed.Body.(*icmp.Echo)
-			if !ok {
-				t.Fatalf("parsed body is %T, want *icmp.Echo", parsed.Body)
-			}
-			if !bytes.Equal(echo.Data, payload) {
-				t.Fatalf("IPv4 payload corrupted for size=%d\n got=% x\nwant=% x", size, echo.Data, payload)
-			}
-		})
 	}
 }

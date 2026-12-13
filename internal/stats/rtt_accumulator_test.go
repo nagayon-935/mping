@@ -16,49 +16,34 @@ func durs(ms ...int) []time.Duration {
 	return out
 }
 
-func TestHistorySnapshotWindow_NotYetWrapped(t *testing.T) {
-	var a rttAccumulator
-	for _, d := range durs(1, 2, 3, 4, 5) {
-		a.appendHistory(d, 10)
-	}
-
+func TestHistorySnapshotWindow(t *testing.T) {
 	tests := []struct {
-		name string
-		n    int
-		want []time.Duration
+		name     string
+		capacity int
+		samples  []time.Duration
+		n        int
+		want     []time.Duration
 	}{
-		{"n smaller than length", 3, durs(3, 4, 5)},
-		{"n equal to length", 5, durs(1, 2, 3, 4, 5)},
-		{"n larger than length", 100, durs(1, 2, 3, 4, 5)},
-		{"n is zero", 0, nil},
+		// Ring buffer not yet wrapped.
+		{"not wrapped: n smaller than length", 10, durs(1, 2, 3, 4, 5), 3, durs(3, 4, 5)},
+		{"not wrapped: n equal to length", 10, durs(1, 2, 3, 4, 5), 5, durs(1, 2, 3, 4, 5)},
+		{"not wrapped: n larger than length", 10, durs(1, 2, 3, 4, 5), 100, durs(1, 2, 3, 4, 5)},
+		{"not wrapped: n is zero", 10, durs(1, 2, 3, 4, 5), 0, nil},
+		// Ring buffer wrapped (8 samples into capacity 5).
+		{"wrapped: window within one segment (no wrap in window)", 5, durs(1, 2, 3, 4, 5, 6, 7, 8), 2, durs(7, 8)},
+		{"wrapped: window straddling the wrap point", 5, durs(1, 2, 3, 4, 5, 6, 7, 8), 4, durs(5, 6, 7, 8)},
+		{"wrapped: window equal to full ring", 5, durs(1, 2, 3, 4, 5, 6, 7, 8), 5, durs(4, 5, 6, 7, 8)},
+		{"wrapped: window larger than ring", 5, durs(1, 2, 3, 4, 5, 6, 7, 8), 20, durs(4, 5, 6, 7, 8)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := a.historySnapshotWindow(tt.n)
-			assertDurationsEqual(t, got, tt.want)
-		})
-	}
-}
+			var a rttAccumulator
+			for _, d := range tt.samples {
+				a.appendHistory(d, tt.capacity)
+			}
 
-func TestHistorySnapshotWindow_Wrapped(t *testing.T) {
-	var a rttAccumulator
-	for _, d := range durs(1, 2, 3, 4, 5, 6, 7, 8) {
-		a.appendHistory(d, 5)
-	}
-
-	tests := []struct {
-		name string
-		n    int
-		want []time.Duration
-	}{
-		{"window within one segment (no wrap in window)", 2, durs(7, 8)},
-		{"window straddling the wrap point", 4, durs(5, 6, 7, 8)},
-		{"window equal to full ring", 5, durs(4, 5, 6, 7, 8)},
-		{"window larger than ring", 20, durs(4, 5, 6, 7, 8)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
 			got := a.historySnapshotWindow(tt.n)
+
 			assertDurationsEqual(t, got, tt.want)
 		})
 	}

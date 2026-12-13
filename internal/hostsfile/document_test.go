@@ -9,15 +9,33 @@ import (
 )
 
 func TestParseHostsFile_Mapping(t *testing.T) {
-	path := writeHostsYAML(t, "hosts:\n  - example.com\n  - 8.8.8.8\n")
-
-	got, err := Parse(path)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
+	tests := []struct {
+		name    string
+		content string
+		want    []Entry
+	}{
+		{name: "host list", content: "hosts:\n  - example.com\n  - 8.8.8.8\n", want: []Entry{{Host: "example.com"}, {Host: "8.8.8.8"}}},
+		{name: "empty file is not an error", content: "", want: nil},
 	}
-	want := []Entry{{Host: "example.com"}, {Host: "8.8.8.8"}}
-	if !reflect.DeepEqual(got.Hosts, want) {
-		t.Fatalf("hosts: got %v, want %v", got.Hosts, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeHostsYAML(t, tt.content)
+
+			got, err := Parse(path)
+
+			if err != nil {
+				t.Fatalf("Parse: unexpected error: %v", err)
+			}
+			if len(tt.want) == 0 {
+				if len(got.Hosts) != 0 {
+					t.Errorf("hosts: got %v, want empty", got.Hosts)
+				}
+				return
+			}
+			if !reflect.DeepEqual(got.Hosts, tt.want) {
+				t.Fatalf("hosts: got %v, want %v", got.Hosts, tt.want)
+			}
+		})
 	}
 }
 
@@ -36,18 +54,6 @@ func TestParseHostsFile_GroupsYAML(t *testing.T) {
 	}
 	if len(doc.Groups[0].Hosts) != 2 {
 		t.Errorf("Groups[0].Hosts: want 2, got %d", len(doc.Groups[0].Hosts))
-	}
-}
-
-func TestParseHostsFile_EmptyFileIsNotAnError(t *testing.T) {
-	path := writeHostsYAML(t, "")
-
-	got, err := Parse(path)
-	if err != nil {
-		t.Fatalf("Parse on empty file: unexpected error: %v", err)
-	}
-	if len(got.Hosts) != 0 {
-		t.Errorf("hosts: got %v, want empty", got.Hosts)
 	}
 }
 
