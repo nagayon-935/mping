@@ -183,29 +183,35 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 	// sendFailed marks an error shown because no probe could be sent; the
 	// next round that sends clears it.
 	var sendFailed bool
+	// routeDest is the destination the displayed route belongs to. It is
+	// tracked apart from sock/dest so a failed socket open for a new
+	// destination cannot leave the previous destination's route behind.
+	routeDest := ts.EffectiveAddress()
+	// haveRoute records that a discovery actually sent probes for routeDest.
+	// Until then there is no baseline to flap against, however many probe
+	// slots exist.
+	haveRoute := false
 	rediscover := func() {
-		// Reopen the socket when the target's address changed after DNS
-		// re-resolution.
-		// A new destination's route is not a flap of the old one.
-		moved := false
-		if current := ts.EffectiveAddress(); sock == nil || current != dest {
-			moved = sock != nil
+		current := ts.EffectiveAddress()
+		if current != routeDest {
+			// Nothing learned about the old destination applies to the new
+			// one, and its route is not a flap of the old one.
+			if sock != nil {
+				sock.Close()
+				sock, dest = nil, ""
+			}
+			mtr.TruncateLen(0)
+			hopCount, haveRoute, sendFailed = 0, false, false
+			routeDest = current
+		}
+		if sock == nil {
 			next, err := prober.OpenHopSocket(ctx, current)
 			if err != nil {
-				// Never keep probing the old address: stop until a
-				// socket for the current one opens.
-				if sock != nil {
-					sock.Close()
-					sock, dest = nil, ""
-				}
 				waitingForRoute = true
 				if ctx.Err() == nil {
 					mtr.SetError(err.Error())
 				}
 				return
-			}
-			if sock != nil {
-				sock.Close()
 			}
 			sock, dest = next, current
 		}
@@ -224,7 +230,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		// A round where nothing could be sent keeps its slots for later
 		// probes but must not look like a clean, silent route, and it has
 		// no new path to compare for flaps.
-		first := hopCount == 0 || moved
+		first := !haveRoute
 		hopCount = newHopCount
 		if sendErr != nil {
 			sendFailed = true
@@ -232,6 +238,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			return
 		}
 		sendFailed = false
+		haveRoute = true
 		mtr.SetError("")
 		if first {
 			return
