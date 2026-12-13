@@ -358,12 +358,17 @@ func TestSettleReply_MatchesTheAddressTheProbeWasSentTo(t *testing.T) {
 // Multicast and broadcast probes are answered from unicast addresses, so
 // they are not held to the send-time address.
 func TestSettleReply_AcceptsUnicastAnswersToMulticastAndBroadcast(t *testing.T) {
-	for _, dst := range []string{"224.0.0.1", "192.0.2.255", "ff02::1"} {
+	for _, tc := range []struct{ dst, src string }{
+		{"224.0.0.1", "192.0.2.7"},
+		{"192.0.2.255", "192.0.2.7"},
+		{"ff02::1", "2001:db8::7"},
+	} {
+		dst := tc.dst
 		p := NewPingerWithOptions(nil, Options{})
 		probe := stats.NewTargetStats(dst).NewProbe()
 		probe.IncSent()
 		unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr(dst)}}
-		if !p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.7")}, unacked, newRecentSeqHistory()) {
+		if !p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr(tc.src)}, unacked, newRecentSeqHistory()) {
 			t.Errorf("%s: a unicast answer was rejected", dst)
 		}
 	}
@@ -400,5 +405,58 @@ func TestRunWorker_KeepsProbingWhileReResolving(t *testing.T) {
 	}
 	if v := r.target.GetView(); v.Sent != 3 || v.Recv != 3 {
 		t.Fatalf("Sent=%d Recv=%d, want 3 and 3", v.Sent, v.Recv)
+	}
+}
+
+// A reply whose family differs from the probe's destination can never be an
+// answer to it, even when the destination is multicast.
+func TestSettleReply_RejectsAnswerFromAnotherFamily(t *testing.T) {
+	p := NewPingerWithOptions(nil, Options{})
+	probe := stats.NewTargetStats("ff02::1").NewProbe()
+	probe.IncSent()
+	unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: netip.MustParseAddr("ff02::1")}}
+
+	if p.settleReply(reply{Seq: 1, Src: netip.MustParseAddr("192.0.2.7")}, unacked, newRecentSeqHistory()) {
+		t.Fatal("an IPv4 reply settled an IPv6 multicast probe")
+	}
+}
+
+// The duplicate and late-reply paths hold a reply to the same sent-to
+// address as the live path: another host's echo that shares ID and Seq must
+// not be counted as a duplicate or a late reply.
+func TestSettleReply_HistoryPathChecksTheSource(t *testing.T) {
+	sentTo := netip.MustParseAddr("192.0.2.1")
+	stranger := netip.MustParseAddr("198.51.100.9")
+	tests := []struct {
+		name    string
+		resolve func(p *Pinger, unacked map[int]pendingProbe, hist *recentSeqHistory)
+		count   func(v stats.TargetView) int
+	}{
+		{"duplicate", func(p *Pinger, unacked map[int]pendingProbe, hist *recentSeqHistory) {
+			p.settleReply(reply{Seq: 1, Src: sentTo}, unacked, hist)
+		}, func(v stats.TargetView) int { return v.Duplicates }},
+		{"late", func(p *Pinger, unacked map[int]pendingProbe, hist *recentSeqHistory) {
+			p.sweepTimeouts(unacked, hist, 0)
+		}, func(v stats.TargetView) int { return v.LateReplies }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewPingerWithOptions(nil, Options{})
+			ts := stats.NewTargetStats("example.com")
+			probe := ts.NewProbe()
+			probe.IncSent()
+			unacked := map[int]pendingProbe{1: {start: time.Now(), stats: probe, dst: sentTo}}
+			hist := newRecentSeqHistory()
+			tt.resolve(p, unacked, hist)
+
+			p.settleReply(reply{Seq: 1, Src: stranger}, unacked, hist)
+			if got := tt.count(ts.GetViewWindow(0)); got != 0 {
+				t.Fatalf("a reply from another host counted %d time(s), want 0", got)
+			}
+			p.settleReply(reply{Seq: 1, Src: sentTo}, unacked, hist)
+			if got := tt.count(ts.GetViewWindow(0)); got != 1 {
+				t.Fatalf("a reply from the probed address counted %d time(s), want 1", got)
+			}
+		})
 	}
 }

@@ -1,6 +1,10 @@
 package pinger
 
-import "github.com/nagayon-935/mping/internal/stats"
+import (
+	"net/netip"
+
+	"github.com/nagayon-935/mping/internal/stats"
+)
 
 // Keep far fewer entries than the 16-bit wire sequence space so normal
 // wraparound evicts a probe's history before its sequence is reused.
@@ -27,6 +31,8 @@ type recentEntry struct {
 	wireSeq int
 	kind    resolutionKind
 	stats   stats.Probe
+	// dst is the address the probe was sent to; zero when unknown.
+	dst netip.Addr
 }
 
 type recentNode struct {
@@ -65,8 +71,8 @@ func newRecentSeqHistory() *recentSeqHistory {
 // entry once the cache reaches recentSeqHistoryCap. Re-recording an
 // already-present wireSeq replaces its entry and moves it to the back as the
 // newest without growing the cache.
-func (h *recentSeqHistory) record(wireSeq int, kind resolutionKind, probe stats.Probe) {
-	entry := recentEntry{wireSeq: wireSeq, kind: kind, stats: probe}
+func (h *recentSeqHistory) record(wireSeq int, kind resolutionKind, probe stats.Probe, dst netip.Addr) {
+	entry := recentEntry{wireSeq: wireSeq, kind: kind, stats: probe, dst: dst}
 	if slot, ok := h.index[wireSeq]; ok {
 		h.nodes[slot].entry = entry
 		if slot != h.tail {

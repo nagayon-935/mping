@@ -8,6 +8,7 @@ package pinger
 // discarded (TestRunWorker_MismatchedReplyDiscarded).
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 
@@ -69,7 +70,7 @@ func TestRecentSeqHistory_BoundedEviction(t *testing.T) {
 	h := newRecentSeqHistory()
 	const n = recentSeqHistoryCap * 3
 	for i := range n {
-		h.record(i%(seqMask+1), resolvedAcked, stats.Probe{})
+		h.record(i%(seqMask+1), resolvedAcked, stats.Probe{}, netip.Addr{})
 	}
 	if got := h.len(); got > recentSeqHistoryCap {
 		t.Fatalf("recentSeqHistory grew to %d entries, want <= %d", got, recentSeqHistoryCap)
@@ -94,7 +95,7 @@ func TestRecentSeqHistory_WraparoundSafety(t *testing.T) {
 
 	h := newRecentSeqHistory()
 	const staleWireSeq = 42
-	h.record(staleWireSeq, resolvedAcked, stats.Probe{})
+	h.record(staleWireSeq, resolvedAcked, stats.Probe{}, netip.Addr{})
 
 	// Fill the cache with recentSeqHistoryCap other, distinct entries -- more
 	// than enough to evict the stale one above, but nowhere near a full
@@ -104,7 +105,7 @@ func TestRecentSeqHistory_WraparoundSafety(t *testing.T) {
 		if wire == staleWireSeq {
 			continue
 		}
-		h.record(wire, resolvedAcked, stats.Probe{})
+		h.record(wire, resolvedAcked, stats.Probe{}, netip.Addr{})
 	}
 
 	if _, ok := h.lookup(staleWireSeq); ok {
@@ -117,10 +118,10 @@ func TestRecentSeqHistory_WraparoundSafety(t *testing.T) {
 // the newest, rather than leaving a stale duplicate node behind.
 func TestRecentSeqHistory_ReRecordReplacesAndRefreshesEntry(t *testing.T) {
 	h := newRecentSeqHistory()
-	h.record(7, resolvedAcked, stats.Probe{})
-	h.record(9, resolvedAcked, stats.Probe{})
+	h.record(7, resolvedAcked, stats.Probe{}, netip.Addr{})
+	h.record(9, resolvedAcked, stats.Probe{}, netip.Addr{})
 
-	h.record(7, resolvedTimeout, stats.Probe{})
+	h.record(7, resolvedTimeout, stats.Probe{}, netip.Addr{})
 
 	if got := h.len(); got != 2 {
 		t.Fatalf("history has %d entries, want 2 (re-recording must not add a duplicate)", got)
