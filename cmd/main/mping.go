@@ -69,8 +69,9 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 	s := &session{
 		errOut: errOut, startup: cfg,
 		webSrc: webSrc, webSrv: webSrv, runUI: uiRun,
-		rc:  newReloadCoordinator(sp.fs, sp.cliCfg, sp.cliHosts),
-		ids: &pinger.IDAllocator{}, startedAt: time.Now().UTC(),
+		rc:      newReloadCoordinator(sp.fs, sp.cliCfg, sp.cliHosts),
+		watched: sp.watched,
+		ids:     &pinger.IDAllocator{}, startedAt: time.Now().UTC(),
 		cfg: cfg, hosts: sp.hosts, groups: sp.groups, env: env,
 		activePortSpecsRaw: cfg.portSpecs,
 	}

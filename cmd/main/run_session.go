@@ -26,6 +26,10 @@ type session struct {
 	startedAt time.Time
 
 	// durationCtx is nil without --duration.
+	// watched is the hosts file's state as last read, shared by each
+	// iteration's watcher (see superviseWatcher).
+	watched *watchBaseline
+
 	durationCtx      context.Context
 	durationDeadline time.Time
 	// durationExpired is set when --duration elapsed before measuring began.
@@ -206,7 +210,7 @@ func (s *session) runUIUntilDone(it *iteration) bool {
 	sig := newReloadSignal()
 	s.rc.tryLive = sup.reloadLive
 	onFileChange := func() { s.rc.requestFileReload(sig, cfg.hostsFile, it.logCh) }
-	watchCancel, watchDone := startWatcher(cfg.hostsFile, onFileChange, it.logCh)
+	watchCancel, watchDone := startWatcher(cfg.hostsFile, s.watched, onFileChange, it.logCh)
 
 	// The duration watch converges --duration onto the same sig /
 	// ExternalCloseCh path as a reload: it requests no reload, so once the UI

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -28,23 +29,27 @@ var (
 // for the rest of the run.
 //
 // A change the watcher never delivered would otherwise be lost: one made
-// before the first watcher was registered, one made while no watcher was
-// running, or one still held in the debounce window when the watcher failed
-// (queue overflow typically follows exactly such a burst).
-// So the watched files' size/mtime are recorded when supervision starts and
-// just before each delivered change is applied; once a watcher is registered,
-// any difference from that record triggers a reload.
-func superviseWatcher(ctx context.Context, paths func() []string, onFileChange func(), logCh chan<- string) {
+// after the hosts file was last read but before a watcher was registered
+// (startup, or the restart a full reload needs), or one still held in the
+// debounce window when the watcher failed (queue overflow typically follows
+// exactly such a burst).
+// So baseline holds the watched files' size/mtime as of the last read (the
+// initial load records it; each reload records it just before reading); once
+// a watcher is registered, any difference from it triggers a reload. A nil
+// baseline is recorded here, at the start of supervision.
+func superviseWatcher(ctx context.Context, paths func() []string, baseline *watchBaseline, onFileChange func(), logCh chan<- string) {
 	delay := watchRetryInitial
-	// Taken before the first watcher starts, which is after the caller's
-	// initial load: an edit made before that watcher registers its watches
-	// is then caught at its first ready, like one made during an outage.
-	applied := fingerprintPaths(paths()) // files as of the last state handed to a reload
+	if baseline == nil {
+		baseline = &watchBaseline{}
+	}
+	if !baseline.known() {
+		baseline.record(paths())
+	}
 	recovering := false
 	// Stat before reloading: the reload then reads this state or a newer
 	// one, so a later comparison can only over-report a change, never miss it.
 	reload := func() {
-		applied = fingerprintPaths(paths())
+		baseline.record(paths())
 		onFileChange()
 	}
 	for {
@@ -55,7 +60,7 @@ func superviseWatcher(ctx context.Context, paths func() []string, onFileChange f
 				recovering = false
 				postLog(logCh, logLine("green", "Watcher restarted — auto-reload re-enabled"))
 			}
-			if !applied.equal(fingerprintPaths(paths())) {
+			if baseline.changed(paths()) {
 				reload()
 			}
 		}
@@ -125,4 +130,36 @@ func fingerprintPaths(paths []string) watchFingerprint {
 		return nil
 	}
 	return fp
+}
+
+// watchBaseline is the watched files' state as of the last time the hosts
+// file was read for the running configuration. It outlives one watcher: a
+// full reload restarts the watcher, and the next one compares against it.
+type watchBaseline struct {
+	mu  sync.Mutex
+	set bool
+	fp  watchFingerprint
+}
+
+// record stores the current state of paths.
+func (b *watchBaseline) record(paths []string) {
+	fp := fingerprintPaths(paths)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.set, b.fp = true, fp
+}
+
+func (b *watchBaseline) known() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.set
+}
+
+// changed reports whether paths differ from the recorded state; an unknown
+// state on either side counts as a change.
+func (b *watchBaseline) changed(paths []string) bool {
+	now := fingerprintPaths(paths)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.fp.equal(now)
 }

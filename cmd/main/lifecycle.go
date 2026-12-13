@@ -29,6 +29,8 @@ type startupParams struct {
 	cliCfg   config
 	cliHosts []string
 	groups   []ui.TargetGroup
+	// watched is the hosts file's state as the initial load read it.
+	watched *watchBaseline
 }
 
 // parseAndLoadHosts parses CLI args, merges the YAML hosts file (if any),
@@ -53,6 +55,12 @@ func parseAndLoadHosts(args []string, out, errOut io.Writer) (p startupParams, e
 	cliCfg := cfg
 	cliHosts := append([]string(nil), cliHostsRaw...)
 
+	// Recorded before the file is read: an edit made from here until the
+	// watcher is up is then reloaded rather than lost.
+	watched := &watchBaseline{}
+	if cfg.hostsFile != "" {
+		watched.record(hostsfile.WatchPaths(cfg.hostsFile))
+	}
 	var groups []ui.TargetGroup
 	hosts, groups, cfg, err := mergeHosts(cfg, fs, cliHostsRaw)
 	if err != nil {
@@ -74,7 +82,7 @@ func parseAndLoadHosts(args []string, out, errOut io.Writer) (p startupParams, e
 		fmt.Fprint(errOut, usage)
 		return startupParams{}, 1, false
 	}
-	return startupParams{cfg: cfg, hosts: hosts, fs: fs, cliCfg: cliCfg, cliHosts: cliHosts, groups: groups}, 0, true
+	return startupParams{cfg: cfg, hosts: hosts, fs: fs, cliCfg: cliCfg, cliHosts: cliHosts, groups: groups, watched: watched}, 0, true
 }
 
 // runEnv holds the network family, source and display addresses, and parsed
@@ -205,7 +213,7 @@ func buildPingerOptions(cfg config, bind pinger.BindConfig, resNetwork string, c
 // watcher is restarted with backoff (see superviseWatcher). When hostsFile
 // isn't set, it returns a no-op cancel and a pre-closed done channel so
 // callers can treat both cases uniformly.
-func startWatcher(hostsFile string, onFileChange func(), logCh chan<- string) (cancel func(), done chan struct{}) {
+func startWatcher(hostsFile string, watched *watchBaseline, onFileChange func(), logCh chan<- string) (cancel func(), done chan struct{}) {
 	if hostsFile == "" {
 		done = make(chan struct{})
 		close(done)
@@ -216,7 +224,7 @@ func startWatcher(hostsFile string, onFileChange func(), logCh chan<- string) (c
 	go func() {
 		defer close(innerDone)
 		paths := func() []string { return hostsfile.WatchPaths(hostsFile) }
-		superviseWatcher(watchCtx, paths, onFileChange, logCh)
+		superviseWatcher(watchCtx, paths, watched, onFileChange, logCh)
 	}()
 	return cancelFn, innerDone
 }
