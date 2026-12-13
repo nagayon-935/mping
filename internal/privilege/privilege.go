@@ -113,6 +113,20 @@ func DropTo(uid, gid int) error {
 			return fmt.Errorf("drop supplementary groups: %w", err)
 		}
 	}
+	return dropTo(uid, gid)
+}
+
+// DropToRealUser is DropTo for the real user and group, keeping the
+// supplementary groups the process inherited. Those are the invoking user's
+// (as AsRealUser, which leaves them alone, also assumes), so a process that
+// must reach what the user reaches through them, such as a directory
+// readable only by one of the user's groups, still can.
+func DropToRealUser() error {
+	return dropTo(sys.getuid(), sys.getgid())
+}
+
+// dropTo switches to uid and gid for good and verifies the result.
+func dropTo(uid, gid int) error {
 	// The group first: changing it needs the privileges setuid gives up.
 	if err := sys.setgid(gid); err != nil {
 		return fmt.Errorf("drop group: %w", err)

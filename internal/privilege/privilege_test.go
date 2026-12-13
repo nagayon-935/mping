@@ -401,3 +401,58 @@ func TestAsRealUser_ConcurrentCallsBothRunAsRealUser(t *testing.T) {
 		t.Fatal("second AsRealUser never ran")
 	}
 }
+
+func TestDropToRealUser_KeepsTheInheritedSupplementaryGroups(t *testing.T) {
+	f := newFakeIDs(501, 0, 20, 0)
+	installFake(t, f)
+
+	if err := DropToRealUser(); err != nil {
+		t.Fatalf("DropToRealUser: %v", err)
+	}
+	// No setgroups: the groups a setuid process inherits are the invoking
+	// user's own, and files they may read through those groups must stay
+	// readable.
+	want := []string{"setgid 20", "setuid 501", "seteuid 0"}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.calls, want)
+	}
+	if f.uid != 501 || f.euid != 501 || f.gid != 20 || f.egid != 20 {
+		t.Fatalf("IDs after DropToRealUser = %d/%d %d/%d", f.uid, f.euid, f.gid, f.egid)
+	}
+}
+
+func TestDropToRealUser_RefusesWhatItCannotDrop(t *testing.T) {
+	t.Run("root can be regained", func(t *testing.T) {
+		f := newFakeIDs(501, 501, 20, 20)
+		installFake(t, f)
+		if err := DropToRealUser(); err == nil || !strings.Contains(err.Error(), "regained") {
+			t.Fatalf("DropToRealUser = %v, want a regain error", err)
+		}
+	})
+	t.Run("capabilities remain", func(t *testing.T) {
+		f := newFakeIDs(501, 0, 20, 0)
+		f.caps = "CapEff 0000000000002000"
+		installFake(t, f)
+		if err := DropToRealUser(); err == nil || !strings.Contains(err.Error(), "CapEff") {
+			t.Fatalf("DropToRealUser = %v, want a capabilities error", err)
+		}
+	})
+	t.Run("group change fails", func(t *testing.T) {
+		f := newFakeIDs(501, 0, 20, 0)
+		f.failSetegidTo = 20
+		installFake(t, f)
+		if err := DropToRealUser(); err == nil || !strings.Contains(err.Error(), "drop group") {
+			t.Fatalf("DropToRealUser = %v, want a group error", err)
+		}
+	})
+	t.Run("IDs did not change", func(t *testing.T) {
+		// A setuid that does not stick: the real and effective IDs still
+		// differ from the target after the calls.
+		f := newFakeIDs(501, 0, 20, 0)
+		installFake(t, f)
+		sys.setuid = func(int) error { return nil }
+		if err := DropToRealUser(); err == nil || !strings.Contains(err.Error(), "did not change") {
+			t.Fatalf("DropToRealUser = %v, want an unchanged-IDs error", err)
+		}
+	})
+}

@@ -155,8 +155,10 @@ func watchPathsViaProcess(ctx context.Context, paths func() []string, onChange, 
 	}
 }
 
-// dropWatchProcess is privilege.DropTo; a seam for tests.
-var dropWatchProcess = privilege.DropTo
+// dropWatchProcess is privilege.DropToRealUser, which keeps the invoking
+// user's supplementary groups so the watches see what mping itself reads; a
+// seam for tests.
+var dropWatchProcess = privilege.DropToRealUser
 
 // maxWatchInputLine bounds one path-set line from mping.
 const maxWatchInputLine = 1 << 20
@@ -171,7 +173,7 @@ func runWatchProcess(in io.Reader, out io.Writer) int {
 	}
 	// Anyone who can run the setuid binary can run `mping __watch`, so the
 	// drop is unconditional and comes before any input is read.
-	if err := dropWatchProcess(os.Getuid(), os.Getgid()); err != nil {
+	if err := dropWatchProcess(); err != nil {
 		return fail(fmt.Errorf("watch process: %w", err))
 	}
 

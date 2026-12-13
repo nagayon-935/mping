@@ -146,11 +146,7 @@ func TestWatchProcessDropsPrivilegesBeforeReadingAnyInput(t *testing.T) {
 	// Arrange: the drop fails; the process must not go on to watch.
 	orig := dropWatchProcess
 	t.Cleanup(func() { dropWatchProcess = orig })
-	var gotUID, gotGID int
-	dropWatchProcess = func(uid, gid int) error {
-		gotUID, gotGID = uid, gid
-		return errors.New("drop refused")
-	}
+	dropWatchProcess = func() error { return errors.New("drop refused") }
 	in := &countingReader{r: strings.NewReader(`["/tmp/hosts.yaml"]` + "\n")}
 	var out bytes.Buffer
 
@@ -161,9 +157,6 @@ func TestWatchProcessDropsPrivilegesBeforeReadingAnyInput(t *testing.T) {
 	if code == 0 || !strings.HasPrefix(out.String(), "error ") || !strings.Contains(out.String(), "drop refused") {
 		t.Fatalf("runWatchProcess = %d %q, want an error report", code, out.String())
 	}
-	if gotUID != os.Getuid() || gotGID != os.Getgid() {
-		t.Fatalf("dropped to %d:%d, want the real IDs %d:%d", gotUID, gotGID, os.Getuid(), os.Getgid())
-	}
 	if in.n != 0 {
 		t.Fatalf("read %d bytes of input before the privilege drop", in.n)
 	}
@@ -173,7 +166,7 @@ func TestWatchProcessRejectsMalformedInput(t *testing.T) {
 	// Arrange
 	orig := dropWatchProcess
 	t.Cleanup(func() { dropWatchProcess = orig })
-	dropWatchProcess = func(int, int) error { return nil }
+	dropWatchProcess = func() error { return nil }
 	var out bytes.Buffer
 
 	// Act
@@ -189,7 +182,7 @@ func TestWatchProcessExitsQuietlyWhenTheParentGoesAway(t *testing.T) {
 	// Arrange: EOF before any path set, as when mping exits at once.
 	orig := dropWatchProcess
 	t.Cleanup(func() { dropWatchProcess = orig })
-	dropWatchProcess = func(int, int) error { return nil }
+	dropWatchProcess = func() error { return nil }
 	var out bytes.Buffer
 
 	// Act
