@@ -78,7 +78,7 @@ func watchPathsViaProcess(ctx context.Context, paths func() []string, onChange, 
 	}
 	stderr := &limitedBuffer{max: 4 << 10}
 	cmd.Stderr = stderr
-	if err := startUnprivileged(cmd); err != nil {
+	if err := startUnprivileged(cmd, identity{uid: os.Getuid(), gid: os.Getgid()}); err != nil {
 		return fmt.Errorf("watch process: start: %w", err)
 	}
 	exited := make(chan struct{})

@@ -210,7 +210,7 @@ func spawnWebProcess(socket string, port int, id identity) (webFrontend, error) 
 	}
 	p := &webProcess{cmd: cmd, stdin: stdin, stderr: &limitedBuffer{max: 4 << 10}, done: make(chan struct{})}
 	cmd.Stderr = p.stderr
-	if err := startUnprivileged(cmd); err != nil {
+	if err := startUnprivileged(cmd, id); err != nil {
 		return nil, fmt.Errorf("web: start the web UI process: %w", err)
 	}
 
