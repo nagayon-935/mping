@@ -2,16 +2,22 @@
 import { fetchJSON } from "./dom.js";
 
 const HISTORY_EVERY_MS = 2000;
+// A history request that has not answered by then is aborted and no longer
+// shared, so one hung connection cannot stall every later refresh.
+const HISTORY_TIMEOUT_MS = 10000;
 
 /**
  * @param {object} view shared dashboard view state
  * @param {{control: object, graphTools: object, renderControls: () => void,
  *   afterControlChange: () => void, scheduleRender: () => void,
- *   restoreSelection: () => void}} deps
+ *   restoreSelection: () => void,
+ *   timers?: {setTimeout: Function, clearTimeout: Function}}} deps
  */
 export function createLiveFeed(view, {
   control, graphTools, renderControls, afterControlChange, scheduleRender, restoreSelection,
+  timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
 }) {
+  const initialHistoryNow = view.historyNow;
   function applySnapshot(body) {
     // The window choices depend on the probe interval, which a hosts-file
     // reload can change.
@@ -79,6 +85,10 @@ export function createLiveFeed(view, {
     }
     const generation = ++historyGeneration;
     const abort = new AbortController();
+    const timer = timers.setTimeout(() => {
+      if (historyInFlight?.generation === generation) invalidateHistory();
+      else abort.abort();
+    }, HISTORY_TIMEOUT_MS);
     const promise = (async () => {
       try {
         const body = await fetchJSON(`api/v1/history?n=${points}`, abort.signal);
@@ -90,6 +100,7 @@ export function createLiveFeed(view, {
       } catch {
         // Transient (e.g. mping between reloads); the next tick retries.
       } finally {
+        timers.clearTimeout(timer);
         if (historyInFlight?.generation === generation) historyInFlight = null;
       }
     })();
@@ -100,6 +111,7 @@ export function createLiveFeed(view, {
   function resetHistory() {
     invalidateHistory();
     view.series = new Map();
+    view.historyNow = initialHistoryNow;
     return refreshHistory();
   }
 

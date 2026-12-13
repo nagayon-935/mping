@@ -4,6 +4,7 @@ import { createLiveFeed } from "../static/js/feed.js";
 
 function setup(t) {
   const pending = [];
+  const timers = [];
   const define = (name, value) => {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
@@ -21,13 +22,17 @@ function setup(t) {
     pending.push(entry);
   }));
   const view = {
-    snapshot: { targets: [] }, window: { points: 10 }, state: "running", series: new Map(), historyNow: 0,
+    snapshot: { targets: [] }, window: { points: 10 }, state: "running", series: new Map(), historyNow: null,
   };
   const feed = createLiveFeed(view, {
     control: {}, graphTools: {}, renderControls() {}, afterControlChange() {},
     scheduleRender() {}, restoreSelection() {},
+    timers: {
+      setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1; },
+      clearTimeout: (id) => { if (timers[id]) timers[id].cleared = true; },
+    },
   });
-  return { view, feed, pending };
+  return { view, feed, pending, timers };
 }
 
 const history = (captured, rtt) => ({ captured_at: captured, targets: [{ id: 1, rtt_ms: [rtt] }] });
@@ -76,6 +81,7 @@ test("a history response issued before a series reset is discarded", async (t) =
 test("resetting while the tab is hidden still invalidates an in-flight history request", async (t) => {
   const { view, feed, pending } = setup(t);
   const stale = feed.refreshHistory();
+  view.historyNow = 1234;
   globalThis.document.hidden = true;
   await feed.resetHistory();
   assert.equal(pending.length, 1);
@@ -83,5 +89,23 @@ test("resetting while the tab is hidden still invalidates an in-flight history r
   pending[0].resolve(history("2026-01-01T00:00:00Z", 1));
   await stale;
   assert.equal(view.series.size, 0);
-  assert.equal(view.historyNow, 0);
+  assert.equal(view.historyNow, null, "reset restores the initial historyNow");
+});
+
+test("a hung history request is dropped after the timeout instead of being shared forever", async (t) => {
+  const { view, feed, pending, timers } = setup(t);
+  feed.refreshHistory();
+  feed.refreshHistory();
+  assert.equal(pending.length, 1, "same-range refreshes share while within the deadline");
+  assert.equal(timers.length, 1);
+
+  timers[0].fn();
+
+  assert.equal(pending[0].aborted, true, "the hung request is aborted");
+  const retry = feed.refreshHistory();
+  assert.equal(pending.length, 2, "a new request is issued after the timeout");
+  pending[1].resolve(history("2026-01-01T00:00:03Z", 3));
+  await retry;
+  assert.deepEqual(view.series.get(1), [3]);
+  assert.equal(timers[1].cleared, true, "a completed request clears its timer");
 });
