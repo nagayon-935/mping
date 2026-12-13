@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -459,4 +460,68 @@ func TestSettleReply_HistoryPathChecksTheSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// While the first lookup keeps failing, the send timer and the DNS ticker
+// must share one in-flight lookup: two concurrent lookups for a target can
+// publish IPs and record DNS failures out of order.
+func TestRunWorker_UnresolvedTargetRunsOneLookupAtATime(t *testing.T) {
+	r := newWorkerRig(t, 0)
+	release := make(chan struct{})
+	var once sync.Once
+	releaseOnce := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseOnce)
+	var calls, inFlight, maxInFlight atomic.Int32
+	r.p.resolveWithContext = func(ctx context.Context, _, _ string) (*net.IPAddr, error) {
+		n := calls.Add(1)
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if n <= 2 {
+			return nil, errors.New("no such host") // initial lookup and first send-timer retry fail fast
+		}
+		select { // later lookups are slow: the next timer ticks overlap them
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)}, nil
+	}
+	r.p.ResolveInterval = 5 * time.Millisecond
+
+	done := r.runAsync(40*time.Millisecond, 100*time.Millisecond)
+	eventually(t, 2*time.Second, "slow lookup started", func() bool { return calls.Load() >= 3 })
+	time.Sleep(120 * time.Millisecond) // several send and DNS ticks while the lookup hangs
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent lookups = %d, want 1", got)
+	}
+	if v := r.target.GetView(); v.Sent != 0 {
+		t.Fatalf("Sent = %d while the target is unresolved, want 0", v.Sent)
+	}
+
+	releaseOnce()
+	awaitTarget(t, r.target, func(v stats.TargetView) bool { return v.Sent >= 1 })
+	r.stopAndJoin(done)
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent lookups after recovery = %d, want 1", got)
+	}
+}
+
+// Stop must end a worker whose lookup is hanging.
+func TestRunWorker_StopEndsWhileUnresolvedLookupHangs(t *testing.T) {
+	r := newWorkerRig(t, 0)
+	var calls atomic.Int32
+	r.p.resolveWithContext = func(ctx context.Context, _, _ string) (*net.IPAddr, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	done := r.runAsync(time.Millisecond, 100*time.Millisecond)
+	eventually(t, 2*time.Second, "lookup started", func() bool { return calls.Load() >= 1 })
+	r.stopAndJoin(done)
 }

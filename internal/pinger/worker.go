@@ -148,7 +148,8 @@ func rearmSweepTimer(sweepTimer *time.Timer, unacked map[int]pendingProbe, timeo
 // then returns. This is the same "wait out the stragglers before reporting
 // the final tally" idea as ping.c's almost_done.
 func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id int, interval, timeout time.Duration) {
-	dstAddr := p.resolveTargetContext(ctx, t)
+	// dstAddr stays nil until a lookup succeeds; sending is skipped meanwhile.
+	var dstAddr *net.IPAddr
 
 	seq := p.initialSeq
 	// sendTimer fires once immediately (duration 0) for the first probe,
@@ -169,7 +170,18 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 	resolveCtx, cancelResolve := context.WithCancel(ctx)
 	defer cancelResolve()
 	resolved := make(chan *net.IPAddr, 1)
+	// resolving marks the single in-flight lookup. Every lookup (initial,
+	// retry while unresolved, periodic) goes through startResolve, so at most
+	// one runs per target and its result is applied on this goroutine.
 	resolving := false
+	startResolve := func() {
+		if resolving {
+			return
+		}
+		resolving = true
+		p.wg.Go(func() { resolved <- p.resolveTargetContext(resolveCtx, t) })
+	}
+	startResolve()
 
 	// sweepTimer is created stopped: it's only armed once the first probe
 	// is sent (rearmSweepTimer no-ops while unacked is empty).
@@ -218,15 +230,20 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			return
 
 		case <-dnsTicker.C:
-			if !resolving {
-				resolving = true
-				p.wg.Go(func() { resolved <- p.resolveTargetContext(resolveCtx, t) })
-			}
+			startResolve()
 
 		case newAddr := <-resolved:
 			resolving = false
+			wasUnresolved := dstAddr == nil
 			if newAddr != nil {
 				dstAddr = newAddr
+			}
+			if wasUnresolved && !doneSending {
+				if dstAddr != nil {
+					sendTimer.Reset(0) // start probing as soon as the target resolves
+				} else {
+					sendTimer.Reset(interval) // retry resolution on the next tick
+				}
 			}
 
 		case <-sendTimer.C:
@@ -234,12 +251,10 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 				continue
 			}
 			if dstAddr == nil {
-				if addr := p.resolveTargetContext(ctx, t); addr != nil {
-					dstAddr = addr
-				} else {
-					sendTimer.Reset(interval) // retry resolution on the next tick
-					continue
-				}
+				// Unresolved: retry through the shared lookup. Its result
+				// re-arms sendTimer, so nothing is scheduled here.
+				startResolve()
+				continue
 			}
 
 			seq++
