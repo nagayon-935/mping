@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -287,7 +288,7 @@ func (p *Pinger) probeHopAddr(ctx context.Context, sock *HopSocket, dstAddr *net
 	}
 
 	accept := func(msg *icmp.Message, src net.Addr) (HopReply, bool) {
-		return acceptHopPacket(msg, src, traceID, ttl)
+		return acceptHopPacket(msg, src, unmappedAddr(dstAddr), traceID, ttl)
 	}
 
 	if traceCh != nil {
@@ -296,12 +297,14 @@ func (p *Pinger) probeHopAddr(ctx context.Context, sock *HopSocket, dstAddr *net
 	return receiveViaSocket(ctx, sock, accept, sent, timeout)
 }
 
-// acceptHopPacket checks whether msg is a valid reply for traceID/ttl.
-func acceptHopPacket(msg *icmp.Message, src net.Addr, traceID, ttl int) (HopReply, bool) {
+// acceptHopPacket checks whether msg is a valid reply for traceID/ttl. An
+// echo reply must also come from dst: the socket is unconnected, and another
+// program's ping can reuse the ID and sequence.
+func acceptHopPacket(msg *icmp.Message, src net.Addr, dst netip.Addr, traceID, ttl int) (HopReply, bool) {
 	srcIP := extractSrcIP(src)
 	switch msg.Type {
 	case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
-		if echo, ok := msg.Body.(*icmp.Echo); ok && echo.ID == traceID && echo.Seq == ttl {
+		if echo, ok := msg.Body.(*icmp.Echo); ok && echo.ID == traceID && echo.Seq == ttl && replyFromProbedHost(addrOf(src), dst) {
 			return HopReply{SrcIP: srcIP, Responded: true, ReachedDest: true}, true
 		}
 	case ipv4.ICMPTypeTimeExceeded, ipv6.ICMPTypeTimeExceeded,

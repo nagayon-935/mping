@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"syscall"
 	"time"
@@ -215,7 +216,7 @@ func (p *Pinger) canSendPayload(ctx context.Context, dstAddr *net.IPAddr, payloa
 		return false, "", err
 	}
 
-	return waitIPv4PMTUReply(rc, id, payloadLen)
+	return waitIPv4PMTUReply(rc, unmappedAddr(dstAddr), id, payloadLen)
 }
 
 // openIPv4PMTUSocket selects the source and opens a socket for header-included
@@ -239,10 +240,11 @@ func (p *Pinger) openIPv4PMTUSocket() (net.PacketConn, string, error) {
 // Every probe of one discovery shares its ID, so each carries its payload
 // size as Seq (sizes never repeat within a discovery): a late echo or
 // Fragmentation Needed for an earlier probe must not count for this one.
-// An echo must also carry this probe's payload size. A read timeout is no reply;
+// An echo must also carry this probe's payload size and come from dst (the
+// socket is unconnected: another program's ping can match). A read timeout is no reply;
 // any other read or deadline failure is returned, not mistaken for a path
 // that drops the size.
-func waitIPv4PMTUReply(rc pmtuRawConn, id, payloadLen int) (bool, string, error) {
+func waitIPv4PMTUReply(rc pmtuRawConn, dst netip.Addr, id, payloadLen int) (bool, string, error) {
 	deadline := time.Now().Add(pmtuProbeTimeout)
 	// The receive buffer must be large enough to hold a full ICMP Echo Reply
 	// for any probe size we send. Using probeBufferSize (1500) would cause
@@ -267,7 +269,7 @@ func waitIPv4PMTUReply(rc pmtuRawConn, id, payloadLen int) (bool, string, error)
 		switch parsed.Type {
 		case ipv4.ICMPTypeEchoReply:
 			if echo, ok := parsed.Body.(*icmp.Echo); ok {
-				if echo.ID == id && echo.Seq == pmtuProbeSeq(payloadLen) && len(echo.Data) == payloadLen {
+				if echo.ID == id && echo.Seq == pmtuProbeSeq(payloadLen) && len(echo.Data) == payloadLen && replyFromProbedHost(headerSrc(hdr), dst) {
 					return true, "", nil
 				}
 			}
@@ -298,3 +300,13 @@ func isMTUTooLarge(err error) bool {
 
 // pmtuProbeSeq is the Seq of the IPv4 PMTU probe with payloadLen bytes.
 func pmtuProbeSeq(payloadLen int) int { return payloadLen & 0xffff }
+
+// headerSrc is hdr's source address, unmapped, or the zero Addr when the
+// header is missing (which replyFromProbedHost does not hold against it).
+func headerSrc(hdr *ipv4.Header) netip.Addr {
+	if hdr == nil {
+		return netip.Addr{}
+	}
+	a, _ := netip.AddrFromSlice(hdr.Src)
+	return a.Unmap()
+}
