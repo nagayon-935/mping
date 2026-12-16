@@ -82,3 +82,20 @@ groups:
 ```
 
 サンプルは [examples/hosts-patterns.yaml](../../examples/hosts-patterns.yaml) と [examples/branches.csv](../../examples/branches.csv) を参照。
+
+## 拠点の定義
+
+`probes:` に書いた拠点からも、`ssh` 経由で同時に計測します。手元（`local`）は書かなくても常に含まれます。
+
+```yaml
+probes:
+  - tokyo-vps        # 表示名と ssh の接続先が同じ場合
+  - name: osaka      # 表示名
+    ssh: osaka-vps   # ホスト名か ~/.ssh/config の別名
+```
+
+- `--from` を付けると、`probes:` の代わりに `--from` で挙げた拠点だけを使います。`probes:` にある名前なら、その `ssh` の接続先につなぎます。
+- `--from local` を付けると、手元だけで計測します。
+- `probes:` は起動時にだけ読みます。変更したら mping を再起動してください。
+
+拠点側の準備や制限は [複数拠点からの計測](usage.md#複数拠点からの計測) を参照してください。

@@ -17,7 +17,7 @@ func probeConfig(cfg config) config {
 	cfg.trace, cfg.mtr = cfg.routeEnabled(), false
 	cfg.thresholds = stats.Thresholds{}
 	cfg.healthFailures, cfg.healthRecoveries, cfg.healthWindow = 0, 0, 0
-	cfg.webEnabled, cfg.webPort, cfg.checkConfig, cfg.from = false, 0, false, nil
+	cfg.webEnabled, cfg.webPort, cfg.checkConfig, cfg.from, cfg.probes = false, 0, false, nil, nil
 	cfg.duration = 0 // startup deadline is intentionally session-wide
 	return cfg
 }
@@ -90,9 +90,10 @@ func (s *supervisor) reloadLive(cfg config, specs []targetSpec, groups []ui.Targ
 		}
 		previous := s.cfg.config
 		s.cfg.config = cfg
-		// The startup-only web server keeps its actual configuration in reports.
+		// Startup-only settings keep their actual configuration in reports and UI state.
 		s.cfg.config.webEnabled, s.cfg.config.webPort = previous.webEnabled, previous.webPort
 		s.cfg.config.duration = previous.duration
+		s.cfg.config.probes = previous.probes
 		for i, t := range targets {
 			t.SetDisplayName(specs[i].display())
 			s.configureTarget(t)
@@ -120,6 +121,9 @@ func (s *supervisor) reloadLive(cfg config, specs []targetSpec, groups []ui.Targ
 			notices = append(notices, warning)
 		}
 		if warning := webReloadDriftText(previous, cfg); warning != "" {
+			notices = append(notices, warning)
+		}
+		if warning := probesReloadDriftText(previous, cfg); warning != "" {
 			notices = append(notices, warning)
 		}
 		reason = strings.Join(notices, " ")

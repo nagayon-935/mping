@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nagayon-935/mping/internal/hostsfile"
 	"github.com/nagayon-935/mping/internal/remote"
 	"github.com/nagayon-935/mping/internal/report"
 	"github.com/nagayon-935/mping/internal/stats"
@@ -17,12 +18,19 @@ import (
 	"github.com/rivo/tview"
 )
 
-// localProbeName is the group of what this host measures, which --from
-// always includes. No remote probe can have the name.
+// probeSpec is one resolved remote probe: name is shown in the UI and
+// reports; ssh is passed to ssh.
+type probeSpec struct {
+	name string
+	ssh  string
+}
+
+// localProbeName is the group of what this host measures, which remote probes
+// always include. No remote probe can have the name.
 const localProbeName = "local"
 
 // errRemoteReadOnly refuses what would have to be applied on every probe.
-var errRemoteReadOnly = errors.New("not available with --from yet: adding or deleting hosts, stop, restart and reset")
+var errRemoteReadOnly = errors.New("not available with remote probes yet: adding or deleting hosts, stop, restart and reset")
 
 // parseProbeNames checks the names given to --from and drops "local".
 func parseProbeNames(raw []string) ([]string, error) {
@@ -43,10 +51,66 @@ func parseProbeNames(raw []string) ([]string, error) {
 	return names, nil
 }
 
+// parseDocProbes validates every entry of probes: and drops plain "local".
+func parseDocProbes(raw []hostsfile.Probe) ([]probeSpec, error) {
+	var out []probeSpec
+	seen := make(map[string]bool, len(raw))
+	for _, p := range raw {
+		if p.Name == localProbeName {
+			if p.SSH != "" && p.SSH != localProbeName {
+				return nil, fmt.Errorf("probes: %q is reserved for this host", localProbeName)
+			}
+			continue
+		}
+		if !sshHost.MatchString(p.Name) {
+			return nil, fmt.Errorf("probes: invalid probe name %q (use letters, digits, '.', '_' and '-')", p.Name)
+		}
+		ssh := p.SSH
+		if ssh == "" {
+			ssh = p.Name
+		}
+		if _, err := sshArgs(ssh); err != nil {
+			return nil, fmt.Errorf("probes: %s: %w", p.Name, err)
+		}
+		if seen[p.Name] {
+			return nil, fmt.Errorf("probes: %s is given twice", p.Name)
+		}
+		seen[p.Name] = true
+		out = append(out, probeSpec{name: p.Name, ssh: ssh})
+	}
+	return out, nil
+}
+
+// resolveProbes chooses the probes to run: --from wins when set (looking up
+// matching names in probes: for their ssh destination), otherwise probes:
+// applies. Every entry in probes: is validated regardless.
+func resolveProbes(from []string, fromSet bool, docProbes []hostsfile.Probe) ([]probeSpec, error) {
+	defined, err := parseDocProbes(docProbes)
+	if err != nil {
+		return nil, err
+	}
+	if !fromSet {
+		return defined, nil
+	}
+	byName := make(map[string]string, len(defined))
+	for _, p := range defined {
+		byName[p.name] = p.ssh
+	}
+	out := make([]probeSpec, 0, len(from))
+	for _, name := range from {
+		ssh, ok := byName[name]
+		if !ok {
+			ssh = name
+		}
+		out = append(out, probeSpec{name: name, ssh: ssh})
+	}
+	return out, nil
+}
+
 // validateRemoteConfig rejects settings that only this host would follow.
 // They can come from the hosts file as well as from flags.
 func validateRemoteConfig(cfg config) error {
-	if len(cfg.from) == 0 {
+	if len(cfg.probes) == 0 {
 		return nil
 	}
 	var unsupported []string
@@ -68,7 +132,7 @@ func validateRemoteConfig(cfg config) error {
 		}
 	}
 	if len(unsupported) > 0 {
-		return fmt.Errorf("--from does not support %s yet (check the flags and the hosts file)", strings.Join(unsupported, ", "))
+		return fmt.Errorf("remote probes (--from / probes:) do not support %s yet (check the flags and the hosts file)", strings.Join(unsupported, ", "))
 	}
 	return nil
 }
@@ -95,17 +159,17 @@ type remoteProbes struct {
 	wg     sync.WaitGroup
 }
 
-// newRemoteProbes prepares the probes of cfg.from, each measuring specs. It
+// newRemoteProbes prepares the probes of cfg.probes, each measuring specs. It
 // returns nil when there are none.
 func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
-	if len(cfg.from) == 0 {
+	if len(cfg.probes) == 0 {
 		return nil, nil
 	}
 	if remoteRealUID() == 0 {
 		return nil, errRemoteAsRoot
 	}
 	if len(specs) > remote.MaxTargets {
-		return nil, fmt.Errorf("--from supports up to %d hosts, got %d", remote.MaxTargets, len(specs))
+		return nil, fmt.Errorf("remote probes support up to %d hosts, got %d", remote.MaxTargets, len(specs))
 	}
 	targets := make([]remote.Target, len(specs))
 	for i, spec := range specs {
@@ -113,7 +177,7 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 	}
 	for _, m := range remote.SplitTargets(targets) {
 		if _, err := remote.Encode(m); err != nil {
-			return nil, fmt.Errorf("--from: %w", err)
+			return nil, fmt.Errorf("remote probes: %w", err)
 		}
 	}
 	route := remote.RouteOff
@@ -128,16 +192,16 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 	}
 	r := &remoteProbes{perRow: len(specs)}
 	r.ctx, r.stop = context.WithCancel(context.Background())
-	for _, name := range cfg.from {
-		p := &remoteProbe{name: name, state: stats.StateConnecting}
+	for _, ps := range cfg.probes {
+		p := &remoteProbe{name: ps.name, state: stats.StateConnecting}
 		byID := make(map[uint32]*stats.TargetStats, len(specs))
 		for i, spec := range specs {
-			t := newRemoteTarget(spec, name, cfg)
+			t := newRemoteTarget(spec, ps.name, cfg)
 			p.rows = append(p.rows, t)
 			byID[targets[i].ID] = t
 		}
 		p.conn = &remote.Conn{
-			Start:   func() (*remote.Process, error) { return startSSH(name) },
+			Start:   func() (*remote.Process, error) { return startSSH(ps.ssh) },
 			Targets: targets, Settings: settings, Ingest: remote.NewIngest(byID, 0),
 		}
 		r.probes = append(r.probes, p)

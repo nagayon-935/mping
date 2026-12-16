@@ -344,3 +344,59 @@ func TestParseHostsFile_IncludeAbsolutePath(t *testing.T) {
 		t.Fatalf("hosts = %v, want %v", doc.Hosts, want)
 	}
 }
+
+func TestParseHostsFile_Probes(t *testing.T) {
+	t.Run("valid forms", func(t *testing.T) {
+		yaml := `hosts: [192.0.2.1]
+probes:
+  - tokyo-vps
+  - name: osaka
+    ssh: osaka-vps
+  - name: nagoya
+  - local
+`
+		doc, err := Parse(writeHostsYAML(t, yaml))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		want := []Probe{
+			{Name: "tokyo-vps", SSH: "tokyo-vps"},
+			{Name: "osaka", SSH: "osaka-vps"},
+			{Name: "nagoya", SSH: "nagoya"},
+			{Name: "local", SSH: "local"},
+		}
+		if !reflect.DeepEqual(doc.Probes, want) {
+			t.Fatalf("Probes = %+v, want %+v", doc.Probes, want)
+		}
+	})
+
+	invalid := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{"unknown key", "hosts: [a]\nprobes:\n  - name: osaka\n    host: osaka-vps\n", "line 4"},
+		{"duplicate name key", "hosts: [a]\nprobes:\n  - name: a\n    name: b\n", "line 4"},
+		{"duplicate ssh key", "hosts: [a]\nprobes:\n  - name: a\n    ssh: x\n    ssh: y\n", "line 5"},
+		{"missing name", "hosts: [a]\nprobes:\n  - ssh: osaka-vps\n", "line 3"},
+		{"empty scalar", "hosts: [a]\nprobes:\n  - \"\"\n", "line 3"},
+		{"null scalar", "hosts: [a]\nprobes:\n  - ~\n", "line 3"},
+		{"empty name value", "hosts: [a]\nprobes:\n  - name: \"\"\n", "line 3"},
+		{"empty ssh value", "hosts: [a]\nprobes:\n  - name: osaka\n    ssh: \"\"\n", "line 4"},
+		{"null ssh value", "hosts: [a]\nprobes:\n  - name: osaka\n    ssh: null\n", "line 4"},
+		{"non-scalar name", "hosts: [a]\nprobes:\n  - name: [a]\n", "line 3"},
+		{"non-scalar ssh", "hosts: [a]\nprobes:\n  - name: osaka\n    ssh: {a: b}\n", "line 4"},
+		{"sequence entry", "hosts: [a]\nprobes:\n  - [tokyo, osaka]\n", "line 3"},
+	}
+	for _, tt := range invalid {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse(writeHostsYAML(t, tt.yaml))
+			if err == nil {
+				t.Fatal("Parse: expected error, got nil")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Parse error = %q, want it to name %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}

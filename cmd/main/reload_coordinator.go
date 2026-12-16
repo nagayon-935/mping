@@ -110,6 +110,7 @@ func reloadWarnings(startup, reloaded config, activePortSpecs []string) []string
 	for _, w := range []string{
 		checkWebReloadDrift(startup, reloaded),
 		checkDurationReloadDrift(startup, reloaded),
+		checkProbesReloadDrift(startup, reloaded),
 		checkPortReloadDrift(activePortSpecs, reloaded.portSpecs),
 	} {
 		if w != "" {
@@ -159,6 +160,23 @@ func durationReloadDriftText(active, reloaded config) string {
 // deadline is armed once at startup; changing it requires restarting mping.
 func checkDurationReloadDrift(active, reloaded config) string {
 	msg := durationReloadDriftText(active, reloaded)
+	if msg == "" {
+		return ""
+	}
+	return logLine("yellow", msg)
+}
+
+func probesReloadDriftText(active, reloaded config) string {
+	if slices.Equal(active.probes, reloaded.probes) {
+		return ""
+	}
+	return "probes: change detected in the reloaded config — remote probes require restarting mping to take effect"
+}
+
+// checkProbesReloadDrift warns when a reload changes probes:. Remote probes
+// are started once at startup; changing them requires restarting mping.
+func checkProbesReloadDrift(active, reloaded config) string {
+	msg := probesReloadDriftText(active, reloaded)
 	if msg == "" {
 		return ""
 	}

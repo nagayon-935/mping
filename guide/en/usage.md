@@ -114,7 +114,7 @@ mping -a google.com 1.1.1.1
 mping --from tokyo,osaka api.example.com 1.1.1.1
 ```
 
-mping connects to each `--from` host with `ssh`, runs mping there and shows the results in one group per site. This host (`local`) is always included. The remote mping ends with the session: nothing listens on the network or stays running.
+mping connects to each `--from` host with `ssh`, runs mping there and shows the results in one group per site. This host (`local`) is always included. The remote mping ends with the session: nothing listens on the network or stays running. Sites you use often can be listed in the hosts file instead (see [Remote probes](hosts-file.md#remote-probes)).
 
 - **Names** are host names or aliases from `~/.ssh/config`, which is also where user names, ports, keys and jump hosts go. ssh never prompts for passwords or host keys, so `ssh <name> true` must work without input first.
 - **On the remote host**, install an mping that supports `--from` with `install.sh`. If `ssh <name> mping --help` does not work, check the PATH there.

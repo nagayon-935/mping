@@ -82,3 +82,20 @@ groups:
 ```
 
 See [examples/hosts-patterns.yaml](../../examples/hosts-patterns.yaml) and [examples/branches.csv](../../examples/branches.csv).
+
+## Remote probes
+
+mping also measures from the sites listed under `probes:`, over `ssh`. This host (`local`) is always included.
+
+```yaml
+probes:
+  - tokyo-vps        # the name shown is also the ssh destination
+  - name: osaka      # the name shown
+    ssh: osaka-vps   # a host name or an alias from ~/.ssh/config
+```
+
+- `--from` replaces `probes:`: only the sites it names are used. A name defined in `probes:` connects to its `ssh` destination.
+- `--from local` measures from this host only.
+- `probes:` is read once at startup. Restart mping after changing it.
+
+See [Measuring from several sites](usage.md#measuring-from-several-sites) for what each site needs and the current limits.

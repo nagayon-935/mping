@@ -26,7 +26,11 @@ func mutateField(t *testing.T, cfg *config, name string) {
 	case reflect.Float64:
 		f.SetFloat(7)
 	case reflect.Slice:
-		f.Set(reflect.ValueOf([]string{"a"}))
+		if f.Type() == reflect.TypeOf([]probeSpec(nil)) {
+			f.Set(reflect.ValueOf([]probeSpec{{name: "a", ssh: "a"}}))
+		} else {
+			f.Set(reflect.ValueOf([]string{"a"}))
+		}
 	case reflect.Struct:
 		settable(f.Field(0)).SetInt(7) // thresholds: first field is a Duration
 	default:
@@ -72,7 +76,7 @@ func TestDiffProbeConfigAllFieldsClassified(t *testing.T) {
 		"duration": "excluded", "webEnabled": "excluded", "webPort": "excluded",
 		"thresholds": "excluded", "healthFailures": "excluded",
 		"healthRecoveries": "excluded", "healthWindow": "excluded",
-		"checkConfig": "excluded", "from": "excluded",
+		"checkConfig": "excluded", "from": "excluded", "probes": "excluded",
 	}
 	typ := reflect.TypeOf(config{})
 	seen := map[string]bool{}

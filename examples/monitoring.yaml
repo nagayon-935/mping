@@ -24,3 +24,7 @@ http:
 http-follow-redirects: false
 # web: true
 # web-port: 8080
+# probes:
+#   - tokyo-vps
+#   - name: osaka
+#     ssh: osaka-vps

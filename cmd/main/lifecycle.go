@@ -332,7 +332,7 @@ func buildRunOptions(p runOptionsParams) ui.RunOptions {
 		OnSaveReport:   p.sup.saveReport,
 		Groups:         p.currentGroups,
 	}
-	if len(p.cfg.from) > 0 {
+	if len(p.cfg.probes) > 0 {
 		opts.ReadOnly = errRemoteReadOnly.Error()
 	}
 	return opts

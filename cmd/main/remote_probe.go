@@ -197,7 +197,7 @@ func sshArgs(host string) ([]string, error) {
 	}, nil
 }
 
-var errRemoteAsRoot = errors.New("--from cannot be used as root or with sudo: start mping as a regular user")
+var errRemoteAsRoot = errors.New("remote probes (--from / probes:) cannot be used as root or with sudo: start mping as a regular user")
 
 // remoteRealUID is the user mping was started by; a seam for tests.
 var remoteRealUID = os.Getuid

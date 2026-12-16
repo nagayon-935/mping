@@ -218,7 +218,7 @@ func (s *session) runUIUntilDone(it *iteration) bool {
 	onFileChange := func() { s.rc.requestFileReload(sig, cfg.hostsFile, it.logCh) }
 	if s.remote != nil {
 		onFileChange = func() {
-			reloadNotice(it.logCh, "The hosts file changed. Restart mping to apply it: --from does not support reloading yet.")
+			reloadNotice(it.logCh, "The hosts file changed. Restart mping to apply it: remote probes do not support reloading yet.")
 		}
 	}
 	watchCancel, watchDone := startWatcher(cfg.hostsFile, s.watched, onFileChange, it.logCh)
@@ -272,6 +272,9 @@ func (s *session) prepareReload() bool {
 	s.hosts, s.groups, s.cfg = pending.specs, pending.groups, pending.cfg
 	s.webSrc.MarkReloading()
 	s.pendingWarnings = reloadWarnings(s.startup, s.cfg, s.activePortSpecsRaw)
+	// Remote probes are startup-only; keep the startup list so the UI does not
+	// become read-only after a reload adds probes: to the file.
+	s.cfg.probes = s.startup.probes
 	s.activePortSpecsRaw = append([]string(nil), s.cfg.portSpecs...)
 	return true
 }
