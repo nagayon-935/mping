@@ -3,7 +3,6 @@ package pinger
 import (
 	"context"
 	"net"
-	"os"
 	"testing"
 	"time"
 
@@ -230,24 +229,33 @@ func TestPingerDone_ClosesOnStop(t *testing.T) {
 	}
 }
 
-// Every mping process used to hand out echo IDs from 0, so two processes
-// pinging at once shared IDs. The first ID now depends on the process.
-func TestEchoIDsStartFromAProcessSpecificOffset(t *testing.T) {
-	ids := &IDAllocator{}
-	first, err := ids.echoID()
-	if err != nil {
-		t.Fatal(err)
+// Raw ICMP sockets see the replies to every process on the host, so two
+// mping processes must not walk through the same IDs. Process IDs do not
+// separate them: processes started together have adjacent ones, and each
+// container starts at 1.
+func TestIDsStartFromARandomOffset(t *testing.T) {
+	offsets := []int{100, idPartitionSize - 1}
+	restore := randomIDOffset
+	t.Cleanup(func() { randomIDOffset = restore })
+	randomIDOffset = func() int {
+		next := offsets[0]
+		offsets = offsets[1:]
+		return next
 	}
-	if want := os.Getpid() % idPartitionSize; first != want {
-		t.Fatalf("first echo ID = %d, want %d (pid-based)", first, want)
-	}
-}
 
-// Route-probe IDs are offset per process too, so two mping processes do not
-// hand out the same trace IDs from the start of their partition.
-func TestTraceIDsStartFromAProcessSpecificOffset(t *testing.T) {
-	ids := &IDAllocator{}
-	if got, want := ids.traceID(), idPartitionSize+os.Getpid()%idPartitionSize; got != want {
-		t.Fatalf("first trace ID = %d, want %d (pid-based)", got, want)
+	for _, want := range []struct{ first, second int }{
+		{100, 101},
+		{idPartitionSize - 1, 0}, // wraps within its partition
+	} {
+		ids := &IDAllocator{}
+		for _, offset := range []int{want.first, want.second} {
+			echo, err := ids.echoID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if trace := ids.traceID(); echo != offset || trace != idPartitionSize+offset {
+				t.Errorf("IDs = %d (echo), %d (trace), want %d, %d", echo, trace, offset, idPartitionSize+offset)
+			}
+		}
 	}
 }

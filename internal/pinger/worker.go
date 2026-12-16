@@ -412,8 +412,8 @@ func unmappedAddr(a *net.IPAddr) netip.Addr {
 	return ip.Unmap()
 }
 
-// replyFromProbedHost reports whether an echo reply from src can answer a
-// probe sent to dst. Raw ICMP sockets see every echo reply on the host, so an
+// replyFromProbedHost reports whether an echo reply from src, or an ICMP error
+// quoting a packet to src, can answer a probe sent to dst. Raw ICMP sockets see every echo reply on the host, so an
 // echo from an address the probe was not sent to belongs to another process
 // that shares the ID and Seq. Comparing with the address at send time keeps a
 // genuine reply valid after DNS moves the target. Both the live and the

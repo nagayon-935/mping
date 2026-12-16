@@ -84,9 +84,10 @@ type reply struct {
 	TTL int
 	Seq int
 	Err string
-	// Src is the echo reply's sender (ICMP errors come
-	// from routers, so they leave it zero). Another process's echo with the
-	// same ID and Seq is told apart by it. Zero when unknown.
+	// Src is the host that was probed: an echo reply's sender, or the
+	// destination an ICMP error quotes (the error itself comes from a
+	// router). Another process's probe with the same ID and Seq is told
+	// apart by it. Zero when unknown.
 	Src netip.Addr
 }
 

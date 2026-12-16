@@ -297,9 +297,10 @@ func (p *Pinger) probeHopAddr(ctx context.Context, sock *HopSocket, dstAddr *net
 	return receiveViaSocket(ctx, sock, accept, sent, timeout)
 }
 
-// acceptHopPacket checks whether msg is a valid reply for traceID/ttl. An
-// echo reply must also come from dst: the socket is unconnected, and another
-// program's ping can reuse the ID and sequence.
+// acceptHopPacket checks whether msg is a valid reply for traceID/ttl. The
+// socket is unconnected, and another program's probes can reuse the ID and
+// sequence, so an echo reply must also come from dst and an error must quote
+// a packet sent to dst.
 func acceptHopPacket(msg *icmp.Message, src net.Addr, dst netip.Addr, traceID, ttl int) (HopReply, bool) {
 	srcIP := extractSrcIP(src)
 	switch msg.Type {
@@ -310,7 +311,7 @@ func acceptHopPacket(msg *icmp.Message, src net.Addr, dst netip.Addr, traceID, t
 	case ipv4.ICMPTypeTimeExceeded, ipv6.ICMPTypeTimeExceeded,
 		ipv4.ICMPTypeDestinationUnreachable, ipv6.ICMPTypeDestinationUnreachable:
 		id, seq, ok := extractEchoIDSeq(msg)
-		if !ok || id != traceID || seq != ttl {
+		if !ok || id != traceID || seq != ttl || !replyFromProbedHost(quotedDst(msg), dst) {
 			return HopReply{}, false
 		}
 		reply := HopReply{SrcIP: srcIP, Responded: true}
