@@ -179,6 +179,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		}
 	}()
 	hopCount := 0
+	var length lengthCheck
 	waitingForRoute := false
 
 	// sendFailed marks an error shown because no probe could be sent; the
@@ -246,7 +247,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		// probes but must not look like a clean, silent route, and it has
 		// no new path to compare for flaps.
 		first := !haveRoute
-		hopCount = newHopCount
+		hopCount, length = newHopCount, lengthCheck{}
 		if sendErr != nil {
 			sendFailed = true
 			mtr.SetError(err.Error())
@@ -287,7 +288,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 				continue
 			}
 			if !cfg.PathOnly && hopCount > 0 && !waitingForRoute {
-				err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
+				replies, err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
 				var sendErr *routeSendError
 				switch {
 				case ctx.Err() != nil:
@@ -299,9 +300,20 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 				case err != nil:
 					waitingForRoute = true
 					mtr.SetError(err.Error())
-				case sendFailed:
-					sendFailed = false
-					mtr.SetError("")
+				default:
+					if sendFailed {
+						sendFailed = false
+						mtr.SetError("")
+					}
+					ttl := destTTL(replies)
+					if n := length.observe(ttl, hopCount); n > 0 {
+						hopCount = n
+						mtr.TruncateLen(n)
+						// Discovery missed this hop: name it, or the next
+						// rediscovery reports the correction as a flap.
+						ip := replies[ttl-1].SrcIP
+						mtr.SetIP(n, ip, ann.cached(ip))
+					}
 				}
 			}
 		}

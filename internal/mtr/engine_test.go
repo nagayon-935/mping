@@ -405,6 +405,70 @@ func TestEngine_RediscoverShortensPath_DropsStaleHops(t *testing.T) {
 	}
 }
 
+// A discovery that loses the destination's replies at its real distance takes
+// a higher TTL for the route's end, and every hop in between then shows the
+// destination again. Probing finds the real end without waiting for the next
+// rediscovery, and the correction is not a route change.
+func TestEngine_ProbingShortensAPathDiscoveredTooLong(t *testing.T) {
+	const dest = "192.0.2.1"
+	router := pinger.HopReply{SrcIP: "10.0.0.1", Responded: true}
+	echo := pinger.HopReply{SrcIP: dest, Responded: true, ReachedDest: true}
+	lossy := map[int]pinger.HopReply{1: router, 5: echo}
+	full := map[int]pinger.HopReply{1: router, 2: echo, 3: echo, 4: echo, 5: echo}
+
+	for _, tt := range []struct {
+		name   string
+		rounds []map[int]pinger.HopReply // one per probe round
+		want   int
+	}{
+		{"the end is confirmed by consecutive rounds", []map[int]pinger.HopReply{full, full, full}, 2},
+		{"two rounds are not enough", []map[int]pinger.HopReply{full, full}, 5},
+		{"a round that needs the full path starts over", []map[int]pinger.HopReply{full, full, lossy, full, full}, 5},
+		{"paths of different length keep the longest", []map[int]pinger.HopReply{full, {1: router, 4: echo, 5: echo}, full}, 4},
+		{"a silent destination proves nothing", []map[int]pinger.HopReply{{1: router}, {1: router}, {1: router}}, 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				target := newTestTarget(dest)
+				prober := newFakeProber(lossy)
+				flaps := 0
+				eng := NewEngine(prober, []*stats.TargetStats{target}, Config{
+					ProbeInterval: time.Second, RediscoverEvery: 10500 * time.Millisecond, MaxHops: 6,
+					OnFlap: func(string, string) { flaps++ },
+				})
+				eng.Start()
+				defer eng.Stop()
+				synctest.Wait()
+				if got := len(target.MTR().View()); got != 5 {
+					t.Fatalf("discovered %d hops, want 5", got)
+				}
+
+				for _, replies := range tt.rounds {
+					prober.setReplies(replies)
+					time.Sleep(time.Second)
+					synctest.Wait()
+				}
+
+				hops := target.MTR().View()
+				if len(hops) != tt.want {
+					t.Fatalf("%d hops after probing, want %d", len(hops), tt.want)
+				}
+				if tt.want != 2 {
+					return
+				}
+				if hops[1].IP != dest || hops[1].Recv != 3 {
+					t.Errorf("last hop = %+v, want the destination with its 3 samples", hops[1])
+				}
+				time.Sleep(10 * time.Second) // past the next rediscovery
+				synctest.Wait()
+				if flaps != 0 {
+					t.Errorf("OnFlap called %d times for a corrected path length, want 0", flaps)
+				}
+			})
+		})
+	}
+}
+
 func TestEngine_OnFlap_NotCalledOnSameRoute(t *testing.T) {
 	target := newTestTarget("1.1.1.1")
 

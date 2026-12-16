@@ -64,11 +64,11 @@ func fanOut(ctx context.Context, prober HopProber, sock HopSocket, dest string, 
 // the destination is silent, the first matched unreachable reply explains
 // the failure. A round with no terminal reply represents a partial path.
 func routeLength(dest string, replies []pinger.HopReply) (int, error) {
+	if ttl := destTTL(replies); ttl > 0 {
+		return ttl, nil
+	}
 	var unreachable pinger.HopReply
-	for i, reply := range replies {
-		if reply.ReachedDest {
-			return i + 1, nil
-		}
+	for _, reply := range replies {
 		if unreachable.UnreachableReason == "" && reply.UnreachableReason != "" {
 			unreachable = reply
 		}
@@ -77,6 +77,38 @@ func routeLength(dest string, replies []pinger.HopReply) (int, error) {
 		return 0, err
 	}
 	return len(replies), nil
+}
+
+// destTTL returns the lowest TTL the destination answered at, or 0.
+func destTTL(replies []pinger.HopReply) int {
+	return 1 + slices.IndexFunc(replies, func(reply pinger.HopReply) bool { return reply.ReachedDest })
+}
+
+// shortenAfterRounds is how many consecutive probe rounds must reach the
+// destination below the known path length before the path is shortened.
+const shortenAfterRounds = 3
+
+// lengthCheck notices a path discovered too long: when discovery loses the
+// destination's replies at its real distance, it takes a higher TTL for the
+// end of the path, and every hop in between repeats the destination.
+type lengthCheck struct{ rounds, longest int }
+
+// observe takes the TTL the destination answered at in one round of a path of
+// hopCount hops, and returns the corrected length or 0. Paths of different
+// length can be in use at once, so the longest one seen counts.
+func (c *lengthCheck) observe(ttl, hopCount int) int {
+	if ttl == 0 || ttl >= hopCount {
+		*c = lengthCheck{}
+		return 0
+	}
+	c.rounds++
+	c.longest = max(c.longest, ttl)
+	if c.rounds < shortenAfterRounds {
+		return 0
+	}
+	length := c.longest
+	*c = lengthCheck{}
+	return length
 }
 
 func unreachableError(dest string, reply pinger.HopReply) error {
@@ -184,9 +216,9 @@ func discover(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.
 
 // probe records one sample per hop, including TTLs that missed discovery.
 // Timeouts and explicit unreachable replies are loss. Unsent probes do not
-// count toward statistics.
-func probe(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.MTRStats, dest string, hopCount int, cfg Config, sem chan struct{}, ann *hopAnnotator) error {
-	_, _, err := routeRound(ctx, prober, sock, dest, cfg, sem, hopCount, func(ttl int, reply pinger.HopReply) {
+// count toward statistics. It returns the round's replies by TTL.
+func probe(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.MTRStats, dest string, hopCount int, cfg Config, sem chan struct{}, ann *hopAnnotator) ([]pinger.HopReply, error) {
+	replies, _, err := routeRound(ctx, prober, sock, dest, cfg, sem, hopCount, func(ttl int, reply pinger.HopReply) {
 		if reply.Responded && reply.UnreachableReason == "" {
 			mtr.RecordReply(ttl, reply.SrcIP, ann.cached(reply.SrcIP), reply.RTT)
 			ann.note(reply.SrcIP)
@@ -194,7 +226,7 @@ func probe(ctx context.Context, prober HopProber, sock HopSocket, mtr *stats.MTR
 			mtr.RecordLoss(ttl)
 		}
 	})
-	return err
+	return replies, err
 }
 
 // acquire blocks until it obtains a slot in sem or ctx is cancelled,
