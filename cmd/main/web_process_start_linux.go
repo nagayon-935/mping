@@ -15,7 +15,6 @@ import (
 // cleared again. As on other Unix systems, the process also gets a process
 // group of its own (see web_process_start_other.go).
 func startUnprivileged(cmd *exec.Cmd, id identity) error {
-	cmd.SysProcAttr = childSysProcAttr(id)
 	errc := make(chan error, 1)
 	go func() {
 		// Never unlocked: the goroutine's exit ends the thread with it.
@@ -24,7 +23,7 @@ func startUnprivileged(cmd *exec.Cmd, id identity) error {
 			errc <- fmt.Errorf("set no_new_privs: %w", err)
 			return
 		}
-		errc <- startCmd(cmd)
+		errc <- startChildAs(cmd, id)
 	}()
 	return <-errc
 }

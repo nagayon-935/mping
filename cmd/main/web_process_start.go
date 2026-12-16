@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/nagayon-935/mping/internal/privilege"
 )
 
 // Seams for tests: the effective UID the start logic sees and the actual
@@ -36,4 +38,16 @@ func childSysProcAttr(id identity) *syscall.SysProcAttr {
 		}
 	}
 	return attr
+}
+
+// startChildAs starts cmd as id (see childSysProcAttr). Looking at the
+// effective UID and forking are one Privileged section: an AsRealUser
+// section lowers the UID of the whole process for a moment, and a child
+// whose attributes were chosen then but which was forked after root came
+// back would run as root. Callers must not be inside AsRealUser.
+func startChildAs(cmd *exec.Cmd, id identity) error {
+	return privilege.Privileged(func() error {
+		cmd.SysProcAttr = childSysProcAttr(id)
+		return startCmd(cmd)
+	})
 }
