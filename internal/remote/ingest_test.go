@@ -193,6 +193,18 @@ func TestIngestAppliesTargetMetadata(t *testing.T) {
 	if got := f.target.GetView().SourceIP; got != "198.51.100.2" {
 		t.Errorf("SourceIP = %q, want the probe's own", got)
 	}
+	// A route change can leave the destination and the MTU unchanged.
+	before := stats.Generation()
+	meta.SourceIP = "198.51.100.3"
+	f.apply(t, meta)
+	if stats.Generation() == before {
+		t.Error("a source address change did not trigger a redraw")
+	}
+	before = stats.Generation()
+	f.apply(t, meta)
+	if stats.Generation() != before {
+		t.Error("unchanged metadata triggered a redraw")
+	}
 }
 
 // The whole path: statistics observed on the probe, sent as lines over a

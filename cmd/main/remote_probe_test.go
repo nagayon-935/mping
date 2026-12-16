@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -241,89 +240,83 @@ func TestProbeRefreshesSourceAndMTUForSameTargetIP(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		origIface, origRoute := interfaceByName, getPreferredOutboundIPBoundFn
 		t.Cleanup(func() { interfaceByName, getPreferredOutboundIPBoundFn = origIface, origRoute })
-		var mu sync.Mutex
 		var source string
-		var mtu, lookupCount int
-		var sent []remote.TargetMeta
-		setRoute := func(addr string, size int) {
-			mu.Lock()
-			source, mtu = addr, size
-			mu.Unlock()
-		}
-		observe := func() ([]remote.TargetMeta, int) {
-			synctest.Wait()
-			mu.Lock()
-			defer mu.Unlock()
-			return slices.Clone(sent), lookupCount
-		}
+		var mtu, lookups int
 		interfaceByName = func(name string) (*net.Interface, error) {
-			mu.Lock()
-			defer mu.Unlock()
 			if mtu == 0 {
 				return nil, errors.New("interface unavailable")
 			}
 			return &net.Interface{Name: name, MTU: mtu}, nil
 		}
 		getPreferredOutboundIPBoundFn = func(string, string, pinger.BindConfig) string {
-			mu.Lock()
-			defer mu.Unlock()
-			lookupCount++
+			lookups++
 			return source
 		}
+
 		target := stats.NewTargetStats("a")
+		var state metaState
+		var sentAt time.Time
+		check := func(after time.Duration, wantLookups int, wantSend bool) {
+			t.Helper()
+			time.Sleep(after)
+			var reports []remote.TargetMeta
+			state.report(1, target, pinger.BindConfig{Interface: "ens19"}, func(m remote.TargetMeta, at time.Time) {
+				reports = append(reports, m)
+				sentAt = at
+			})
+			var want []remote.TargetMeta
+			if wantSend {
+				v := target.GetView()
+				want = []remote.TargetMeta{{ID: 1, IP: v.IP, SourceIP: source, MTU: mtu, PTR: v.PTR}}
+			}
+			if !slices.Equal(reports, want) || lookups != wantLookups {
+				t.Fatalf("reports = %+v, lookups = %d, want %+v and %d", reports, lookups, want, wantLookups)
+			}
+		}
+
+		check(0, 0, false) // unresolved
 		target.SetIP("198.51.100.1")
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		defer func() {
-			cancel()
-			<-done
-		}()
-		go func() {
-			defer close(done)
-			reportMeta(ctx, []remote.Target{{ID: 1}}, []*stats.TargetStats{target}, pinger.BindConfig{Interface: "ens19"},
-				func(m remote.TargetMeta, _ time.Time) {
-					mu.Lock()
-					sent = append(sent, m)
-					mu.Unlock()
-				})
-		}()
-		reports, lookups := observe()
-		if len(reports) != 1 || reports[0].SourceIP != "" || reports[0].MTU != 0 || lookups != 1 {
-			t.Fatalf("initial reports = %+v, lookups = %d", reports, lookups)
+		check(0, 1, true)
+		source, mtu = "192.0.2.1", 1500
+		check(sourceMissTTL, 2, true)
+		source, mtu = "192.0.2.2", 1400
+		check(sourceHintTTL-time.Nanosecond, 2, false)
+		check(time.Nanosecond, 3, true)
+		check(sourceHintTTL, 4, false) // unchanged
+		mtu = 0
+		check(sourceHintTTL, 5, true)
+		mtu = 1300
+		check(sourceMissTTL, 6, true)
+		target.SetPTR("a.example")
+		check(0, 6, true) // annotations do not require a fresh source lookup
+
+		resolvedAt := time.Now()
+		target.SetIP("198.51.100.2")
+		check(metaPollInterval, 7, true)
+		if !sentAt.Equal(resolvedAt) {
+			t.Errorf("address change reported at %v, want resolution time %v", sentAt, resolvedAt)
 		}
-		setRoute("192.0.2.1", 1500)
-		time.Sleep(sourceMissTTL + metaPollInterval)
-		reports, lookups = observe()
-		if len(reports) != 2 || reports[1].SourceIP != "192.0.2.1" || reports[1].MTU != 1500 || lookups != 2 {
-			t.Fatalf("reports after recovery = %+v, lookups = %d", reports, lookups)
-		}
-		setRoute("192.0.2.2", 1400)
-		time.Sleep(sourceHintTTL - 2*metaPollInterval)
-		reports, lookups = observe()
-		if len(reports) != 2 || lookups != 2 {
-			t.Fatalf("reported or looked up too soon: reports = %+v, lookups = %d", reports, lookups)
-		}
-		time.Sleep(2 * metaPollInterval)
-		reports, lookups = observe()
-		if len(reports) != 3 || reports[2].IP != reports[1].IP || reports[2].SourceIP != "192.0.2.2" || reports[2].MTU != 1400 || lookups != 3 {
-			t.Fatalf("reports after route change = %+v, lookups = %d", reports, lookups)
-		}
-		time.Sleep(sourceHintTTL + metaPollInterval)
-		reports, lookups = observe()
-		if len(reports) != 3 || lookups != 4 {
-			t.Fatalf("unchanged refresh: reports = %+v, lookups = %d", reports, lookups)
-		}
-		setRoute("192.0.2.2", 0)
-		time.Sleep(sourceHintTTL + metaPollInterval)
-		reports, lookups = observe()
-		if len(reports) != 4 || reports[3].MTU != 0 || lookups != 5 {
-			t.Fatalf("reports after MTU lookup failure = %+v, lookups = %d", reports, lookups)
-		}
-		setRoute("192.0.2.2", 1300)
-		time.Sleep(sourceMissTTL + metaPollInterval)
-		reports, lookups = observe()
-		if len(reports) != 5 || reports[4].MTU != 1300 || lookups != 6 {
-			t.Fatalf("reports after MTU recovery = %+v, lookups = %d", reports, lookups)
+	})
+}
+
+func TestReportRoutesSendsChangesIncludingClearedRoute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		target := stats.NewTargetStats("a")
+		var reports []string
+		go reportRoutes(ctx, []remote.Target{{ID: 1}}, []*stats.TargetStats{target}, func(_ uint32, v stats.RouteView, _ time.Time) {
+			reports = append(reports, v.Error)
+		})
+		synctest.Wait()
+		target.MTR().SetError("no route")
+		time.Sleep(2 * routePollInterval)
+		synctest.Wait()
+		target.MTR().Reset()
+		time.Sleep(2 * routePollInterval)
+		synctest.Wait()
+		if !slices.Equal(reports, []string{"no route", ""}) {
+			t.Errorf("reported route errors = %q, want one error and one clear", reports)
 		}
 	})
 }

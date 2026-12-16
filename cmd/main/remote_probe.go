@@ -123,26 +123,16 @@ func probeBind(cfg config) (pinger.BindConfig, error) {
 	return checkerBindConfig(cfg, bindIP), nil
 }
 
-// reportRoutes sends each target's route snapshot once per second when it has
-// changed, skipping snapshots that are still empty.
-func reportRoutes(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, send func(uint32, stats.RouteView, time.Time)) {
-	ticker := time.NewTicker(routePollInterval)
+// pollTargets visits each target immediately and then once per interval.
+func pollTargets(ctx context.Context, interval time.Duration, targets []*stats.TargetStats, visit func(int, *stats.TargetStats)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	sent := make([]stats.RouteView, len(targets))
-	hasSent := make([]bool, len(targets))
 	for {
 		for i, t := range targets {
 			if ctx.Err() != nil {
 				return
 			}
-			v := t.MTR().Snapshot()
-			empty := len(v.Hops) == 0 && v.Error == "" && v.FlapCount == 0
-			if (!hasSent[i] && empty) || (hasSent[i] && v.Equal(sent[i])) {
-				continue
-			}
-			hasSent[i] = true
-			sent[i] = v
-			send(ids[i].ID, v, time.Now())
+			visit(i, t)
 		}
 		select {
 		case <-ticker.C:
@@ -152,47 +142,59 @@ func reportRoutes(ctx context.Context, ids []remote.Target, targets []*stats.Tar
 	}
 }
 
-// reportMeta sends each target's metadata whenever it has changed, with the
-// source address and MTU this host uses towards it.
+// reportRoutes skips the initial empty snapshot but reports a cleared route.
+func reportRoutes(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, send func(uint32, stats.RouteView, time.Time)) {
+	sent := make([]stats.RouteView, len(targets))
+	pollTargets(ctx, routePollInterval, targets, func(i int, t *stats.TargetStats) {
+		v := t.MTR().Snapshot()
+		if !v.Equal(sent[i]) {
+			sent[i] = v
+			send(ids[i].ID, v, time.Now())
+		}
+	})
+}
+
+// reportMeta sends each target's metadata whenever it changes.
 func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, bind pinger.BindConfig, send func(remote.TargetMeta, time.Time)) {
-	ticker := time.NewTicker(metaPollInterval)
-	defer ticker.Stop()
-	sent := make([]remote.TargetMeta, len(targets))
-	refreshAt := make([]time.Time, len(targets))
-	for {
-		for i, t := range targets {
-			v := t.GetViewWindow(0)
-			if v.IP == "" || ctx.Err() != nil {
-				continue
-			}
-			m := sent[i]
-			at := time.Now()
-			ipChanged := m.IP != v.IP
-			if ipChanged || !at.Before(refreshAt[i]) {
-				source := getPreferredOutboundIPBoundFn(v.IP, "udp", bind)
-				mtu, err := getInterfaceMTU(bind.Interface, source, "", nil, "")
-				m.ID, m.IP, m.SourceIP, m.MTU = ids[i].ID, v.IP, source, mtu
-				ttl := sourceHintTTL
-				if source == "" || err != nil {
-					ttl = sourceMissTTL
-				}
-				at = time.Now()
-				refreshAt[i] = at.Add(ttl)
-				if n := len(v.IPHistory); ipChanged && n > 0 {
-					at = v.IPHistory[n-1].At
-				}
-			}
-			m.ASN, m.Country, m.Org, m.PTR = v.ASN, v.Country, v.Org, v.PTR
-			if m != sent[i] {
-				sent[i] = m
-				send(m, at)
-			}
+	states := make([]metaState, len(targets))
+	pollTargets(ctx, metaPollInterval, targets, func(i int, t *stats.TargetStats) {
+		states[i].report(ids[i].ID, t, bind, send)
+	})
+}
+
+type metaState struct {
+	sent      remote.TargetMeta
+	refreshAt time.Time
+}
+
+func (s *metaState) report(id uint32, t *stats.TargetStats, bind pinger.BindConfig, send func(remote.TargetMeta, time.Time)) {
+	v, resolvedAt := t.Metadata()
+	if v.IP == "" {
+		return
+	}
+
+	m := s.sent
+	at := time.Now()
+	ipChanged := m.IP != v.IP
+	// The source and MTU can change even if DNS still returns the same IP.
+	if ipChanged || !at.Before(s.refreshAt) {
+		source := getPreferredOutboundIPBoundFn(v.IP, "udp", bind)
+		mtu, err := getInterfaceMTU(bind.Interface, source, "", nil, "")
+		m.ID, m.IP, m.SourceIP, m.MTU = id, v.IP, source, mtu
+		ttl := sourceHintTTL
+		if source == "" || err != nil {
+			ttl = sourceMissTTL
 		}
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			return
+		at = time.Now()
+		s.refreshAt = at.Add(ttl)
+		if ipChanged && !resolvedAt.IsZero() {
+			at = resolvedAt
 		}
+	}
+	m.ASN, m.Country, m.Org, m.PTR = v.ASN, v.Country, v.Org, v.PTR
+	if m != s.sent {
+		s.sent = m
+		send(m, at)
 	}
 }
 

@@ -84,6 +84,17 @@ func destTTL(replies []pinger.HopReply) int {
 	return 1 + slices.IndexFunc(replies, func(reply pinger.HopReply) bool { return reply.ReachedDest })
 }
 
+// A shorter path is a confirmed change only if the destination replaces
+// or bypasses a known router. Empty slots may be missed discovery replies.
+func lostRouter(previous []string, newLength int, destination string) bool {
+	for i, ip := range previous {
+		if i+1 >= newLength && ip != "" && ip != destination {
+			return true
+		}
+	}
+	return false
+}
+
 // shortenAfterRounds is how many consecutive probe rounds must reach the
 // destination below the known path length before the path is shortened.
 const shortenAfterRounds = 3
@@ -156,9 +167,7 @@ func routeRound(ctx context.Context, prober HopProber, sock HopSocket, dest stri
 		wg.Go(probeExtension)
 	}
 	replies, sendErr := fanOut(ctx, prober, sock, dest, cfg.HopTimeout, sem, 1, firstLimit, record)
-	if firstLimit < lastTTL && record == nil && !slices.ContainsFunc(replies, func(reply pinger.HopReply) bool {
-		return reply.ReachedDest
-	}) {
+	if firstLimit < lastTTL && record == nil && destTTL(replies) == 0 {
 		probeExtension()
 	}
 	wg.Wait()

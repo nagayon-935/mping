@@ -122,11 +122,10 @@ func (in *Ingest) applyMeta(m *TargetMeta) error {
 	if err != nil {
 		return err
 	}
-	r.stats.SetIPAt(m.IP, at)
-	r.stats.SetASNInfo(m.ASN, m.Country, m.Org)
-	r.stats.SetPTR(m.PTR)
-	r.stats.SetIfaceMTU(m.MTU)
-	r.stats.SetSourceIP(m.SourceIP)
+	r.stats.SetMetadataAt(stats.TargetMetadata{
+		IP: m.IP, ASN: m.ASN, Country: m.Country, Org: m.Org, PTR: m.PTR,
+		SourceIP: m.SourceIP, IfaceMTU: m.MTU,
+	}, at)
 	return nil
 }
 

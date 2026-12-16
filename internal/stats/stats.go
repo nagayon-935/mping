@@ -133,6 +133,14 @@ func (t *TargetStats) SetIP(ip string) { t.SetIPAt(ip, time.Now()) }
 // SetIPAt is SetIP for an address that was resolved at the given time.
 func (t *TargetStats) SetIPAt(ip string, at time.Time) {
 	t.mu.Lock()
+	changed := t.setIPLocked(ip, at)
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+}
+
+func (t *TargetStats) setIPLocked(ip string, at time.Time) bool {
 	changed := false
 	if t.pathMTU.IP != "" && t.pathMTU.IP != ip {
 		t.pathMTU = PathMTUInfo{}
@@ -150,6 +158,45 @@ func (t *TargetStats) SetIPAt(ip string, at time.Time) {
 			t.ipHistory = append([]IPChange(nil), t.ipHistory[len(t.ipHistory)-64:]...)
 		}
 		t.ip = ip
+	}
+	return changed
+}
+
+// TargetMetadata describes the current destination and the path used to reach it.
+type TargetMetadata struct {
+	IP, ASN, Country, Org, PTR string
+	SourceIP                   string
+	IfaceMTU                   int
+}
+
+func (t *TargetStats) metadataLocked() TargetMetadata {
+	return TargetMetadata{
+		IP: t.ip, ASN: t.asn, Country: t.country, Org: t.org, PTR: t.ptr,
+		SourceIP: t.sourceIP, IfaceMTU: t.ifaceMTU,
+	}
+}
+
+// Metadata returns the address information and time of the last IP change
+// without copying the route, ping samples or IP history.
+func (t *TargetStats) Metadata() (TargetMetadata, time.Time) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	var at time.Time
+	if n := len(t.ipHistory); n > 0 {
+		at = t.ipHistory[n-1].At
+	}
+	return t.metadataLocked(), at
+}
+
+// SetMetadataAt applies a whole remote report under one lock so readers
+// never see a new destination paired with the previous source or MTU.
+func (t *TargetStats) SetMetadataAt(m TargetMetadata, at time.Time) {
+	t.mu.Lock()
+	changed := t.setIPLocked(m.IP, at)
+	if t.metadataLocked() != m {
+		t.asn, t.country, t.org, t.ptr = m.ASN, m.Country, m.Org, m.PTR
+		t.sourceIP, t.ifaceMTU = m.SourceIP, m.IfaceMTU
+		changed = true
 	}
 	t.mu.Unlock()
 	if changed {
@@ -433,15 +480,23 @@ func (t *TargetStats) SetDisplayName(name string) {
 // mping measures it itself.
 func (t *TargetStats) SetProbe(name string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	changed := t.probe != name
 	t.probe = name
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
 }
 
 // SetSourceIP records the address a remote probe uses towards this target.
 func (t *TargetStats) SetSourceIP(ip string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	changed := t.sourceIP != ip
 	t.sourceIP = ip
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
 }
 
 // SetResolveAddress sets the address used for name resolution and auxiliary probes.
