@@ -153,12 +153,12 @@ func (p *Pinger) resolveTargetContext(ctx context.Context, t *stats.TargetStats)
 		// resolveIPAddrContext formats (which host, which timeout) is
 		// deliberately dropped here rather than truncated on screen.
 		if !errors.Is(err, errPingerStopped) {
-			probe.OnFailure("DNS Error")
+			probe.OnUnsent("DNS Error")
 		}
 		return nil
 	}
 	if addr == nil {
-		probe.OnFailure("DNS Error")
+		probe.OnUnsent("DNS Error")
 		return nil
 	}
 	ipStr := addr.String()

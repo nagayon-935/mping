@@ -42,6 +42,7 @@ type TargetStats struct {
 	ipHistory       []IPChange
 	ipChanges       int
 	cancelled       int
+	interrupted     int // the part of cancelled lost with a remote probe connection
 
 	ip          string
 	asn         string
@@ -90,6 +91,7 @@ type TargetStats struct {
 	historyTimes     []int64
 	measurementState string
 	eventSink        func(Event)
+	probeObserver    func(ProbeEvent)
 
 	mu sync.RWMutex
 }
@@ -124,7 +126,10 @@ func (t *TargetStats) MTR() *MTRStats {
 }
 
 // SetIP records the resolved IP, tracking changes and clearing estimates for another IP.
-func (t *TargetStats) SetIP(ip string) {
+func (t *TargetStats) SetIP(ip string) { t.SetIPAt(ip, time.Now()) }
+
+// SetIPAt is SetIP for an address that was resolved at the given time.
+func (t *TargetStats) SetIPAt(ip string, at time.Time) {
 	t.mu.Lock()
 	changed := false
 	if t.pathMTU.IP != "" && t.pathMTU.IP != ip {
@@ -133,12 +138,12 @@ func (t *TargetStats) SetIP(ip string) {
 	}
 	if t.ip != ip {
 		changed = true
-		t.recordEventLocked("dns", "IP: "+t.ip+" → "+ip)
+		t.recordEventLocked(at, "dns", "IP: "+t.ip+" → "+ip)
 		if t.ip != "" {
 			t.ipChanges++
 			t.asn, t.country, t.org, t.ptr = "", "", "", ""
 		}
-		t.ipHistory = append(t.ipHistory, IPChange{At: time.Now(), IP: ip})
+		t.ipHistory = append(t.ipHistory, IPChange{At: at, IP: ip})
 		if len(t.ipHistory) > 64 {
 			t.ipHistory = append([]IPChange(nil), t.ipHistory[len(t.ipHistory)-64:]...)
 		}
@@ -282,12 +287,12 @@ func (t *TargetStats) OnSuccess(rtt time.Duration, ttl int) {
 	defer bumpGeneration()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.onSuccessLocked(rtt, ttl)
+	t.onSuccessLocked(time.Now(), rtt, ttl)
 }
 
-func (t *TargetStats) onSuccessLocked(rtt time.Duration, ttl int) {
+func (t *TargetStats) onSuccessLocked(now time.Time, rtt time.Duration, ttl int) {
 	if t.lastError != "" {
-		t.recordEventLocked("recovery", "Ping replies resumed")
+		t.recordEventLocked(now, "recovery", "Ping replies resumed")
 	}
 	// RFC 1889 Jitter Calculation: J = J + (|D| - J) / 16
 	if t.recv > 0 {
@@ -298,7 +303,6 @@ func (t *TargetStats) onSuccessLocked(rtt time.Duration, ttl int) {
 	t.lastRTT = rtt
 	t.lastTTL = ttl
 	t.rtt.record(rtt)
-	now := time.Now()
 	t.appendHistoryLocked(rtt, now)
 	t.recordOutcomeLocked(now, true)
 
@@ -333,21 +337,21 @@ func (t *TargetStats) OnFailure(reason string) {
 	defer bumpGeneration()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.onFailureLocked(reason)
+	t.onFailureLocked(time.Now(), reason)
 }
 
-func (t *TargetStats) onFailureLocked(reason string) {
+func (t *TargetStats) onFailureLocked(now time.Time, reason string) {
 	t.loss++
-	t.lastLossTime = time.Now()
+	t.lastLossTime = now
 	t.lastFailureReason = reason
 	// Keep a more specific failure, including a DNS error, until a reply
 	// succeeds or another specific failure replaces it.
 	if reason != PingTimeoutReason || t.lastError == "" {
 		t.lastError = reason
 	}
-	t.recordEventLocked("ping", reason)
-	t.appendHistoryLocked(0, t.lastLossTime)
-	t.recordOutcomeLocked(t.lastLossTime, false)
+	t.recordEventLocked(now, "ping", reason)
+	t.appendHistoryLocked(0, now)
+	t.recordOutcomeLocked(now, false)
 }
 
 // Reset starts a new statistics window, invalidating outstanding probes.
@@ -374,9 +378,10 @@ func (t *TargetStats) reset(keepRoute bool) {
 		now = t.windowStartedAt.Add(time.Nanosecond)
 	}
 	t.windowStartedAt = now
-	t.recordEventLocked("reset", "Statistics reset")
+	t.recordEventLocked(now, "reset", "Statistics reset")
 	t.sent = 0
 	t.cancelled = 0
+	t.interrupted = 0
 	t.recv = 0
 	t.loss = 0
 	t.duplicates = 0
@@ -418,7 +423,7 @@ func (t *TargetStats) SetDisplayName(name string) {
 		return
 	}
 	t.displayName = name
-	t.recordEventLocked("renamed", "Display name changed to "+name)
+	t.recordEventLocked(time.Now(), "renamed", "Display name changed to "+name)
 	bumpGeneration()
 }
 

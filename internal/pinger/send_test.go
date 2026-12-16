@@ -1,6 +1,7 @@
 package pinger
 
 import (
+	"context"
 	"errors"
 	"net"
 	"syscall"
@@ -183,6 +184,53 @@ func TestSendProbe(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A probe that never left must be told apart from one that was sent and lost:
+// whoever replays these events counts the probes still in flight by them.
+func TestFailedSendsAreReportedAsUnsent(t *testing.T) {
+	dst := &net.IPAddr{IP: net.IPv4(192, 0, 2, 1)}
+	tests := []struct {
+		name string
+		act  func(p *Pinger, target *stats.TargetStats)
+	}{
+		{"no socket for the family", func(p *Pinger, target *stats.TargetStats) {
+			p.sendProbe(target, 1, 1, []byte("test"), dst)
+		}},
+		{"marshal error", func(p *Pinger, target *stats.TargetStats) {
+			original := marshalSendProbe
+			defer func() { marshalSendProbe = original }()
+			marshalSendProbe = func(*icmp.Message) ([]byte, error) { return nil, errors.New("bad echo") }
+			p.connV4 = &fakePacketConn{}
+			p.sendProbe(target, 1, 1, []byte("test"), dst)
+		}},
+		{"write error", func(p *Pinger, target *stats.TargetStats) {
+			p.connV4 = &fakePacketConn{writeErr: syscall.EPERM}
+			p.sendProbe(target, 1, 1, []byte("test"), dst)
+		}},
+		{"DNS error", func(p *Pinger, target *stats.TargetStats) { p.resolveTarget(target) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			target := stats.NewTargetStats("example.com")
+			var kinds []stats.ProbeEventKind
+			target.SetProbeObserver(func(e stats.ProbeEvent) { kinds = append(kinds, e.Kind) })
+			p := NewPingerWithOptions([]*stats.TargetStats{target}, Options{
+				ResolveIPAddrContext: func(context.Context, string, string) (*net.IPAddr, error) {
+					return nil, errors.New("no such host")
+				},
+			})
+
+			// Act
+			tt.act(p, target)
+
+			// Assert
+			if len(kinds) != 1 || kinds[0] != stats.ProbeUnsent {
+				t.Fatalf("events = %v, want only ProbeUnsent (%d)", kinds, stats.ProbeUnsent)
+			}
+		})
+	}
 }
 
 // icmpEchoOf parses a captured WriteTo payload back into its echo body.

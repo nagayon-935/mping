@@ -203,7 +203,7 @@ func (t *TargetStats) evaluateHealthLocked(now time.Time) {
 	}
 	h.status, h.reason = status, reason
 	if changed && h.configured {
-		t.recordEventLocked("health", fmt.Sprintf("%s: %s", status, reason))
+		t.recordEventLocked(now, "health", fmt.Sprintf("%s: %s", status, reason))
 	}
 }
 

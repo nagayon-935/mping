@@ -19,6 +19,7 @@ type TargetView struct {
 	IPHistory        []IPChange
 	IPChanges        int
 	Cancelled        int
+	Interrupted      int // the part of Cancelled whose result was lost with a remote probe connection
 
 	Host             string
 	IP               string
@@ -100,6 +101,7 @@ func (t *TargetStats) pingViewLocked(n int) TargetView {
 		StartedAt:        t.startedAt,
 		WindowStartedAt:  t.windowStartedAt,
 		Cancelled:        t.cancelled,
+		Interrupted:      t.interrupted,
 		Host:             t.displayNameLocked(),
 		IP:               t.ip,
 		ASN:              t.asn,
