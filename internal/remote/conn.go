@@ -259,6 +259,8 @@ func explainEnd(readErr error, exit int, stderr string, greeted bool) *Failure {
 		case readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF):
 			f.Code = CodeProtocol
 			f.Message = fmt.Sprintf("unexpected output from the remote host: its mping may lack remote probe support, or its shell prints something on login (%v)", readErr)
+		case exit < 0:
+			f.Message = "the ssh process on this host was killed"
 		case !greeted:
 			f.Message = fmt.Sprintf("the remote host did not start a probe (exit code %d); its mping may be too old", exit)
 		default:

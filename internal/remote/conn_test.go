@@ -198,6 +198,7 @@ func TestConnExplainsFailures(t *testing.T) {
 		{"the probe's own error", &fakeProcess{remote: exit(12, hello, &Error{Code: CodeRawSocket, Message: "operation not permitted"})},
 			nil, 12, "operation not permitted"},
 		{"an exit code alone", &fakeProcess{remote: exit(12, hello)}, nil, 12, "raw ICMP socket"},
+		{"ssh killed on this host", &fakeProcess{remote: exit(-1, hello)}, nil, -1, "ssh process on this host was killed"},
 		{"a clean exit nobody asked for", &fakeProcess{remote: exit(0, hello)}, nil, 0, "unexpectedly"},
 		{"an mping without __probe", &fakeProcess{remote: exit(1), stderr: "Error: terminal not supported\n"}, nil, 1, "too old"},
 		{"another protocol", &fakeProcess{remote: exit(0, &Hello{Protocol: 99, Version: "v9"})}, nil, 0, "protocol 99"},
