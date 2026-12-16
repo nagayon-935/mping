@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"regexp"
+	"runtime/debug"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/nagayon-935/mping/internal/pinger"
+	"github.com/nagayon-935/mping/internal/remote"
+	"github.com/nagayon-935/mping/internal/stats"
+)
+
+// mping measures from another host by running itself there over ssh, as
+// `mping __probe` (see internal/remote). Nothing listens on the network and
+// nothing stays behind: the probe lives as long as the connection.
+
+// probeProcessCommand is the hidden subcommand the remote side runs as.
+const probeProcessCommand = "__probe"
+
+// metaPollInterval is how often a probe looks for changed target metadata.
+const metaPollInterval = 500 * time.Millisecond
+
+// runProbeProcess is `mping __probe`. Anyone who may run a privileged mping
+// can start it by hand, so it takes nothing but measurement settings, all
+// checked by internal/remote. It keeps its privileges for the raw sockets,
+// which are opened inside privilege.Privileged as always, and opens no files.
+// It returns the process exit code.
+func runProbeProcess(in io.Reader, out io.Writer) int {
+	// SIGHUP is how sshd ends a session. With SIGPIPE caught, writing to a
+	// closed stdout is an error rather than the end of the process.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	defer stop()
+	p := &remote.Probe{Version: buildVersion(), Measure: measurePlan}
+	return p.Serve(ctx, in, out)
+}
+
+// buildVersion is what the Go toolchain recorded about this build.
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Version == "" {
+		return "unknown"
+	}
+	return info.Main.Version
+}
+
+// measurePlan pings the plan's targets and reports the outcomes through r.
+func measurePlan(plan *remote.Plan, r *remote.Reporter) (func(), error) {
+	cfg := config{
+		asnEnabled: plan.Start.ASN, ptrEnabled: plan.Start.PTR,
+		ipv4Only: plan.Start.Network == "ip4", ipv6Only: plan.Start.Network == "ip6",
+	}
+	targets := make([]*stats.TargetStats, len(plan.Targets))
+	for i, t := range plan.Targets {
+		targets[i] = stats.NewTargetStats(t.Host)
+		r.Observe(t.ID, targets[i])
+	}
+	bind := pinger.BindConfig{}
+	opts := buildPingerOptions(cfg, bind, resolveNetwork(cfg), newCustomResolver("", bind))
+	p := makePingerFactory(targets, opts, cfg, bind)(plan.Start.Size)
+	interval := time.Duration(plan.Start.IntervalMS) * time.Millisecond
+	if err := p.Start(interval, time.Duration(plan.Start.TimeoutMS)*time.Millisecond); err != nil {
+		p.Stop()
+		p.Wait()
+		p.Close()
+		return nil, err
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var meta sync.WaitGroup
+	meta.Go(func() { reportMeta(ctx, plan.Targets, targets, r.Meta) })
+	return func() {
+		cancel()
+		p.Stop()
+		p.Wait()
+		p.Close()
+		meta.Wait()
+	}, nil
+}
+
+// reportMeta sends each target's metadata whenever it has changed, with the
+// source address and MTU this host uses towards it.
+func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, send func(remote.TargetMeta, time.Time)) {
+	ticker := time.NewTicker(metaPollInterval)
+	defer ticker.Stop()
+	sent := make([]remote.TargetMeta, len(targets))
+	for {
+		for i, t := range targets {
+			v := t.GetViewWindow(0)
+			if v.IP == "" || ctx.Err() != nil {
+				continue
+			}
+			m := sent[i]
+			at := time.Now()
+			if m.IP != v.IP {
+				m = remote.TargetMeta{ID: ids[i].ID, IP: v.IP, SourceIP: getPreferredOutboundIPFn(v.IP, "udp")}
+				if mtu, err := getInterfaceMTU("", m.SourceIP, "", nil, ""); err == nil {
+					m.MTU = mtu
+				}
+				if n := len(v.IPHistory); n > 0 {
+					at = v.IPHistory[n-1].At
+				}
+			}
+			m.ASN, m.Country, m.Org, m.PTR = v.ASN, v.Country, v.Org, v.PTR
+			if m != sent[i] {
+				sent[i] = m
+				send(m, at)
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// sshHost is what may name a remote host: a Host alias of ~/.ssh/config or a
+// host name. User names, ports and options belong in ~/.ssh/config, whose
+// ProxyCommand and Match exec can pass the name to a shell.
+var sshHost = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$`)
+
+// sshArgs is the ssh command line for a probe on host. The remote command is
+// fixed: ssh hands it to the login shell there as text.
+func sshArgs(host string) ([]string, error) {
+	if !sshHost.MatchString(host) {
+		return nil, fmt.Errorf("invalid ssh host %q: use a host name or an alias from ~/.ssh/config (letters, digits, '.', '_' and '-')", host)
+	}
+	return []string{
+		"-T",
+		"-o", "BatchMode=yes", // never prompt over the TUI
+		"-o", "ConnectTimeout=5",
+		"-o", "ServerAliveInterval=5",
+		"-o", "ServerAliveCountMax=3",
+		// An existing shared connection is used, but this ssh must not
+		// become one: it is killed when it does not stop.
+		"-o", "ControlMaster=no",
+		"--", host, "mping", probeProcessCommand,
+	}, nil
+}
+
+// remoteRealUID is the user mping was started by; a seam for tests.
+var remoteRealUID = os.Getuid
+
+// startSSH starts ssh to host as the user who started mping, whatever
+// privileges mping itself has.
+func startSSH(host string) (*remote.Process, error) {
+	if remoteRealUID() == 0 {
+		// Under sudo it is unclear whose ~/.ssh and agent to use.
+		return nil, errors.New("remote probes cannot be used as root: start mping as a regular user")
+	}
+	args, err := sshArgs(host)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("ssh", args...)
+	cmd.Env = webProcessEnv(os.Environ())
+	// Wait must not hang on a ProxyCommand that has kept stderr open.
+	cmd.WaitDelay = time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("start ssh: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("start ssh: %w", err)
+	}
+	stderr := &remote.TailBuffer{}
+	cmd.Stderr = stderr
+	// Not startUnprivileged: its no_new_privs would break a ProxyCommand
+	// using sudo and ssh's own setuid ssh-keysign.
+	if err := startChildAs(cmd, identity{uid: os.Getuid(), gid: os.Getgid(), keepGroups: true}); err != nil {
+		return nil, fmt.Errorf("start ssh: %w", err)
+	}
+	return &remote.Process{
+		Stdin: stdin, Stdout: stdout, Stderr: stderr.String,
+		Wait: func() int {
+			_ = cmd.Wait() // the exit code says it all
+			return cmd.ProcessState.ExitCode()
+		},
+		// ssh leads a process group of its own (see childSysProcAttr);
+		// its ProxyCommand must go with it.
+		Kill: func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) },
+	}, nil
+}

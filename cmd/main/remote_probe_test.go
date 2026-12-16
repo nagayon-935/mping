@@ -1,0 +1,272 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/nagayon-935/mping/internal/remote"
+	"github.com/nagayon-935/mping/internal/stats"
+)
+
+// fakePingerEnv makes a child `mping __probe` (see TestMain) measure with a
+// fakeProbePinger: raw sockets need privileges.
+const fakePingerEnv = "MPING_TEST_FAKE_PINGER"
+
+// fakeProbePinger has one reply and one probe in flight for every target.
+type fakeProbePinger struct {
+	pingerController
+	targets []*stats.TargetStats
+	fail    bool
+	pending []stats.Probe
+}
+
+func (p *fakeProbePinger) Start(_, _ time.Duration) error {
+	if p.fail {
+		return errors.New("listen ip4:icmp 0.0.0.0: socket: operation not permitted")
+	}
+	for _, t := range p.targets {
+		t.SetIP("127.0.0.1")
+		probe := t.NewProbe()
+		probe.IncSent()
+		probe.OnSuccess(5*time.Millisecond, 64)
+		probe.IncSent()
+		p.pending = append(p.pending, probe)
+	}
+	return nil
+}
+
+func (p *fakeProbePinger) Stop() {
+	for _, probe := range p.pending {
+		probe.OnCancelled()
+	}
+	p.pending = nil
+}
+
+func (*fakeProbePinger) Wait()  {}
+func (*fakeProbePinger) Close() {}
+
+// fakeSSH puts an ssh first on the PATH that runs script instead of
+// connecting anywhere. It returns the file the script's $OUT names.
+func fakeSSH(t *testing.T, script string) (out string) {
+	t.Helper()
+	origUID := remoteRealUID
+	t.Cleanup(func() { remoteRealUID = origUID })
+	remoteRealUID = func() int { return 501 } // CI may run the tests as root
+	dir := t.TempDir()
+	out = filepath.Join(dir, "out")
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("OUT", out)
+	t.Setenv("MPING", os.Args[0])
+	return out
+}
+
+// connect runs a connection to the host "tokyo" until the test ends or it
+// fails.
+func connect(t *testing.T, target *stats.TargetStats) (cancel context.CancelFunc, done <-chan error) {
+	t.Helper()
+	c := &remote.Conn{
+		Start:    func() (*remote.Process, error) { return startSSH("tokyo") },
+		Targets:  []remote.Target{{ID: 1, Host: "router.example"}},
+		Settings: remote.Start{IntervalMS: 1000, TimeoutMS: 1000, Size: 56, Network: "ip"},
+		Ingest:   remote.NewIngest(map[uint32]*stats.TargetStats{1: target}, 0),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ch := make(chan error, 1)
+	go func() { ch <- c.Run(ctx) }()
+	return cancel, ch
+}
+
+func waitConn(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(20 * time.Second):
+		t.Fatal("the connection did not end")
+		return nil
+	}
+}
+
+func waitUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func TestRemoteProbeMeasuresThroughSSH(t *testing.T) {
+	// Arrange
+	out := fakeSSH(t, `printf '%s\n' "$@" > "$OUT"; exec "$MPING" __probe`)
+	t.Setenv(fakePingerEnv, "ok")
+	target := stats.NewTargetStats("router.example")
+
+	// Act
+	cancel, done := connect(t, target)
+	waitUntil(t, "results and metadata", func() bool {
+		v := target.GetView()
+		return v.Sent == 2 && v.IP != ""
+	})
+	cancel()
+
+	// Assert
+	if err := waitConn(t, done); err != nil {
+		t.Fatalf("Run = %v, want nil after cancel", err)
+	}
+	v := target.GetView()
+	if v.Recv != 1 || v.LastRTT != 5*time.Millisecond || v.Cancelled != 1 || v.Interrupted != 0 {
+		t.Errorf("recv=%d rtt=%v cancelled=%d interrupted=%d, want 1, 5ms, 1 and 0", v.Recv, v.LastRTT, v.Cancelled, v.Interrupted)
+	}
+	if v.IP != "127.0.0.1" || v.IfaceMTU == 0 {
+		t.Errorf("ip=%q mtu=%d, want 127.0.0.1 and the loopback's MTU", v.IP, v.IfaceMTU)
+	}
+	args, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := sshArgs("tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(strings.TrimSpace(string(args)), "\n"); !slices.Equal(got, want) {
+		t.Errorf("ssh got %q, want %q", got, want)
+	}
+}
+
+func TestRemoteProbeFailuresAreExplained(t *testing.T) {
+	tests := []struct {
+		name, script, pinger string
+		wantExit             int
+		want                 string
+	}{
+		{"no raw socket", `exec "$MPING" __probe`, "fail", remote.ExitRawSocket, "operation not permitted"},
+		{"ssh refused", `echo 'ssh: connect to host tokyo port 22: Connection refused' >&2; exit 255`, "", 255, "Connection refused"},
+		{"mping missing", `echo 'sh: mping: command not found' >&2; exit 127`, "", 127, "not found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeSSH(t, tt.script)
+			t.Setenv(fakePingerEnv, tt.pinger)
+			_, done := connect(t, stats.NewTargetStats("router.example"))
+			var f *remote.Failure
+			if err := waitConn(t, done); !errors.As(err, &f) || f.Exit != tt.wantExit || !strings.Contains(f.Message, tt.want) {
+				t.Fatalf("Run = %+v, want exit %d and %q", f, tt.wantExit, tt.want)
+			}
+		})
+	}
+}
+
+// A stuck ssh is killed together with its ProxyCommand, which would
+// otherwise live on and keep the output pipe open.
+func TestStuckSSHIsKilledWithItsChildren(t *testing.T) {
+	// Arrange
+	out := fakeSSH(t, `sleep 60 & echo $! > "$OUT.tmp"; mv "$OUT.tmp" "$OUT"; wait`)
+	cancel, done := connect(t, stats.NewTargetStats("router.example"))
+	waitUntil(t, "ssh to start its child", func() bool { _, err := os.Stat(out); return err == nil })
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	cancel()
+
+	// Assert
+	if err := waitConn(t, done); err != nil {
+		t.Fatalf("Run = %v, want nil after cancel", err)
+	}
+	waitUntil(t, "the child to be gone", func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+func TestProbeProcessEndsOnHangup(t *testing.T) {
+	cmd := exec.Command(os.Args[0], probeProcessCommand)
+	stdin, err := cmd.StdinPipe() // kept open: only the signal can end it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	reports := remote.NewReportReader(stdout)
+	if m, err := reports.Next(); err != nil {
+		t.Fatalf("hello = %+v, %v", m, err)
+	}
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := reports.Next(); err != nil {
+		t.Fatalf("no reason given: %v", err)
+	} else if e, ok := m.(*remote.Error); !ok || !strings.Contains(e.Message, "signal") {
+		t.Fatalf("got %+v, want an error about a signal", m)
+	}
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != remote.ExitFailure {
+		t.Fatalf("exit code = %d, want %d", code, remote.ExitFailure)
+	}
+}
+
+func TestSSHHostCannotCarryOptionsOrCommands(t *testing.T) {
+	for _, host := range []string{"tokyo", "web-1.example.com", "10.0.2.5", "db_1"} {
+		if _, err := sshArgs(host); err != nil {
+			t.Errorf("sshArgs(%q) = %v, want it accepted", host, err)
+		}
+	}
+	for _, host := range []string{"", "-oProxyCommand=id", "a b", "a;id", "$(id)", "`id`", "user@host", "ssh://host", "a\nb", "a%h", strings.Repeat("a", 254)} {
+		if _, err := sshArgs(host); err == nil {
+			t.Errorf("sshArgs(%q) was accepted", host)
+		}
+	}
+}
+
+func TestSSHRunsAsTheUserWhoStartedMping(t *testing.T) {
+	// Arrange: a setuid-root mping.
+	fakeSSH(t, "")
+	origStart, origEuid := startCmd, processEuid
+	t.Cleanup(func() { startCmd, processEuid = origStart, origEuid })
+	processEuid = func() int { return 0 }
+	var started *exec.Cmd
+	startCmd = func(cmd *exec.Cmd) error { started = cmd; return errors.New("not started") }
+
+	// Act
+	_, err := startSSH("tokyo")
+
+	// Assert
+	if err == nil || started == nil {
+		t.Fatalf("startSSH = %v, command %v", err, started)
+	}
+	c := started.SysProcAttr.Credential
+	if c == nil || c.Uid != uint32(os.Getuid()) || c.Gid != uint32(os.Getgid()) || !c.NoSetGroups {
+		t.Fatalf("Credential = %+v, want the invoking user with their groups", c)
+	}
+
+	// A real root (sudo) has no such user: refuse.
+	started = nil
+	remoteRealUID = func() int { return 0 }
+	if _, err := startSSH("tokyo"); err == nil || started != nil {
+		t.Fatalf("startSSH as root = %v, command %v; want it refused", err, started)
+	}
+}

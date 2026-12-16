@@ -40,6 +40,9 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 	if len(args) > 0 && args[0] == watchProcessCommand {
 		return runWatchProcess(os.Stdin, out)
 	}
+	if len(args) > 0 && args[0] == probeProcessCommand {
+		return runProbeProcess(os.Stdin, out)
+	}
 
 	sp, code, ok := parseAndLoadHosts(args, out, errOut)
 	if !ok {
