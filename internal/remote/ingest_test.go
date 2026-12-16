@@ -185,7 +185,7 @@ func TestIngestAppliesTargetMetadata(t *testing.T) {
 	if len(v.IPHistory) != 1 || !v.IPHistory[0].At.Equal(resolved) {
 		t.Errorf("IPHistory = %+v, want one entry at %v", v.IPHistory, resolved)
 	}
-	if got := f.SourceIP(1); got != "198.51.100.2" {
+	if got := f.target.GetView().SourceIP; got != "198.51.100.2" {
 		t.Errorf("SourceIP = %q, want the probe's own", got)
 	}
 }

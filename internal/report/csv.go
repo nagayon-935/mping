@@ -19,6 +19,7 @@ var csvHeader = []string{
 	"last_error", "last_loss_at", "last_reply_at", "started_at", "statistics_since",
 	"asn", "org", "ptr", "route_changes",
 	"path_mtu", "pmtu_payload", "pmtu_status", "pmtu_source",
+	"probe",
 }
 
 // CSV renders the report as one row per target. It starts with a UTF-8 byte
@@ -74,6 +75,7 @@ func csvRow(captured time.Time, t Target) []string {
 		spreadsheetText(v.LastError), csvTime(lastLoss), csvTime(v.Health.LastReplyAt), csvTime(v.StartedAt), csvTime(t.WindowStartedAt),
 		spreadsheetText(v.ASN), spreadsheetText(v.Org), spreadsheetText(v.PTR), strconv.Itoa(t.MTRFlapCount),
 		optionalSize(v.PathMTU), optionalSize(v.PMTU), spreadsheetText(v.PMTUStatus), spreadsheetText(v.PMTUSource),
+		spreadsheetText(v.Probe),
 	}
 }
 

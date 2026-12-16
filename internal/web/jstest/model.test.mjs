@@ -15,6 +15,8 @@ import {
   formatPct,
   formatASN,
   buildSections,
+  groupSummary,
+  targetStatus,
   summarize,
   matchesFilter,
   tokenFromHash,
@@ -218,3 +220,11 @@ test("formatASN joins ASN and organisation cleanly", () => {
   assert.equal(formatASN(null, undefined), "");
 });
 
+
+test("a remote probe without a connection hides its targets' last judgments", () => {
+  const ts = [{ id: 1, health: { status: "ok" }, measurement_state: "disconnected" }];
+  const [section] = buildSections(ts, [{ name: "tokyo", target_ids: [1], probe: { state: "disconnected", reason: "ssh failed" } }]);
+  assert.deepEqual(groupSummary(section.targets, section.probe), [{ level: "stopped", label: "disconnected · ssh failed" }]);
+  assert.deepEqual(groupSummary(ts, { state: "connecting" }), [{ level: "pending", label: "connecting" }]);
+  assert.equal(targetStatus(ts[0]), "stopped");
+});

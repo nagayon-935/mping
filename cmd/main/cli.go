@@ -44,6 +44,7 @@ func registerFlags(fs *pflag.FlagSet, cfg *config, th *thresholdFlags) {
 	fs.BoolVarP(&cfg.mtr, "mtr", "M", false, "show each target's route and probe every hop each second, MTR-style (not with -T)")
 	fs.StringVarP(&cfg.dnsServer, "dns-server", "d", "", "custom DNS server IP to use for hostname resolution")
 	fs.BoolVar(&cfg.resolveAll, "resolve-all", false, "resolve target hostname to all IP addresses and monitor them concurrently")
+	fs.StringSliceVar(&cfg.from, "from", nil, "also measure from these hosts over ssh (names from ~/.ssh/config, comma-separated; mping must be installed there)")
 	fs.BoolVar(&cfg.webEnabled, "web", false, "serve a browser dashboard on http://127.0.0.1:<web-port>/ (this machine only)")
 	fs.IntVar(&cfg.webPort, "web-port", 8080, "port for --web (1-65535)")
 	fs.BoolVar(&cfg.checkConfig, "check-config", false, "validate and print effective configuration without starting measurements or writing files")
@@ -150,6 +151,11 @@ func parseArgs(args []string) (config, []string, *pflag.FlagSet, string, error) 
 
 	if cfg.ipv4Only && cfg.ipv6Only {
 		return config{}, nil, nil, usageBuf.String(), fmt.Errorf("cannot use both -4 and -6")
+	}
+
+	var err error
+	if cfg.from, err = parseProbeNames(cfg.from); err != nil {
+		return config{}, nil, nil, usageBuf.String(), err
 	}
 
 	if cfg.duration < 0 {

@@ -86,6 +86,8 @@ type TargetStats struct {
 	eventsDropped    int
 	probeEpoch       uint64 // Reset invalidates every probe from the previous window.
 	displayName      string
+	probe            string // see SetProbe
+	sourceIP         string // see SetSourceIP
 	resolveAddress   string
 	health           targetHealth
 	historyTimes     []int64
@@ -425,6 +427,21 @@ func (t *TargetStats) SetDisplayName(name string) {
 	t.displayName = name
 	t.recordEventLocked(time.Now(), "renamed", "Display name changed to "+name)
 	bumpGeneration()
+}
+
+// SetProbe names the remote probe that measures this target; "" means that
+// mping measures it itself.
+func (t *TargetStats) SetProbe(name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.probe = name
+}
+
+// SetSourceIP records the address a remote probe uses towards this target.
+func (t *TargetStats) SetSourceIP(ip string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sourceIP = ip
 }
 
 // SetResolveAddress sets the address used for name resolution and auxiliary probes.

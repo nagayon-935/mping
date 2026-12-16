@@ -40,6 +40,18 @@ func (s sourceIPs) forDst(dstIP string) string {
 	return displaySourceIPForDst(dstIP, s.v4, s.v6)
 }
 
+// forView is the source address shown for a target. The hints of this host
+// say nothing about a target that a remote probe measures.
+func (s sourceIPs) forView(v stats.TargetView) string {
+	if v.Probe == "" {
+		return s.forDst(v.IP)
+	}
+	if v.SourceIP == "" {
+		return "–"
+	}
+	return v.SourceIP
+}
+
 // displaySourceIPForDst returns the source address shown for dstIP: the IPv4
 // or IPv6 source matching the destination's family, or "Auto" when that
 // source is unset. A destination that is not an IP literal (a hostname) is

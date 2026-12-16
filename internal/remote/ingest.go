@@ -37,6 +37,8 @@ type Ingest struct {
 	// back by a stall together onto the time they arrived.
 	base    time.Time
 	helloAt time.Duration
+	// lastSeen is the latest observation applied.
+	lastSeen time.Time
 }
 
 type row struct {
@@ -45,7 +47,6 @@ type row struct {
 	// so no result can slip from one window into the next.
 	probe    stats.Probe
 	inFlight int
-	sourceIP string
 }
 
 // NewIngest prepares to receive results for targets, keyed by the ID they
@@ -118,7 +119,7 @@ func (in *Ingest) applyMeta(m *TargetMeta) error {
 	r.stats.SetASNInfo(m.ASN, m.Country, m.Org)
 	r.stats.SetPTR(m.PTR)
 	r.stats.SetIfaceMTU(m.MTU)
-	r.sourceIP = m.SourceIP
+	r.stats.SetSourceIP(m.SourceIP)
 	return nil
 }
 
@@ -136,6 +137,9 @@ func (in *Ingest) applyEvent(e Event) error {
 	at, err := in.localTime(e.At)
 	if err != nil {
 		return err
+	}
+	if at.After(in.lastSeen) {
+		in.lastSeen = at
 	}
 	switch e.Kind {
 	case KindSent:
@@ -179,15 +183,11 @@ func (in *Ingest) localTime(at time.Duration) (time.Time, error) {
 	return now, nil
 }
 
-// SourceIP is the address the probe's host uses towards the target, or ""
-// while that is unknown.
-func (in *Ingest) SourceIP(id uint32) string {
+// LastSeen is when the probe made its latest observation, zero before any.
+func (in *Ingest) LastSeen() time.Time {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if r, ok := in.rows[id]; ok {
-		return r.sourceIP
-	}
-	return ""
+	return in.lastSeen
 }
 
 // Reset starts a new statistics window for every target and returns its

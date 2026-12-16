@@ -18,7 +18,7 @@ export function rowLevel(t) {
 
 /** Status shown in live tables, including when measurement ends. */
 export function targetStatus(t) {
-  return t.measurement_state === "stopped" || t.measurement_state === "finished" ? "stopped" : rowLevel(t);
+  return ["stopped", "finished", "disconnected"].includes(t.measurement_state) ? "stopped" : rowLevel(t);
 }
 
 /** Why the target has its rowLevel, as the server explained it. */
@@ -96,15 +96,25 @@ export function buildSections(targets, groups) {
         placed.add(id);
       }
     }
-    if (members.length > 0) sections.push({ name: g.name, targets: members });
+    if (members.length > 0) sections.push({ name: g.name, targets: members, probe: g.probe });
   }
   const rest = targets.filter((t) => !placed.has(t.id));
   if (rest.length > 0) sections.push({ name: "Ungrouped", targets: rest });
   return sections;
 }
 
-/** Non-OK counts in display order, with the worst active status first. */
-export function groupSummary(targets) {
+/**
+ * Non-OK counts in display order, with the worst active status first. For a
+ * remote probe without a connection, that state instead: the last judgments
+ * of its targets say nothing then.
+ */
+export function groupSummary(targets, probe) {
+  if (probe && probe.state !== "connected") {
+    const parts = [probe.state];
+    if (probe.last_seen_at) parts.push(`last data ${new Date(probe.last_seen_at).toLocaleTimeString()}`);
+    if (probe.reason) parts.push(probe.reason);
+    return [{ level: probe.state === "disconnected" ? "stopped" : "pending", label: parts.join(" · ") }];
+  }
   const counts = { crit: 0, warn: 0, pending: 0, stopped: 0, ok: 0 };
   for (const target of targets) counts[targetStatus(target)]++;
   if (targets.length > 0 && counts.ok === targets.length) return [{ level: "ok", label: "all OK" }];

@@ -41,6 +41,8 @@ type session struct {
 	env    runEnv
 	// targets are the last iteration's, for the exit summary.
 	targets []*stats.TargetStats
+	// remote is nil without --from.
+	remote *remoteProbes
 	// activePortSpecsRaw records the running port checks so a rebuild is
 	// explained in the next iteration's Log.
 	activePortSpecsRaw []string
@@ -153,6 +155,9 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 	it.preLogs = append(it.preLogs, s.pendingWarnings...)
 	s.pendingWarnings = nil
 
+	// From here on the remote rows are shown and reported like the local
+	// ones; the supervisor keeps them from the local measurements.
+	s.targets = append(s.targets, s.remote.targets()...)
 	it.sup = newSupervisor(supervisorConfig{
 		makePinger: func(size int, targets []*stats.TargetStats) pingerController {
 			return makePingerFactory(targets, pingerOpts, cfg, bind)(size)
@@ -170,6 +175,7 @@ func (s *session) startIteration(first bool) (*iteration, bool) {
 		httpURLs:     cfg.httpURLs,
 		bind:         bind,
 		countLimited: cfg.count > 0,
+		remote:       s.remote,
 		logCh:        it.logCh,
 	})
 	it.sup.Start()
@@ -210,6 +216,11 @@ func (s *session) runUIUntilDone(it *iteration) bool {
 	sig := newReloadSignal()
 	s.rc.tryLive = sup.reloadLive
 	onFileChange := func() { s.rc.requestFileReload(sig, cfg.hostsFile, it.logCh) }
+	if s.remote != nil {
+		onFileChange = func() {
+			reloadNotice(it.logCh, "The hosts file changed. Restart mping to apply it: --from does not support reloading yet.")
+		}
+	}
 	watchCancel, watchDone := startWatcher(cfg.hostsFile, s.watched, onFileChange, it.logCh)
 
 	// The duration watch converges --duration onto the same sig /

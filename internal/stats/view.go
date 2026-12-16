@@ -22,6 +22,8 @@ type TargetView struct {
 	Interrupted      int // the part of Cancelled whose result was lost with a remote probe connection
 
 	Host             string
+	Probe            string // the remote probe measuring the target, "" for mping itself
+	SourceIP         string // only known here for a remote probe
 	IP               string
 	ASN              string
 	Country          string
@@ -103,6 +105,8 @@ func (t *TargetStats) pingViewLocked(n int) TargetView {
 		Cancelled:        t.cancelled,
 		Interrupted:      t.interrupted,
 		Host:             t.displayNameLocked(),
+		Probe:            t.probe,
+		SourceIP:         t.sourceIP,
 		IP:               t.ip,
 		ASN:              t.asn,
 		Country:          t.country,

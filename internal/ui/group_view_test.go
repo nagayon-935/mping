@@ -233,3 +233,57 @@ func TestGroupStatusSummary(t *testing.T) {
 		})
 	}
 }
+
+// The last judgments of targets whose probe is not connected must not be
+// counted, or a lost site would still read "all OK".
+func TestGroupBannerShowsTheProbeState(t *testing.T) {
+	seen := time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)
+	for _, tt := range []struct {
+		name  string
+		probe ProbeStatus
+		want  string
+	}{
+		{"connected", ProbeStatus{State: ProbeConnected}, " · ○ all OK"},
+		{"connecting", ProbeStatus{State: stats.StateConnecting}, " · – connecting"},
+		{"disconnected", ProbeStatus{State: stats.StateDisconnected, LastSeen: seen}, " · ◼ disconnected · last data 03:04:05"},
+		{"never connected", ProbeStatus{State: stats.StateDisconnected}, " · ◼ disconnected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := make([]columnRowContext, 1)
+			rows[0].view.Health.Status = string(stats.LevelOK)
+			total, summary := groupStatusSummary(TargetGroup{Name: "tokyo", Indices: []int{0}, Probe: &tt.probe}, rows)
+			var text strings.Builder
+			for _, part := range summary {
+				text.WriteString(part.text)
+			}
+			if total != 1 || text.String() != tt.want {
+				t.Errorf("banner = %d %q, want 1 %q", total, text.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestRemoteRowsShowTheProbesOwnView(t *testing.T) {
+	target := stats.NewTargetStats("a.example" + ProbeSuffix("tokyo"))
+	target.SetProbe("tokyo")
+	target.SetMeasurementState(stats.StateDisconnected)
+	sources := sourceIPs{v4: "192.0.2.1", lookup: func(string) string { return "192.0.2.2" }}
+
+	v := target.GetView()
+	if got := hostInGroup(v); got != "a.example" {
+		t.Errorf("label below the banner = %q, want it without the probe", got)
+	}
+	if got := sources.forView(v); got != "–" {
+		t.Errorf("source before it is known = %q, want this host's hint left out", got)
+	}
+	target.SetSourceIP("198.51.100.7")
+	if got := sources.forView(target.GetView()); got != "198.51.100.7" {
+		t.Errorf("source = %q, want the probe's", got)
+	}
+	if got := targetStatusLevel(v); got != levelStopped {
+		t.Errorf("status level = %q, want stopped", got)
+	}
+	if got := graphLabel(v); got != "a.example @tokyo (disconnected, not updating)" {
+		t.Errorf("graph label = %q", got)
+	}
+}

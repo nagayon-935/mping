@@ -137,10 +137,11 @@ func mainTableColumns(o columnOptions) []column {
 			render: func(ctx columnRowContext) string {
 				v := ctx.view
 				// Until the name resolves there is no address to append.
-				if v.IP != "" && v.Host != v.IP && !strings.Contains(v.Host, " ("+v.IP+")") {
-					return fmt.Sprintf("%s (%s)", v.Host, v.IP)
+				host := hostInGroup(v)
+				if v.IP != "" && host != v.IP && !strings.Contains(host, " ("+v.IP+")") {
+					return fmt.Sprintf("%s (%s)", host, v.IP)
 				}
-				return v.Host
+				return host
 			},
 		},
 	}

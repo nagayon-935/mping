@@ -48,8 +48,10 @@ type config struct {
 	thresholds                       stats.Thresholds
 	healthFailures, healthRecoveries int
 	healthWindow                     time.Duration
-	checkConfig                      bool // CLI only and read once at startup.
-	httpFollowRedirects              bool
+	// from names the remote probes (--from), without "local".
+	from                []string
+	checkConfig         bool // CLI only and read once at startup.
+	httpFollowRedirects bool
 }
 
 // applyDocToCfg applies YAML document fields to cfg, respecting CLI flag

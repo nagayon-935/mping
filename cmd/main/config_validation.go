@@ -63,6 +63,9 @@ func validateMergedHosts(cfg config, hosts []hostsfile.Entry, groups []hostsfile
 			return fmt.Errorf("invalid port spec %q: %w", raw, err)
 		}
 	}
+	if err := validateRemoteConfig(cfg); err != nil {
+		return err
+	}
 	return validateBinding(cfg)
 }
 

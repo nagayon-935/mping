@@ -72,7 +72,7 @@ func TestDiffProbeConfigAllFieldsClassified(t *testing.T) {
 		"duration": "excluded", "webEnabled": "excluded", "webPort": "excluded",
 		"thresholds": "excluded", "healthFailures": "excluded",
 		"healthRecoveries": "excluded", "healthWindow": "excluded",
-		"checkConfig": "excluded",
+		"checkConfig": "excluded", "from": "excluded",
 	}
 	typ := reflect.TypeOf(config{})
 	seen := map[string]bool{}

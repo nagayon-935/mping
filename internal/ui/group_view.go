@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/mattn/go-runewidth"
@@ -24,6 +25,31 @@ var (
 type TargetGroup struct {
 	Name    string
 	Indices []int
+	// Probe is set when the group is what one remote probe measures.
+	Probe *ProbeStatus
+}
+
+// ProbeConnected is the state of a probe that is measuring. The others are
+// stats.StateConnecting and stats.StateDisconnected.
+const ProbeConnected = "connected"
+
+// ProbeStatus is the state of the connection to a remote probe.
+type ProbeStatus struct {
+	State    string
+	Reason   string    // why it is disconnected
+	LastSeen time.Time // its latest observation, set once disconnected
+}
+
+// ProbeSuffix is what a target's label ends with when probe measures it.
+func ProbeSuffix(probe string) string { return " @" + probe }
+
+// hostInGroup is the target's label without the probe, which the banner of
+// its group names.
+func hostInGroup(v stats.TargetView) string {
+	if v.Probe == "" {
+		return v.Host
+	}
+	return strings.TrimSuffix(v.Host, ProbeSuffix(v.Probe))
 }
 
 // groupTableRowKind classifies each rendered row in the grouped table.
@@ -96,6 +122,18 @@ func buildGroupRows(
 }
 
 func groupStatusSummary(group TargetGroup, rows []columnRowContext) (int, []boxCell) {
+	// Without a connection the targets' last judgments say nothing.
+	if p := group.Probe; p != nil && p.State != ProbeConnected {
+		level := stats.LevelPending
+		if p.State == stats.StateDisconnected {
+			level = levelStopped
+		}
+		summary := []boxCell{{text: fmt.Sprintf(" · %s %s", statusSymbol(level), p.State), tag: levelTag(level)}}
+		if !p.LastSeen.IsZero() {
+			summary = append(summary, boxCell{text: " · last data " + p.LastSeen.Format(logTimeLayout), tag: levelTag(level)})
+		}
+		return len(group.Indices), summary
+	}
 	counts := make(map[stats.Level]int)
 	total := 0
 	for _, i := range group.Indices {

@@ -38,6 +38,7 @@ func (s *supervisor) publishTargets() {
 	for i, g := range s.cfg.groups {
 		groups[i] = ui.TargetGroup{Name: g.Name, Indices: append([]int(nil), g.Indices...)}
 	}
+	s.cfg.remote.describe(groups)
 	s.targetSnap.Store(&targetSnapshot{
 		targets:          append([]*stats.TargetStats(nil), s.cfg.targets...),
 		specs:            append([]targetSpec(nil), s.cfg.specs...),
@@ -150,6 +151,9 @@ func (s *supervisor) addHost(host string) error {
 	if host == "" {
 		return fmt.Errorf("host cannot be empty")
 	}
+	if s.cfg.remote != nil {
+		return errRemoteReadOnly
+	}
 	return s.editTargets(func(s *supervisor) error {
 		for _, spec := range s.cfg.specs {
 			if spec.display() == host || spec.Host == host {
@@ -185,6 +189,9 @@ func (s *supervisor) addHost(host string) error {
 }
 
 func (s *supervisor) removeTarget(i int) error {
+	if s.cfg.remote != nil {
+		return errRemoteReadOnly
+	}
 	if len(s.cfg.targets) <= 1 {
 		return fmt.Errorf("cannot delete the last host")
 	}

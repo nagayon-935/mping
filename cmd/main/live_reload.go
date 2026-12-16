@@ -17,7 +17,7 @@ func probeConfig(cfg config) config {
 	cfg.trace, cfg.mtr = cfg.routeEnabled(), false
 	cfg.thresholds = stats.Thresholds{}
 	cfg.healthFailures, cfg.healthRecoveries, cfg.healthWindow = 0, 0, 0
-	cfg.webEnabled, cfg.webPort, cfg.checkConfig = false, 0, false
+	cfg.webEnabled, cfg.webPort, cfg.checkConfig, cfg.from = false, 0, false, nil
 	cfg.duration = 0 // startup deadline is intentionally session-wide
 	return cfg
 }

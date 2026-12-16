@@ -117,7 +117,11 @@ func buildTargetsForIteration(specs []targetSpec, cfg config) []*stats.TargetSta
 }
 
 func newTarget(spec targetSpec, cfg config) *stats.TargetStats {
-	t := stats.NewTargetStats(spec.display())
+	return newLabelledTarget(spec, spec.display(), cfg)
+}
+
+func newLabelledTarget(spec targetSpec, label string, cfg config) *stats.TargetStats {
+	t := stats.NewTargetStats(label)
 	t.SetResolveAddress(spec.resolveAddr())
 	t.ConfigureHealth(healthPolicy(cfg))
 	dnsServer := cfg.dnsServer

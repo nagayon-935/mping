@@ -10,6 +10,7 @@ package web
 
 import (
 	"sync/atomic"
+	"time"
 
 	"github.com/nagayon-935/mping/internal/stats"
 )
@@ -61,6 +62,15 @@ type Thresholds struct {
 type Group struct {
 	Name      string   `json:"name"`
 	TargetIDs []uint64 `json:"target_ids"`
+	// Probe is set when the group is what one remote probe measures.
+	Probe *ProbeStatus `json:"probe,omitempty"`
+}
+
+// ProbeStatus is the state of the connection to a remote probe.
+type ProbeStatus struct {
+	State    string     `json:"state"` // connecting, connected or disconnected
+	Reason   string     `json:"reason,omitempty"`
+	LastSeen *time.Time `json:"last_seen_at,omitempty"`
 }
 
 // State is the run-loop phase reported to the browser.

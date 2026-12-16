@@ -326,11 +326,14 @@ func buildRunOptions(p runOptionsParams) ui.RunOptions {
 		OnRestart: func() error {
 			return p.sup.sendCmd(command{kind: cmdRestart})
 		},
-		OnReset:        p.sup.resetStats,
+		OnReset:        func() { _ = p.sup.resetStats() },
 		OnAddHost:      p.sup.addHost,
 		OnDeleteTarget: p.sup.deleteTargetID,
 		OnSaveReport:   p.sup.saveReport,
 		Groups:         p.currentGroups,
+	}
+	if len(p.cfg.from) > 0 {
+		opts.ReadOnly = errRemoteReadOnly.Error()
 	}
 	return opts
 }

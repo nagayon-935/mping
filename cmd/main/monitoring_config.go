@@ -88,6 +88,7 @@ func printCheckedConfig(out io.Writer, sp startupParams) error {
 		"valid": true, "target_count": len(targets), "targets": targets,
 		"groups": groups, "cli_overrides": overrides,
 		"settings": map[string]any{
+			"from":        append([]string{}, cfg.from...),
 			"interval_ms": cfg.intervalMs, "timeout_ms": cfg.timeoutMs,
 			"size": cfg.packetSize, "count": cfg.count, "duration": cfg.duration.String(),
 			"interface": cfg.ifaceName, "source": cfg.sourceAddr,
