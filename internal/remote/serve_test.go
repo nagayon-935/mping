@@ -77,7 +77,10 @@ func (r *probeRun) wantExit(t *testing.T, want int) {
 
 func (r *probeRun) startMeasuring(t *testing.T) {
 	t.Helper()
-	next[*Hello](t, r.reports)
+	h := next[*Hello](t, r.reports)
+	if len(h.Features) < 2 || h.Features[0] != "ping" || h.Features[1] != "route" {
+		t.Fatalf("hello features = %q, want ping and route", h.Features)
+	}
 	r.command(t, &Targets{Targets: []Target{{ID: 4, Host: "a"}}})
 	start := validStart()
 	start.Epoch = 9

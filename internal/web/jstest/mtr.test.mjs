@@ -213,6 +213,43 @@ test("Traceroute keeps hop counts, discovery progress and failures", (t) => {
   assert.equal(hops.children.length, 1);
 });
 
+test("MTR and Traceroute reflect connecting and disconnected remote probe states", (t) => {
+  mockDocument(t);
+  const base = { id: 1, host: "example.com @tokyo", ip: "192.0.2.10", health: { status: "pending" } };
+  const hop = [{ ttl: 1, ip: "198.51.100.1", recv: 1, loss_pct: 0 }];
+
+  for (const [state, hops, count, message] of [
+    ["connecting", [], "Connecting…", "Connecting…"],
+    ["disconnected", [], "Disconnected", "Disconnected"],
+    ["disconnected", hop, "1 hop · Disconnected", null],
+  ]) {
+    const { summary, rows } = renderTargetMTR({ ...base, measurement_state: state, mtr_hops: hops });
+    assert.deepEqual(summary.children.map(node => [node.className, node.textContent]),
+      [["mtr-target-count", count]]);
+    if (message) {
+      assert.equal(rows[0].children[0].textContent, message);
+      assert.notEqual(rows[0].children[0].textContent, "Waiting for hop replies…");
+    }
+    assert.equal(rows.length, hops.length + Number(Boolean(message)));
+  }
+
+  for (const [state, level, label] of [
+    ["connecting", "pending", "Connecting…"],
+    ["disconnected", "stopped", "Disconnected"],
+  ]) {
+    const msg = tracePath({ ...base, measurement_state: state }, {});
+    assert.equal(msg.className, "trace-message");
+    assert.equal(msg.children[0].className, `status lvl-${level}`);
+    assert.equal(msg.children[0].children[1].textContent, label);
+  }
+
+  const withHops = tracePath({ ...base, measurement_state: "disconnected", mtr_hops: hop }, {});
+  assert.equal(withHops.className, "trace-result");
+  assert.equal(withHops.children[0].children[0].className, "status lvl-stopped");
+  assert.equal(withHops.children[0].children[0].children[1].textContent, "Disconnected");
+  assert.equal(withHops.children[1].textContent, "1 hop · 0 no reply");
+});
+
 test("group summary text leads with the worst state and omits zero counts", () => {
   for (const [states, expected] of [
     [["ok", "ok"], " · ○ all OK"],

@@ -28,10 +28,25 @@ const (
 	MaxPerLine = 500     // targets or events in one message
 	MaxTargets = 4096
 
-	maxHostLen = 253
-	maxTextLen = 256
-	maxRTT     = time.Hour
-	maxMTU     = 1 << 17 // Linux's loopback has 65536
+	maxHostLen   = 253
+	maxTextLen   = 256
+	maxRTT       = time.Hour
+	maxMTU       = 1 << 17 // Linux's loopback has 65536
+	maxRouteHops = 64
+	maxCount     = 1<<31 - 1
+)
+
+// Feature names announced in Hello.Features.
+const (
+	FeaturePing  = "ping"
+	FeatureRoute = "route"
+)
+
+// Route monitoring modes for Start.Route.
+const (
+	RouteOff  = ""
+	RoutePath = "path"
+	RouteMTR  = "mtr"
 )
 
 // Message is one line of the protocol.
@@ -73,6 +88,7 @@ type (
 		TimeoutMS  int    `json:"timeout_ms"`
 		Size       int    `json:"size"`
 		Network    string `json:"network"` // "ip", "ip4" or "ip6"
+		Route      string `json:"route,omitempty"`
 		ASN        bool   `json:"asn,omitempty"`
 		PTR        bool   `json:"ptr,omitempty"`
 		Epoch      uint64 `json:"epoch"` // the statistics window results begin in
@@ -125,7 +141,36 @@ type (
 		Header
 		Events []Event `json:"events"`
 	}
+
+	// Route is one target's route snapshot.
+	Route struct {
+		Header
+		ID       uint32        `json:"id"`
+		Epoch    uint64        `json:"epoch"`
+		At       time.Duration `json:"at"`
+		Hops     []Hop         `json:"hops,omitempty"`
+		Flaps    int           `json:"flaps,omitempty"`
+		FlapAt   time.Duration `json:"flap_at,omitempty"`
+		FlapDesc string        `json:"flap_desc,omitempty"`
+		Error    string        `json:"error,omitempty"`
+	}
 )
+
+// Hop is one position along a Route. Its TTL is its 1-based index in Hops.
+type Hop struct {
+	IP      string        `json:"ip,omitempty"`
+	ASN     string        `json:"asn,omitempty"`
+	Country string        `json:"country,omitempty"`
+	Org     string        `json:"org,omitempty"`
+	PTR     string        `json:"ptr,omitempty"`
+	Sent    int           `json:"sent,omitempty"`
+	Recv    int           `json:"recv,omitempty"`
+	Last    time.Duration `json:"last,omitempty"`
+	Avg     time.Duration `json:"avg,omitempty"`
+	Min     time.Duration `json:"min,omitempty"`
+	Max     time.Duration `json:"max,omitempty"`
+	Jitter  time.Duration `json:"jitter,omitempty"`
+}
 
 // The codes of Error.
 const (
@@ -188,6 +233,95 @@ func NewEvent(id uint32, epoch uint64, started time.Time, e stats.ProbeEvent) Ev
 		}
 	}
 	return out
+}
+
+// NewRoute is the wire form of a route snapshot taken at at for target id by a
+// probe that started at started with epoch. The result is always valid: values
+// out of range are clamped and texts sanitised.
+func NewRoute(id uint32, epoch uint64, started, at time.Time, view stats.RouteView) *Route {
+	out := &Route{
+		ID:    id,
+		Epoch: epoch,
+		At:    max(0, at.Sub(started)),
+		Flaps: min(max(view.FlapCount, 0), maxCount),
+		Error: Text(view.Error),
+	}
+	if out.Flaps > 0 {
+		if !view.LastFlapAt.IsZero() {
+			out.FlapAt = max(0, view.LastFlapAt.Sub(started))
+		}
+		out.FlapDesc = Text(view.LastFlapDesc)
+	}
+	n := min(len(view.Hops), maxRouteHops)
+	if n > 0 {
+		out.Hops = make([]Hop, n)
+		for i := range n {
+			h := view.Hops[i]
+			ip := h.IP
+			if ip != "" && checkIP("ip", ip) != nil {
+				ip = ""
+			}
+			sent := min(max(h.Sent, 0), maxCount)
+			recv := min(max(h.Recv, 0), sent)
+			out.Hops[i] = Hop{
+				IP:      ip,
+				ASN:     Text(h.ASN),
+				Country: Text(h.Country),
+				Org:     Text(h.Org),
+				PTR:     Text(h.PTR),
+				Sent:    sent,
+				Recv:    recv,
+				Last:    clampDuration(h.LastRTT),
+				Avg:     clampDuration(h.AvgRTT),
+				Min:     clampDuration(h.MinRTT),
+				Max:     clampDuration(h.MaxRTT),
+				Jitter:  clampDuration(h.Jitter),
+			}
+		}
+	}
+	return out
+}
+
+func clampDuration(d time.Duration) time.Duration {
+	return min(max(d, 0), maxRTT)
+}
+
+// View converts m into a stats.RouteView, using flapAt for the last flap's
+// local timestamp (ignored when Flaps is 0).
+func (m *Route) View(flapAt time.Time) stats.RouteView {
+	hops := make([]stats.HopView, len(m.Hops))
+	for i, h := range m.Hops {
+		var lossPct float64
+		if h.Sent > 0 {
+			lossPct = float64(h.Sent-h.Recv) / float64(h.Sent) * 100
+		}
+		hops[i] = stats.HopView{
+			TTL:     i + 1,
+			IP:      h.IP,
+			ASN:     h.ASN,
+			Country: h.Country,
+			Org:     h.Org,
+			PTR:     h.PTR,
+			Sent:    h.Sent,
+			Recv:    h.Recv,
+			LossPct: lossPct,
+			LastRTT: h.Last,
+			AvgRTT:  h.Avg,
+			MinRTT:  h.Min,
+			MaxRTT:  h.Max,
+			Jitter:  h.Jitter,
+		}
+	}
+	v := stats.RouteView{
+		Hops:      hops,
+		FlapCount: m.Flaps,
+		Error:     m.Error,
+	}
+	if m.Flaps > 0 {
+		v.LastFlapAt = flapAt
+		v.LastFlapDesc = m.FlapDesc
+	}
+	return v
 }
 
 // SplitTargets packs targets into as few messages as the limits allow.

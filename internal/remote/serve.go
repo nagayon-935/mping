@@ -72,6 +72,11 @@ func (r *Reporter) Meta(m TargetMeta, at time.Time) {
 	r.sender.send(&m)
 }
 
+// Route reports a target's route snapshot, taken at the given time.
+func (r *Reporter) Route(id uint32, view stats.RouteView, at time.Time) {
+	r.sender.addRoute(NewRoute(id, r.epoch, r.started, at, view))
+}
+
 // Serve runs the probe until its input ends, ctx is cancelled, or something
 // fails, and returns the process exit code. It returns even when in or out
 // is stuck, leaving goroutines behind: the process is expected to exit.
@@ -79,7 +84,7 @@ func (p *Probe) Serve(ctx context.Context, in io.Reader, out io.Writer) int {
 	started := time.Now()
 	s := newSender(out)
 	go s.run()
-	s.send(&Hello{Protocol: ProtocolVersion, Version: Text(p.Version), Features: []string{"ping"}})
+	s.send(&Hello{Protocol: ProtocolVersion, Version: Text(p.Version), Features: []string{FeaturePing, FeatureRoute}})
 
 	stop := func() {}
 	failure := p.serve(ctx, in, s, started, &stop)

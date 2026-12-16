@@ -25,7 +25,7 @@
 * **PMTU discovery** (`-m`) for IPv4 and IPv6.
 * **Health model** — confirm unavailability after N consecutive failures and recovery after M replies (`--health-failures` / `--health-recoveries`).
 * **Reports** — save a statistics snapshot as JSON or CSV from the TUI (`w`) or the Web UI's **Report** button.
-* **Several sites at once** (`--from tokyo,osaka`) — also ping from other hosts over ssh and compare the results side by side.
+* **Several sites at once** (`--from tokyo,osaka`) — also ping and monitor routes (`-T` / `-M`) from other hosts over ssh and compare the results side by side.
 * **Web UI** (`--web`) — browser dashboard with filters, per-host Summary, activity feed and a read/control JSON API.
 
 ## Quick start

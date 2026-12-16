@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nagayon-935/mping/internal/mtr"
 	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/remote"
 	"github.com/nagayon-935/mping/internal/stats"
@@ -28,6 +29,9 @@ const probeProcessCommand = "__probe"
 
 // metaPollInterval is how often a probe looks for changed target metadata.
 const metaPollInterval = 500 * time.Millisecond
+
+// routePollInterval is how often a probe looks for changed route snapshots.
+const routePollInterval = time.Second
 
 // runProbeProcess is `mping __probe`. Anyone who may run a privileged mping
 // can start it by hand, so it takes nothing but measurement settings, all
@@ -74,16 +78,62 @@ func measurePlan(plan *remote.Plan, r *remote.Reporter) (func(), error) {
 		return nil, err
 	}
 
+	var routeEngine *mtr.Engine
+	if plan.Start.Route != remote.RouteOff {
+		routeEngine = mtr.NewEngine(p.MTRProber(), targets, mtr.Config{
+			PathOnly:   plan.Start.Route == remote.RoutePath,
+			DisableASN: !plan.Start.ASN,
+			DisablePTR: !plan.Start.PTR,
+		})
+		routeEngine.Start()
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
-	var meta sync.WaitGroup
-	meta.Go(func() { reportMeta(ctx, plan.Targets, targets, r.Meta) })
+	var reporters sync.WaitGroup
+	reporters.Go(func() { reportMeta(ctx, plan.Targets, targets, r.Meta) })
+	if routeEngine != nil {
+		reporters.Go(func() { reportRoutes(ctx, plan.Targets, targets, r.Route) })
+	}
 	return func() {
 		cancel()
+		if routeEngine != nil {
+			// Stop before the pinger: the engine probes through it.
+			routeEngine.Stop()
+		}
 		p.Stop()
 		p.Wait()
 		p.Close()
-		meta.Wait()
+		reporters.Wait()
 	}, nil
+}
+
+// reportRoutes sends each target's route snapshot once per second when it has
+// changed, skipping snapshots that are still empty.
+func reportRoutes(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, send func(uint32, stats.RouteView, time.Time)) {
+	ticker := time.NewTicker(routePollInterval)
+	defer ticker.Stop()
+	sent := make([]stats.RouteView, len(targets))
+	hasSent := make([]bool, len(targets))
+	for {
+		for i, t := range targets {
+			if ctx.Err() != nil {
+				return
+			}
+			v := t.MTR().Snapshot()
+			empty := len(v.Hops) == 0 && v.Error == "" && v.FlapCount == 0
+			if (!hasSent[i] && empty) || (hasSent[i] && v.Equal(sent[i])) {
+				continue
+			}
+			hasSent[i] = true
+			sent[i] = v
+			send(ids[i].ID, v, time.Now())
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // reportMeta sends each target's metadata whenever it has changed, with the

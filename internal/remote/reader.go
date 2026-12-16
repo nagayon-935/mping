@@ -30,7 +30,7 @@ func NewCommandReader(r io.Reader) *Reader {
 // NewReportReader reads what a probe sends.
 func NewReportReader(r io.Reader) *Reader {
 	return newReader(r, func() Message { return &Hello{} }, func() Message { return &Ready{} }, func() Message { return &Error{} },
-		func() Message { return &TargetMeta{} }, func() Message { return &Ping{} })
+		func() Message { return &TargetMeta{} }, func() Message { return &Ping{} }, func() Message { return &Route{} })
 }
 
 func newReader(r io.Reader, messages ...func() Message) *Reader {
@@ -85,6 +85,7 @@ func (*Ready) kind() string      { return "ready" }
 func (*Error) kind() string      { return "error" }
 func (*TargetMeta) kind() string { return "target_meta" }
 func (*Ping) kind() string       { return "ping" }
+func (*Route) kind() string      { return "route" }
 
 func (*Heartbeat) check() error { return nil }
 func (*Ready) check() error     { return nil }
@@ -107,6 +108,9 @@ func notInHost(r rune) bool { return r == ' ' || r == unicode.ReplacementChar ||
 func (m *Start) check() error {
 	if m.Network != "ip" && m.Network != "ip4" && m.Network != "ip6" {
 		return fmt.Errorf("invalid network %q", Text(m.Network))
+	}
+	if m.Route != RouteOff && m.Route != RoutePath && m.Route != RouteMTR {
+		return fmt.Errorf("invalid route %q", Text(m.Route))
 	}
 	return errors.Join(
 		inRange("interval_ms", m.IntervalMS, 100, 60000),
@@ -187,6 +191,59 @@ func (e *Event) check() error {
 		return fmt.Errorf("RTT %d out of range", e.RTT)
 	}
 	return inRange("ttl", e.TTL, 0, 255)
+}
+
+func (m *Route) check() error {
+	if err := errors.Join(
+		checkAt(m.At),
+		inRange("hops", len(m.Hops), 0, maxRouteHops),
+		inRange("flaps", m.Flaps, 0, maxCount),
+	); err != nil {
+		return err
+	}
+	if m.Flaps == 0 {
+		if m.FlapAt != 0 || m.FlapDesc != "" {
+			return errors.New("flap_at or flap_desc without flaps")
+		}
+	} else if err := checkAt(m.FlapAt); err != nil {
+		return err
+	}
+	if err := cleanTexts(&m.FlapDesc, &m.Error); err != nil {
+		return err
+	}
+	for i := range m.Hops {
+		if err := m.Hops[i].check(); err != nil {
+			return fmt.Errorf("hops[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (h *Hop) check() error {
+	if h.IP != "" {
+		if err := checkIP("ip", h.IP); err != nil {
+			return err
+		}
+	}
+	if err := inRange("sent", h.Sent, 0, maxCount); err != nil {
+		return err
+	}
+	return errors.Join(
+		inRange("recv", h.Recv, 0, h.Sent),
+		checkHopDuration("last", h.Last),
+		checkHopDuration("avg", h.Avg),
+		checkHopDuration("min", h.Min),
+		checkHopDuration("max", h.Max),
+		checkHopDuration("jitter", h.Jitter),
+		cleanTexts(&h.ASN, &h.Country, &h.Org, &h.PTR),
+	)
+}
+
+func checkHopDuration(name string, d time.Duration) error {
+	if d < 0 || d > maxRTT {
+		return fmt.Errorf("%s: duration %d out of range", name, d)
+	}
+	return nil
 }
 
 func inRange(name string, v, low, high int) error {

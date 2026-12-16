@@ -9,6 +9,10 @@ import (
 
 var errQueueOverflow = errors.New("the connection is too slow: results are piling up")
 
+// maxRoutesPerTurn caps how many route snapshots are written alongside one
+// ping batch so a large route backlog cannot hold up ping events.
+const maxRoutesPerTurn = 16
+
 // sender writes a probe's reports from one goroutine, so that a connection
 // that stalls never holds up the measurement: a ping worker waiting to write
 // would miss replies and report them as lost. Results are kept in order and
@@ -23,10 +27,12 @@ type sender struct {
 	done   chan struct{} // closed when run returns
 	wake   chan struct{}
 
-	mu       sync.Mutex
-	messages []Message // everything but results; sent before them
-	held     []Message // target metadata queued before Ready
-	events   []Event
+	mu         sync.Mutex
+	messages   []Message // everything but results; sent before them
+	held       []Message // target metadata queued before Ready
+	events     []Event
+	routes     map[uint32]*Route // latest queued snapshot per target
+	routeOrder []uint32          // FIFO order of targets in routes
 	// released is set by Ready: the measurement starts before it is
 	// announced, and neither results nor metadata may precede that.
 	released     bool
@@ -90,10 +96,34 @@ func (s *sender) add(e Event) {
 	}
 }
 
+// addRoute queues a route snapshot without blocking. A newer snapshot for a
+// target already queued replaces it in place.
+func (s *sender) addRoute(r *Route) {
+	s.mu.Lock()
+	if s.broken || s.finishing {
+		s.mu.Unlock()
+		return
+	}
+	if s.routes == nil {
+		s.routes = make(map[uint32]*Route)
+	}
+	if _, queued := s.routes[r.ID]; !queued {
+		s.routeOrder = append(s.routeOrder, r.ID)
+	}
+	s.routes[r.ID] = r
+	wake := s.released
+	s.mu.Unlock()
+	if wake {
+		s.wakeUp()
+	}
+}
+
 // finish has run write what is queued, then last unless nil, and return.
+// Queued route snapshots are dropped; ping events and last are not.
 func (s *sender) finish(last *Error) {
 	s.mu.Lock()
 	s.finishing, s.last = true, last
+	s.routes, s.routeOrder = nil, nil
 	s.mu.Unlock()
 	s.wakeUp()
 }
@@ -101,6 +131,7 @@ func (s *sender) finish(last *Error) {
 func (s *sender) failLocked(err error) {
 	s.broken = true
 	s.events = nil
+	s.routes, s.routeOrder = nil, nil
 	select {
 	case s.failed <- err:
 	default:
@@ -143,14 +174,30 @@ func (s *sender) take() (out []Message, more, finished bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out, s.messages = s.messages, nil
-	if n := min(len(s.events), MaxPerLine); n > 0 && s.released {
-		out = append(out, &Ping{Events: s.events[:n:n]})
-		if s.events = s.events[n:]; len(s.events) == 0 {
-			s.events = nil // let the written batches go
+	if s.released {
+		if n := min(len(s.events), MaxPerLine); n > 0 {
+			out = append(out, &Ping{Events: s.events[:n:n]})
+			if s.events = s.events[n:]; len(s.events) == 0 {
+				s.events = nil // let the written batches go
+			}
+		}
+		if !s.finishing {
+			if n := min(len(s.routeOrder), maxRoutesPerTurn); n > 0 {
+				for _, id := range s.routeOrder[:n] {
+					out = append(out, s.routes[id])
+					delete(s.routes, id)
+				}
+				rem := copy(s.routeOrder, s.routeOrder[n:])
+				if rem == 0 {
+					s.routeOrder = nil
+				} else {
+					s.routeOrder = s.routeOrder[:rem]
+				}
+			}
 		}
 	}
 	if !s.finishing {
-		return out, len(s.events) >= MaxPerLine && s.released, false
+		return out, s.released && (len(s.events) >= MaxPerLine || len(s.routeOrder) > 0), false
 	}
 	if len(s.events) > 0 && s.released {
 		return out, true, false

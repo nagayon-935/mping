@@ -55,6 +55,11 @@ func TestIngestRequiresTheHandshakeInOrder(t *testing.T) {
 		"epoch not yet reached":  {hello, &Ready{}, &Ping{Events: []Event{{ID: 1, Epoch: 1, Kind: KindSent, At: 1}}}},
 		"older than the hello":   {&Hello{Protocol: ProtocolVersion, Version: "v1", At: 10}, &Ready{}, &Ping{Events: []Event{sent(9)}}},
 		"command from the probe": {hello, &Ready{}, &Heartbeat{}},
+		"route before ready":     {hello, &Route{ID: 1, At: 1}},
+		"route unknown target":   {hello, &Ready{}, &Route{ID: 2, At: 1}},
+		"route epoch ahead":      {hello, &Ready{}, &Route{ID: 1, Epoch: 1, At: 1}},
+		"route older than hello": {&Hello{Protocol: ProtocolVersion, Version: "v1", At: 10}, &Ready{}, &Route{ID: 1, At: 9}},
+		"flap older than hello":  {&Hello{Protocol: ProtocolVersion, Version: "v1", At: 10}, &Ready{}, &Route{ID: 1, At: 11, Flaps: 1, FlapAt: 9}},
 	}
 	for name, messages := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -271,5 +276,61 @@ func TestStreamReproducesTheProbesStatistics(t *testing.T) {
 		if !gs[i].At.Equal(ws[i].At) {
 			t.Fatalf("sample %d at %v, want %v", i, gs[i].At, ws[i].At)
 		}
+	}
+}
+
+func TestIngestAppliesRoutesEpochsFlapTimesAndCallback(t *testing.T) {
+	// Arrange
+	f := newFixture(t)
+	connected := f.now
+	type flapCall struct{ host, desc string }
+	var flaps []flapCall
+	f.OnFlap = func(host, desc string) { flaps = append(flaps, flapCall{host, desc}) }
+
+	// Act: route arrives after a stall; flap_at and at must convert relative to hello.
+	f.now = connected.Add(time.Minute)
+	f.apply(t, &Route{
+		ID: 1, Epoch: 0, At: 10 * time.Second,
+		Hops: []Hop{
+			{IP: "192.0.2.1", ASN: "AS64500", Sent: 4, Recv: 3, Last: 5 * time.Millisecond, Avg: 4 * time.Millisecond},
+			{Sent: 4, Recv: 0},
+		},
+		Flaps: 1, FlapAt: 7 * time.Second, FlapDesc: "hop 1: 192.0.2.9 → 192.0.2.1", Error: "hop 3 unreachable",
+	})
+
+	// Assert: snapshot applied, lastSeen updated, OnFlap called once.
+	v := f.target.GetView()
+	if len(v.MTRHops) != 2 || v.MTRHops[0].TTL != 1 || v.MTRHops[0].IP != "192.0.2.1" || v.MTRHops[0].LossPct != 25 ||
+		v.MTRHops[1].TTL != 2 || v.MTRHops[1].LossPct != 100 || v.MTRError != "hop 3 unreachable" {
+		t.Fatalf("route view = %+v", v)
+	}
+	if v.MTRFlapCount != 1 || !v.MTRLastFlapAt.Equal(connected.Add(7*time.Second)) || v.MTRLastFlapDesc != "hop 1: 192.0.2.9 → 192.0.2.1" {
+		t.Fatalf("flap fields = (%d, %v, %q)", v.MTRFlapCount, v.MTRLastFlapAt, v.MTRLastFlapDesc)
+	}
+	if !f.LastSeen().Equal(connected.Add(10 * time.Second)) {
+		t.Fatalf("LastSeen = %v, want %v", f.LastSeen(), connected.Add(10*time.Second))
+	}
+	if len(flaps) != 1 || flaps[0] != (flapCall{"example.com", "hop 1: 192.0.2.9 → 192.0.2.1"}) {
+		t.Fatalf("OnFlap calls = %+v", flaps)
+	}
+
+	// Same flap count does not fire OnFlap again; a higher count does.
+	f.apply(t, &Route{ID: 1, Epoch: 0, At: 12 * time.Second, Flaps: 1, FlapAt: 7 * time.Second, FlapDesc: "hop 1: 192.0.2.9 → 192.0.2.1"})
+	if len(flaps) != 1 {
+		t.Fatalf("OnFlap fired without an increase: %+v", flaps)
+	}
+	f.apply(t, &Route{ID: 1, Epoch: 0, At: 15 * time.Second, Flaps: 2, FlapAt: 14 * time.Second, FlapDesc: "path length: 2 → 3 hops"})
+	if len(flaps) != 2 || flaps[1].desc != "path length: 2 → 3 hops" {
+		t.Fatalf("OnFlap did not fire on increase: %+v", flaps)
+	}
+
+	// After Reset, older epoch routes are dropped.
+	epoch := f.Reset()
+	f.apply(t, &Route{ID: 1, Epoch: epoch - 1, At: 20 * time.Second, Hops: []Hop{{IP: "198.51.100.1"}}, Flaps: 3, FlapAt: 19 * time.Second, FlapDesc: "old"})
+	if v := f.target.GetView(); len(v.MTRHops) != 0 || v.MTRFlapCount != 0 {
+		t.Fatalf("old epoch route was not dropped: %+v", v)
+	}
+	if len(flaps) != 2 {
+		t.Fatalf("old epoch route triggered OnFlap: %+v", flaps)
 	}
 }

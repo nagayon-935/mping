@@ -76,8 +76,8 @@ func renderTracerouteTable(targets []*stats.TargetStats, availW int) string {
 		route, hopCount := hopLabels(view.MTRHops), fmt.Sprint(len(view.MTRHops))
 		if len(route) == 0 {
 			hopCount = "-"
-			if view.MTRError == "" {
-				route = []string{"Discovering..."}
+			if view.MTRError == "" && view.MeasurementState != stats.StateDisconnected {
+				route = []string{routePlaceholder(view.MeasurementState)}
 			}
 		}
 		var routeLines []string
@@ -87,6 +87,9 @@ func renderTracerouteTable(targets []*stats.TargetStats, availW int) string {
 		routeLines = append(routeLines, wrapHops(route, routeContentW)...)
 		if view.MTRFlapCount > 0 {
 			routeLines = append(routeLines, fmt.Sprintf("[FLAP %d times %s]", view.MTRFlapCount, view.MTRLastFlapAt.Format(logTimeLayout)))
+		}
+		if view.MeasurementState == stats.StateDisconnected {
+			routeLines = append(routeLines, "[disconnected]")
 		}
 		// Host, hop count and initial TTL go on the first line only.
 		first := []string{view.Host}

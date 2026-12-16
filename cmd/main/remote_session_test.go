@@ -171,17 +171,59 @@ func TestHostsFileChangesAreNotAppliedWithProbes(t *testing.T) {
 	}
 }
 
+func TestRunMeasuresRoutesFromRemoteProbe(t *testing.T) {
+	tests := []struct {
+		name      string
+		flag      string
+		wantProbs bool
+	}{
+		{"mtr", "-M", true},
+		{"traceroute", "-T", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeSSH(t, `exec "$MPING" __probe`)
+			t.Setenv(fakePingerEnv, "ok")
+			var gotHops []stats.HopView
+			stubRunSeams(t, func(opts ui.RunOptions) error {
+				waitUntil(t, "remote route hops", func() bool {
+					set := opts.TargetSource()
+					if len(set.Targets) < 2 {
+						return false
+					}
+					v := set.Targets[1].GetView()
+					if len(v.MTRHops) != 2 {
+						return false
+					}
+					if tt.wantProbs && v.MTRHops[0].Sent == 0 {
+						return false
+					}
+					gotHops = v.MTRHops
+					return true
+				})
+				return nil
+			})
+			var out, errOut bytes.Buffer
+			if code := run([]string{"--from", "tokyo", tt.flag, "127.0.0.1"}, &out, &errOut); code != 0 {
+				t.Fatalf("exit code = %d: %s%s", code, out.String(), errOut.String())
+			}
+			if gotHops[0].IP != "198.51.100.1" || gotHops[1].IP != "127.0.0.1" {
+				t.Errorf("remote hops = %+v, want 198.51.100.1 -> 127.0.0.1", gotHops)
+			}
+			if !tt.wantProbs && gotHops[0].Sent != 0 {
+				t.Errorf("traceroute mode probed hops: Sent = %d, want 0", gotHops[0].Sent)
+			}
+		})
+	}
+}
+
 func TestFromRejectsWhatItCannotDo(t *testing.T) {
 	fakeSSH(t, "exit 1")
-	withMTR := writeHostsYAML(t, "mtr: true\nhosts:\n  - 127.0.0.1\n")
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"mtr", []string{"-M", "127.0.0.1"}, "-M/--mtr"},
-		{"mtr in the hosts file", []string{"-f", withMTR}, "-M/--mtr"},
-		{"traceroute", []string{"-T", "127.0.0.1"}, "-T/--traceroute"},
 		{"pmtu", []string{"-m", "127.0.0.1"}, "-m/--discovery-mtu"},
 		{"port and http", []string{"-p", "443", "-H", "http://127.0.0.1/", "127.0.0.1"}, "-p/--port, -H/--http"},
 		{"count", []string{"-c", "3", "127.0.0.1"}, "-c/--count"},

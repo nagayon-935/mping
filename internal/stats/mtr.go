@@ -78,11 +78,30 @@ type HopView struct {
 	Jitter  time.Duration
 }
 
+// RouteView is a consistent snapshot of a target's route, flap state and error.
+type RouteView struct {
+	Hops         []HopView
+	FlapCount    int
+	LastFlapAt   time.Time
+	LastFlapDesc string
+	Error        string
+}
+
+// Equal reports whether v and other carry the same route snapshot.
+func (v RouteView) Equal(other RouteView) bool {
+	return v.FlapCount == other.FlapCount &&
+		v.LastFlapAt.Equal(other.LastFlapAt) &&
+		v.LastFlapDesc == other.LastFlapDesc &&
+		v.Error == other.Error &&
+		slices.Equal(v.Hops, other.Hops)
+}
+
 // MTRStats holds the full hop path and per-hop stats for one target.
 // Self-locking so the MTR engine never contends on TargetStats.mu.
 type MTRStats struct {
 	mu           sync.RWMutex
 	hops         []*hopStats
+	remote       []HopView // display-only snapshot stored by Replace
 	flapCount    int
 	lastFlapAt   time.Time
 	lastFlapDesc string
@@ -231,6 +250,52 @@ func (m *MTRStats) Error() string {
 func (m *MTRStats) View() []HopView {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	return m.viewLocked()
+}
+
+// Snapshot returns the hops, flap state and discovery error under one lock.
+func (m *MTRStats) Snapshot() RouteView {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.snapshotLocked()
+}
+
+// Replace stores a snapshot produced elsewhere (a remote probe) for display.
+// Generation is only bumped when the snapshot differs from what is already stored.
+func (m *MTRStats) Replace(v RouteView) {
+	m.mu.Lock()
+	if v.Equal(m.snapshotLocked()) {
+		m.mu.Unlock()
+		return
+	}
+	m.hops = nil
+	if len(v.Hops) > 0 {
+		m.remote = slices.Clone(v.Hops)
+	} else {
+		m.remote = nil
+	}
+	m.flapCount = v.FlapCount
+	m.lastFlapAt = v.LastFlapAt
+	m.lastFlapDesc = v.LastFlapDesc
+	m.lastErr = v.Error
+	m.mu.Unlock()
+	bumpGeneration()
+}
+
+func (m *MTRStats) snapshotLocked() RouteView {
+	return RouteView{
+		Hops:         m.viewLocked(),
+		FlapCount:    m.flapCount,
+		LastFlapAt:   m.lastFlapAt,
+		LastFlapDesc: m.lastFlapDesc,
+		Error:        m.lastErr,
+	}
+}
+
+func (m *MTRStats) viewLocked() []HopView {
+	if len(m.remote) > 0 {
+		return slices.Clone(m.remote)
+	}
 	views := make([]HopView, len(m.hops))
 	for i, h := range m.hops {
 		var avg time.Duration
@@ -338,6 +403,7 @@ func (m *MTRStats) Reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hops = nil
+	m.remote = nil
 	m.flapCount = 0
 	m.lastFlapAt = time.Time{}
 	m.lastFlapDesc = ""
@@ -354,6 +420,12 @@ func (m *MTRStats) ResetCounters() {
 	for i, h := range m.hops {
 		m.hops[i] = &hopStats{
 			TTL: h.TTL, IP: h.IP, routeIP: h.routeIP,
+			ASN: h.ASN, Country: h.Country, Org: h.Org, PTR: h.PTR,
+		}
+	}
+	for i, h := range m.remote {
+		m.remote[i] = HopView{
+			TTL: h.TTL, IP: h.IP,
 			ASN: h.ASN, Country: h.Country, Org: h.Org, PTR: h.PTR,
 		}
 	}

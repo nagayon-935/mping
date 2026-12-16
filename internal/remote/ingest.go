@@ -26,6 +26,11 @@ const (
 // targets it measures. A new connection needs a new Ingest, which is what
 // keeps results of the old one out. It is safe for concurrent use.
 type Ingest struct {
+	// OnFlap, if set, hears of every new route change of a target. The
+	// description is the remote host's text. It must be set before the first
+	// Apply, and must neither block nor call back into the Ingest.
+	OnFlap func(host, desc string)
+
 	clock func() time.Time
 
 	mu    sync.Mutex
@@ -98,6 +103,8 @@ func (in *Ingest) Apply(m Message) error {
 			}
 		}
 		return nil
+	case *Route:
+		return in.applyRoute(m)
 	default:
 		return fmt.Errorf("unexpected %s", m.kind())
 	}
@@ -120,6 +127,42 @@ func (in *Ingest) applyMeta(m *TargetMeta) error {
 	r.stats.SetPTR(m.PTR)
 	r.stats.SetIfaceMTU(m.MTU)
 	r.stats.SetSourceIP(m.SourceIP)
+	return nil
+}
+
+func (in *Ingest) applyRoute(m *Route) error {
+	if in.state != measuring {
+		return errors.New("route before ready")
+	}
+	r, ok := in.rows[m.ID]
+	if !ok {
+		return fmt.Errorf("unknown target %d", m.ID)
+	}
+	if m.Epoch < in.epoch {
+		return nil // sent before the probe heard of the reset
+	}
+	if m.Epoch > in.epoch {
+		return fmt.Errorf("epoch %d is ahead of %d", m.Epoch, in.epoch)
+	}
+	at, err := in.localTime(m.At)
+	if err != nil {
+		return err
+	}
+	var flapAt time.Time
+	if m.Flaps > 0 {
+		if flapAt, err = in.localTime(m.FlapAt); err != nil {
+			return err
+		}
+	}
+	if at.After(in.lastSeen) {
+		in.lastSeen = at
+	}
+	route := r.stats.MTR()
+	known, _, _ := route.FlapInfo()
+	route.Replace(m.View(flapAt))
+	if m.Flaps > known && in.OnFlap != nil {
+		in.OnFlap(r.stats.DisplayName(), m.FlapDesc)
+	}
 	return nil
 }
 

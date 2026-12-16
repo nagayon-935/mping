@@ -28,11 +28,11 @@ func encode(t *testing.T, m Message) []byte {
 func TestMessagesSurviveTheWire(t *testing.T) {
 	commands := []Message{
 		&Targets{Targets: []Target{{ID: 1, Host: "example.com"}, {ID: 2, Host: "fe80::1%en0"}}},
-		&Start{IntervalMS: 100, TimeoutMS: 30000, Size: 9872, Network: "ip6", ASN: true, PTR: true, Epoch: 7},
+		&Start{IntervalMS: 100, TimeoutMS: 30000, Size: 9872, Network: "ip6", Route: RouteMTR, ASN: true, PTR: true, Epoch: 7},
 		&Heartbeat{},
 	}
 	reports := []Message{
-		&Hello{Protocol: ProtocolVersion, Version: "v1.2.3", Features: []string{"ping"}, At: 5},
+		&Hello{Protocol: ProtocolVersion, Version: "v1.2.3", Features: []string{"ping", "route"}, At: 5},
 		&Ready{},
 		&Error{Code: CodeRawSocket, Message: "operation not permitted"},
 		&TargetMeta{ID: 1, At: 9, IP: "192.0.2.1", SourceIP: "198.51.100.2", MTU: 1500, ASN: "AS64500", Country: "JP", Org: "Example", PTR: "a.example."},
@@ -41,6 +41,16 @@ func TestMessagesSurviveTheWire(t *testing.T) {
 			{ID: 1, Epoch: 7, Kind: KindReply, At: 20, RTT: time.Millisecond, TTL: 64},
 			{ID: 1, Epoch: 7, Kind: KindLost, At: 30, Reason: "Timeout"},
 		}},
+		&Route{
+			ID: 1, Epoch: 7, At: 40,
+			Hops: []Hop{
+				{IP: "192.0.2.1", ASN: "AS64500", Country: "JP", Org: "Example", PTR: "gw.example.",
+					Sent: 5, Recv: 4, Last: 3 * time.Millisecond, Avg: 2 * time.Millisecond,
+					Min: time.Millisecond, Max: 4 * time.Millisecond, Jitter: 500 * time.Microsecond},
+				{Sent: 5, Recv: 0},
+			},
+			Flaps: 1, FlapAt: 35, FlapDesc: "hop 1: 192.0.2.9 → 192.0.2.1", Error: "partial",
+		},
 	}
 	for _, dir := range []struct {
 		name     string
@@ -88,6 +98,7 @@ func TestReaderRejectsInvalidInput(t *testing.T) {
 		"size zero":              `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":0,"network":"ip"}`,
 		"size too large":         `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":9873,"network":"ip"}`,
 		"unknown network":        `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"tcp"}`,
+		"unknown route":          `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"ip","route":"bgp"}`,
 		"no targets":             `{"type":"targets","targets":[]}`,
 		"empty host":             `{"type":"targets","targets":[{"id":1,"host":""}]}`,
 		"host with a space":      `{"type":"targets","targets":[{"id":1,"host":"a b"}]}`,
@@ -116,6 +127,35 @@ func TestReaderRejectsInvalidInput(t *testing.T) {
 		"bad source IP":          `{"type":"target_meta","id":1,"at":1,"ip":"192.0.2.1","source_ip":"=cmd()"}`,
 		"MTU out of range":       `{"type":"target_meta","id":1,"at":1,"ip":"192.0.2.1","mtu":-1}`,
 		"error code not a word":  `{"type":"error","code":"[red]","message":"x"}`,
+		"route negative time":    `{"type":"route","id":1,"at":-1}`,
+		"route too many hops":    `{"type":"route","id":1,"at":1,"hops":[` + strings.Repeat(`{},`, 64) + `{}]}`,
+		"route bad hop IP":       `{"type":"route","id":1,"at":1,"hops":[{"ip":"not-an-ip"}]}`,
+		"route bad hop zone":     `{"type":"route","id":1,"at":1,"hops":[{"ip":"fe80::1%\u001b[31m"}]}`,
+		"route negative sent":    `{"type":"route","id":1,"at":1,"hops":[{"sent":-1}]}`,
+		"route sent overflow":    `{"type":"route","id":1,"at":1,"hops":[{"sent":2147483648}]}`,
+		"route negative recv":    `{"type":"route","id":1,"at":1,"hops":[{"sent":1,"recv":-1}]}`,
+		"route recv over sent":   `{"type":"route","id":1,"at":1,"hops":[{"sent":1,"recv":2}]}`,
+		"route negative last":    `{"type":"route","id":1,"at":1,"hops":[{"last":-1}]}`,
+		"route huge last":        `{"type":"route","id":1,"at":1,"hops":[{"last":9223372036854775807}]}`,
+		"route negative avg":     `{"type":"route","id":1,"at":1,"hops":[{"avg":-1}]}`,
+		"route huge avg":         `{"type":"route","id":1,"at":1,"hops":[{"avg":9223372036854775807}]}`,
+		"route negative min":     `{"type":"route","id":1,"at":1,"hops":[{"min":-1}]}`,
+		"route huge min":         `{"type":"route","id":1,"at":1,"hops":[{"min":9223372036854775807}]}`,
+		"route negative max":     `{"type":"route","id":1,"at":1,"hops":[{"max":-1}]}`,
+		"route huge max":         `{"type":"route","id":1,"at":1,"hops":[{"max":9223372036854775807}]}`,
+		"route negative jitter":  `{"type":"route","id":1,"at":1,"hops":[{"jitter":-1}]}`,
+		"route huge jitter":      `{"type":"route","id":1,"at":1,"hops":[{"jitter":9223372036854775807}]}`,
+		"route negative flaps":   `{"type":"route","id":1,"at":1,"flaps":-1}`,
+		"route flaps overflow":   `{"type":"route","id":1,"at":1,"flaps":2147483648}`,
+		"route flap_at no flaps": `{"type":"route","id":1,"at":1,"flap_at":10}`,
+		"route desc no flaps":    `{"type":"route","id":1,"at":1,"flap_desc":"hop 1 changed"}`,
+		"route esc desc no flap": `{"type":"route","id":1,"at":1,"flap_desc":"\u001b"}`,
+		"route neg flap_at":      `{"type":"route","id":1,"at":1,"flaps":1,"flap_at":-1}`,
+		"route error too long":   `{"type":"route","id":1,"at":1,"error":"` + long + `"}`,
+		"route desc too long":    `{"type":"route","id":1,"at":1,"flaps":1,"flap_desc":"` + long + `"}`,
+		"route hop asn too long": `{"type":"route","id":1,"at":1,"hops":[{"asn":"` + long + `"}]}`,
+		"route hop org too long": `{"type":"route","id":1,"at":1,"hops":[{"org":"` + long + `"}]}`,
+		"route hop ptr too long": `{"type":"route","id":1,"at":1,"hops":[{"ptr":"` + long + `"}]}`,
 	}
 	for _, dir := range []struct {
 		name   string
@@ -171,6 +211,15 @@ func TestReceivedTextLosesControlCharacters(t *testing.T) {
 	if got := m.(*TargetMeta).Org; got != "EvilOrg" {
 		t.Fatalf("Org = %q, want EvilOrg", got)
 	}
+	routeLine := `{"type":"route","id":1,"at":1,"hops":[{"ip":"192.0.2.1","org":"Bad\u001bOrg","ptr":"r\n1"}],"flaps":1,"flap_at":1,"flap_desc":"hop\u001b 1","error":"err\u0007"}` + "\n"
+	rm, err := NewReportReader(strings.NewReader(routeLine)).Next()
+	if err != nil {
+		t.Fatalf("Next(route): %v", err)
+	}
+	rt := rm.(*Route)
+	if rt.Hops[0].Org != "BadOrg" || rt.Hops[0].PTR != "r1" || rt.FlapDesc != "hop 1" || rt.Error != "err" {
+		t.Fatalf("route texts = %+v", rt)
+	}
 }
 
 func TestFullLinesFitTheLimit(t *testing.T) {
@@ -187,6 +236,104 @@ func TestFullLinesFitTheLimit(t *testing.T) {
 	// Act + Assert: Encode fails on a line over MaxLine.
 	encode(t, &Targets{Targets: targets})
 	encode(t, &Ping{Events: events})
+
+	// 64 hops with max-length JSON-escaped texts still fit in MaxLine.
+	escaped := strings.Repeat("<", 10*maxTextLen)
+	hops := make([]stats.HopView, maxRouteHops)
+	for i := range hops {
+		hops[i] = stats.HopView{
+			TTL: i + 1, IP: "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255%eth0",
+			ASN: escaped, Country: escaped, Org: escaped, PTR: escaped,
+			Sent: 1<<31 - 1, Recv: 1<<31 - 1,
+			LastRTT: maxRTT, AvgRTT: maxRTT, MinRTT: maxRTT, MaxRTT: maxRTT, Jitter: maxRTT,
+		}
+	}
+	encode(t, NewRoute(^uint32(0), 1<<62, started, started.Add(1<<62), stats.RouteView{
+		Hops: hops, FlapCount: 1<<31 - 1, LastFlapAt: started.Add(1 << 62),
+		LastFlapDesc: escaped, Error: escaped,
+	}))
+}
+
+func TestNewRouteAlwaysProducesAValidRoute(t *testing.T) {
+	started := time.Now()
+	huge := 100 * time.Hour
+	manyHops := make([]stats.HopView, 80)
+	for i := range manyHops {
+		manyHops[i] = stats.HopView{TTL: i + 1, IP: "192.0.2.1", Sent: 1, Recv: 1}
+	}
+	tests := map[string]struct {
+		at   time.Time
+		view stats.RouteView
+	}{
+		"before start and huge values": {
+			at: started.Add(-time.Second),
+			view: stats.RouteView{
+				Hops: []stats.HopView{{
+					IP: "bad-ip", ASN: "\x1b" + strings.Repeat("界", 200),
+					Sent: 1 << 40, Recv: 1 << 41,
+					LastRTT: huge, AvgRTT: -time.Second, MinRTT: huge, MaxRTT: -1, Jitter: huge,
+				}},
+				FlapCount: 1 << 40, LastFlapAt: started.Add(-time.Minute),
+				LastFlapDesc: "\xff\x1b" + strings.Repeat("x", 400),
+				Error:        "\x1b[31m" + strings.Repeat("e", 400),
+			},
+		},
+		"flaps zero drops flap_at and flap_desc": {
+			at: started.Add(time.Second),
+			view: stats.RouteView{
+				FlapCount: 0, LastFlapAt: started.Add(time.Second), LastFlapDesc: "stale",
+			},
+		},
+		"negative flaps clamped to zero": {
+			at: started.Add(time.Second),
+			view: stats.RouteView{
+				FlapCount: -3, LastFlapAt: started.Add(time.Second), LastFlapDesc: "stale",
+			},
+		},
+		"more than 64 hops truncated": {
+			at:   started.Add(time.Second),
+			view: stats.RouteView{Hops: manyHops},
+		},
+		"non-monotonic min/avg/max accepted": {
+			at: started.Add(time.Second),
+			view: stats.RouteView{
+				Hops: []stats.HopView{{
+					IP: "192.0.2.1", Sent: 2, Recv: 1,
+					MinRTT: 20 * time.Millisecond, AvgRTT: 5 * time.Millisecond, MaxRTT: 10 * time.Millisecond,
+				}},
+			},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := NewRoute(1, 0, started, tc.at, tc.view)
+			wire := encode(t, r)
+			got, err := NewReportReader(bytes.NewReader(wire)).Next()
+			if err != nil {
+				t.Fatalf("the reader rejects it: %v", err)
+			}
+			rt := got.(*Route)
+			if len(rt.Hops) > maxRouteHops {
+				t.Fatalf("len(Hops) = %d, want <= %d", len(rt.Hops), maxRouteHops)
+			}
+		})
+	}
+
+	// Verify conversion back to stats.RouteView sets TTL and computes LossPct.
+	flapAt := started.Add(2 * time.Second)
+	rt := NewRoute(1, 0, started, started.Add(3*time.Second), stats.RouteView{
+		Hops: []stats.HopView{
+			{TTL: 99, IP: "192.0.2.1", Sent: 4, Recv: 3, LastRTT: 2 * time.Millisecond},
+			{TTL: 88, Sent: 4, Recv: 0},
+		},
+		FlapCount: 1, LastFlapAt: flapAt, LastFlapDesc: "hop 1 changed", Error: "err",
+	})
+	v := rt.View(flapAt)
+	if len(v.Hops) != 2 || v.Hops[0].TTL != 1 || v.Hops[0].LossPct != 25 ||
+		v.Hops[1].TTL != 2 || v.Hops[1].LossPct != 100 ||
+		v.FlapCount != 1 || !v.LastFlapAt.Equal(flapAt) || v.LastFlapDesc != "hop 1 changed" || v.Error != "err" {
+		t.Fatalf("Route.View = %+v", v)
+	}
 }
 
 func TestNewEventAlwaysProducesAValidEvent(t *testing.T) {
@@ -268,6 +415,8 @@ func FuzzReportReader(f *testing.F) {
 		`{"type":"ping","events":[{"id":1,"kind":"sent","at":1},{"id":1,"kind":"reply","at":2,"rtt":1,"ttl":64}]}` + "\n"))
 	f.Add([]byte(`{"type":"hello","protocol":1,"version":"v1","at":0}` + "\n" + `{"type":"ready"}` + "\n" +
 		`{"type":"target_meta","id":1,"at":9223372036854775807,"ip":"fe80::1%en0"}` + "\n"))
+	f.Add([]byte(`{"type":"hello","protocol":1,"version":"v1","at":0}` + "\n" + `{"type":"ready"}` + "\n" +
+		`{"type":"route","id":1,"at":2,"hops":[{"ip":"192.0.2.1","sent":2,"recv":1,"last":1000}],"flaps":1,"flap_at":1,"flap_desc":"hop 1 changed"}` + "\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		target := stats.NewTargetStats("a")
 		in := NewIngest(map[uint32]*stats.TargetStats{1: target}, 0)

@@ -63,7 +63,7 @@ func renderMTRTargetTable(sb *strings.Builder, t *stats.TargetStats, availW int,
 	}
 
 	// Target label: "SrcIP -> DstIP" (with hostname prefix when applicable)
-	srcIP := sources.forDst(view.IP)
+	srcIP := sources.forView(view)
 	dstIP := view.IP
 	if dstIP == "" {
 		dstIP = view.Host
@@ -74,6 +74,9 @@ func renderMTRTargetTable(sb *strings.Builder, t *stats.TargetStats, availW int,
 	}
 	if view.MTRFlapCount > 0 {
 		label += fmt.Sprintf("  [FLAP %d times %s]", view.MTRFlapCount, view.MTRLastFlapAt.Format(logTimeLayout))
+	}
+	if view.MeasurementState == stats.StateDisconnected {
+		label += "  [disconnected]"
 	}
 
 	// Compact: Hop | Host | Loss% | Snt | Last | Avg
@@ -116,12 +119,23 @@ func renderMTRTargetTable(sb *strings.Builder, t *stats.TargetStats, availW int,
 		groups = [][][]boxCell{rows}
 	}
 	var notice boxCell
-	empty := "Discovering..."
+	empty := routePlaceholder(view.MeasurementState)
 	if view.MTRError != "" {
 		notice = boxCell{text: routeDiscoveryFailed + view.MTRError, tag: levelTag(stats.LevelWarn)}
 		empty = ""
 	}
 	writeLabelledBoxTable(sb, boxCols, label, notice, groups, empty)
+}
+
+func routePlaceholder(state string) string {
+	switch state {
+	case stats.StateConnecting:
+		return "Connecting..."
+	case stats.StateDisconnected:
+		return "Disconnected"
+	default:
+		return "Discovering..."
+	}
 }
 
 // mtrIPStr returns the display string for a hop's IP, PTR name and AS.

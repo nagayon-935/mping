@@ -54,8 +54,6 @@ func validateRemoteConfig(cfg config) error {
 		set  bool
 		name string
 	}{
-		{cfg.mtr, "-M/--mtr"},
-		{cfg.trace, "-T/--traceroute"},
 		{cfg.mtuEnabled, "-m/--discovery-mtu"},
 		{len(cfg.portSpecs) > 0, "-p/--port"},
 		{len(cfg.httpURLs) > 0, "-H/--http"},
@@ -118,9 +116,15 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 			return nil, fmt.Errorf("--from: %w", err)
 		}
 	}
+	route := remote.RouteOff
+	if cfg.mtr {
+		route = remote.RouteMTR
+	} else if cfg.trace {
+		route = remote.RoutePath
+	}
 	settings := remote.Start{
 		IntervalMS: cfg.intervalMs, TimeoutMS: cfg.timeoutMs, Size: cfg.packetSize,
-		Network: resolveNetwork(cfg), ASN: cfg.asnEnabled, PTR: cfg.ptrEnabled,
+		Network: resolveNetwork(cfg), Route: route, ASN: cfg.asnEnabled, PTR: cfg.ptrEnabled,
 	}
 	r := &remoteProbes{perRow: len(specs)}
 	r.ctx, r.stop = context.WithCancel(context.Background())
@@ -229,6 +233,9 @@ func (p *remoteProbe) run(ctx context.Context, cmds chan<- command, logCh chan<-
 		case cmds <- command{kind: cmdProbeChanged}:
 		case <-ctx.Done(): // the supervisor may be waiting for this probe
 		}
+	}
+	p.conn.Ingest.OnFlap = func(host, desc string) {
+		postLog(logCh, logLine("yellow", fmt.Sprintf("Route flap %s: %s", tview.Escape(host), tview.Escape(desc))))
 	}
 	p.conn.OnReady = func() {
 		p.set(ui.ProbeConnected, nil)

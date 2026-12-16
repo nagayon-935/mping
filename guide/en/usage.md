@@ -88,7 +88,7 @@ mping -a google.com 1.1.1.1
 | `--size` | `-s` | Payload size in bytes | `56` |
 | `--count` | `-c` | Number of packets per target (0 = unlimited) | `0` |
 | `--duration` | | Exit after the specified duration, e.g. `30s`, `5m`, `1h30m` (0 = no limit) | `0s` |
-| `--from` | | Also ping from these hosts over ssh, comma-separated (see [Measuring from several sites](#measuring-from-several-sites)) | `""` |
+| `--from` | | Also measure from these hosts over ssh, comma-separated (see [Measuring from several sites](#measuring-from-several-sites)) | `""` |
 | `--ipv4` | `-4` | Use IPv4 only | `false` |
 | `--ipv6` | `-6` | Use IPv6 only | `false` |
 | `--port` | `-p` | Ports to check (e.g. `443/tcp`, `53/udp`, `443`). Comma-separated for multiple. | `""` |
@@ -120,8 +120,9 @@ mping connects to each `--from` host with `ssh`, runs mping there and shows the 
 - **On the remote host**, install an mping that supports `--from` with `install.sh`. If `ssh <name> mping --help` does not work, check the PATH there.
 - **On this host**, run mping as a regular user. `--from` does not work with `sudo` or as root.
 - **Names are resolved at each site**, so one name can have a different address at each.
+- **Routes (`-M` and `-T`) are measured from each site**, showing the hops seen from there.
 - **When a connection is lost**, only that site becomes `disconnected`; the rest keeps measuring. The disconnection is not counted as packet loss. mping does not reconnect.
-- **Not available yet**: `-M`, `-T`, `-m`, `-p`, `-H`, `-c`, `-d`, `-I`, `-S`, `--resolve-all`, adding or deleting hosts, stop, restart, reset, and reloading the hosts file.
+- **Not available yet**: `-m`, `-p`, `-H`, `-c`, `-d`, `-I`, `-S`, `--resolve-all`, adding or deleting hosts, stop, restart, reset, and reloading the hosts file.
 
 The exit summary lists how each site fared. The exit code is `3` if any site never started measuring or was disconnected at the end.
 

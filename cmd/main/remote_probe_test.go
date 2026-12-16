@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nagayon-935/mping/internal/mtr"
+	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/remote"
 	"github.com/nagayon-935/mping/internal/stats"
 )
@@ -53,6 +55,30 @@ func (p *fakeProbePinger) Stop() {
 
 func (*fakeProbePinger) Wait()  {}
 func (*fakeProbePinger) Close() {}
+
+func (*fakeProbePinger) MTRProber() mtr.HopProber { return fakeProbeHopProber{} }
+
+// fakeProbeHopProber answers TTL 1 with a router and TTL >= 2 as the destination.
+type fakeProbeHopProber struct{}
+
+type fakeProbeHopSocket struct{}
+
+func (fakeProbeHopSocket) Close() {}
+
+func (fakeProbeHopProber) OpenHopSocket(context.Context, string) (mtr.HopSocket, error) {
+	return fakeProbeHopSocket{}, nil
+}
+
+func (fakeProbeHopProber) ProbeHop(_ context.Context, _ mtr.HopSocket, _ string, ttl, _ int, _ time.Duration) (pinger.HopReply, error) {
+	if ttl == 1 {
+		return pinger.HopReply{SrcIP: "198.51.100.1", RTT: 2 * time.Millisecond, Responded: true}, nil
+	}
+	return pinger.HopReply{SrcIP: "127.0.0.1", RTT: 5 * time.Millisecond, Responded: true, ReachedDest: true}, nil
+}
+
+func (fakeProbeHopProber) NextTraceID() int                                  { return 1 }
+func (fakeProbeHopProber) ASNInfoFor(context.Context, string) pinger.ASNInfo { return pinger.ASNInfo{} }
+func (fakeProbeHopProber) PTRFor(context.Context, string) string             { return "" }
 
 // fakeSSH puts an ssh first on the PATH that runs script instead of
 // connecting anywhere. It returns the file the script's $OUT names.

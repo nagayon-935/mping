@@ -273,3 +273,49 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 		t.Fatalf("kept %d bytes ending in %q", len(got), got[max(0, len(got)-20):])
 	}
 }
+
+func TestConnRejectsOldProbeWithoutRouteBeforeSendingPlan(t *testing.T) {
+	for _, route := range []string{RouteMTR, RoutePath} {
+		t.Run(route, func(t *testing.T) {
+			var received atomic.Int64
+			p := &fakeProcess{remote: func(in io.Reader, out io.Writer, _ <-chan struct{}) int {
+				say(out, &Hello{Protocol: ProtocolVersion, Version: "v0.1.0", Features: []string{"ping"}})
+				n, _ := io.Copy(io.Discard, in)
+				received.Store(n)
+				return 0
+			}}
+			c := testConn(p.start, stats.NewTargetStats("a"))
+			c.Settings.Route = route
+			err := wait(t, runConn(t, context.Background(), c))
+			var f *Failure
+			if !errors.As(err, &f) || !strings.Contains(f.Message, "too old") {
+				t.Fatalf("Run = %v, want a *Failure saying the remote mping is too old", err)
+			}
+			if received.Load() != 0 {
+				t.Fatalf("sent %d bytes to old probe before rejecting it, want 0", received.Load())
+			}
+		})
+	}
+
+	t.Run("ping only still works with old probe", func(t *testing.T) {
+		p := &fakeProcess{remote: func(in io.Reader, out io.Writer, _ <-chan struct{}) int {
+			say(out, &Hello{Protocol: ProtocolVersion, Version: "v0.1.0", Features: []string{"ping"}})
+			r := NewCommandReader(in)
+			for {
+				m, err := r.Next()
+				if err != nil {
+					return 0
+				}
+				if _, ok := m.(*Start); ok {
+					say(out, &Ready{})
+				}
+			}
+		}}
+		c := testConn(p.start, stats.NewTargetStats("a"))
+		ctx, cancel := context.WithCancel(context.Background())
+		c.OnReady = cancel
+		if err := wait(t, runConn(t, ctx, c)); err != nil {
+			t.Fatalf("Run = %v, want nil for ping-only against an old probe", err)
+		}
+	})
+}

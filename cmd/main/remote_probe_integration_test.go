@@ -15,7 +15,7 @@ import (
 
 // The real `mping __probe` with real ICMP to the loopback address; only ssh
 // is left out. It needs the privileges of the other integration tests.
-func TestIntegration_ProbeProcessPingsLoopback(t *testing.T) {
+func TestIntegration_ProbeProcessMeasuresLoopback(t *testing.T) {
 	target := stats.NewTargetStats("127.0.0.1")
 	stderr := &remote.TailBuffer{}
 	c := &remote.Conn{
@@ -35,7 +35,7 @@ func TestIntegration_ProbeProcessPingsLoopback(t *testing.T) {
 				Kill: func() { _ = cmd.Process.Kill() }}, cmd.Start()
 		},
 		Targets:  []remote.Target{{ID: 1, Host: "127.0.0.1"}},
-		Settings: remote.Start{IntervalMS: 100, TimeoutMS: 1000, Size: 56, Network: "ip"},
+		Settings: remote.Start{IntervalMS: 100, TimeoutMS: 1000, Size: 56, Network: "ip", Route: remote.RouteMTR},
 		Ingest:   remote.NewIngest(map[uint32]*stats.TargetStats{1: target}, 0),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -46,6 +46,9 @@ func TestIntegration_ProbeProcessPingsLoopback(t *testing.T) {
 	v := target.GetView()
 	if v.Recv < 10 || v.Loss != 0 || v.Interrupted != 0 || v.Sent != v.Recv+v.Cancelled {
 		t.Fatalf("sent=%d recv=%d loss=%d cancelled=%d interrupted=%d, want replies only", v.Sent, v.Recv, v.Loss, v.Cancelled, v.Interrupted)
+	}
+	if len(v.MTRHops) != 1 || v.MTRHops[0].IP != "127.0.0.1" || v.MTRHops[0].Recv == 0 || v.MTRError != "" {
+		t.Fatalf("route = %+v (error %q), want the one hop answering", v.MTRHops, v.MTRError)
 	}
 	t.Logf("sent=%d recv=%d avg=%v ip=%s mtu=%d", v.Sent, v.Recv, v.AvgRTT, v.IP, v.IfaceMTU)
 }

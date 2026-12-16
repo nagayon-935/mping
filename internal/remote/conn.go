@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -210,8 +211,15 @@ func (c *Conn) receive(ctx context.Context, messages <-chan Message, greeted cha
 			if err := c.Ingest.Apply(m); err != nil {
 				return err
 			}
-			switch m.(type) {
+			switch m := m.(type) {
 			case *Hello:
+				if c.Settings.Route != RouteOff && !slices.Contains(m.Features, FeatureRoute) {
+					ver := ""
+					if m.Version != "" {
+						ver = " " + m.Version
+					}
+					return fmt.Errorf("the remote mping%s is too old for -M/-T: update it", ver)
+				}
 				close(greeted)
 				limit.Reset(c.limits.ready)
 				late = fmt.Errorf("the remote probe did not start measuring within %s", c.limits.ready)

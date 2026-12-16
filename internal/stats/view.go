@@ -70,9 +70,12 @@ func (t *TargetStats) viewLocked(n int) TargetView {
 	// MTRStats carries its own lock; snapshot it while the target reference
 	// is protected by TargetStats.mu.
 	if t.mtrStats != nil {
-		view.MTRHops = t.mtrStats.View()
-		view.MTRFlapCount, view.MTRLastFlapAt, view.MTRLastFlapDesc = t.mtrStats.FlapInfo()
-		view.MTRError = t.mtrStats.Error()
+		route := t.mtrStats.Snapshot()
+		view.MTRHops = route.Hops
+		view.MTRFlapCount = route.FlapCount
+		view.MTRLastFlapAt = route.LastFlapAt
+		view.MTRLastFlapDesc = route.LastFlapDesc
+		view.MTRError = route.Error
 	}
 	return view
 }
