@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,6 +171,67 @@ func TestRemoteProbeMeasuresThroughSSH(t *testing.T) {
 	}
 	if got := strings.Split(strings.TrimSpace(string(args)), "\n"); !slices.Equal(got, want) {
 		t.Errorf("ssh got %q, want %q", got, want)
+	}
+}
+
+// The settings are looked up on the probe's host, and the metadata it reports
+// describes the path they select, not its default route.
+func TestProbeMeasuresThroughItsInterfaceOrSource(t *testing.T) {
+	origIface, origIP, origRoute := interfaceByName, getInterfaceIPFn, getPreferredOutboundIPBoundFn
+	t.Cleanup(func() {
+		interfaceByName, getInterfaceIPFn, getPreferredOutboundIPBoundFn = origIface, origIP, origRoute
+	})
+	interfaceByName = func(name string) (*net.Interface, error) {
+		if name != "ens19" {
+			return nil, errors.New("no such network interface")
+		}
+		return &net.Interface{Name: name, MTU: 1400}, nil
+	}
+	getInterfaceIPFn = func(_ string, v6 bool) (string, error) {
+		if v6 {
+			return "2001:db8::5", nil
+		}
+		return "192.0.2.5", nil
+	}
+	var routed pinger.BindConfig
+	getPreferredOutboundIPBoundFn = func(_, _ string, bind pinger.BindConfig) string {
+		routed = bind
+		return "192.0.2.5"
+	}
+	for _, tt := range []struct {
+		name string
+		cfg  config
+		want pinger.BindConfig
+	}{
+		{"neither", config{}, pinger.BindConfig{}},
+		{"interface", config{ifaceName: "ens19"}, pinger.BindConfig{Interface: "ens19", SourceV4: "192.0.2.5", SourceV6: "2001:db8::5"}},
+		{"interface and one family", config{ifaceName: "ens19", ipv6Only: true}, pinger.BindConfig{Interface: "ens19", Source: "2001:db8::5"}},
+		{"source", config{sourceAddr: "192.0.2.9"}, pinger.BindConfig{Source: "192.0.2.9"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bind, err := probeBind(tt.cfg)
+			if err != nil || bind != tt.want {
+				t.Fatalf("probeBind = %+v, %v, want %+v", bind, err, tt.want)
+			}
+
+			target := stats.NewTargetStats("a")
+			target.SetIP("198.51.100.1")
+			ctx, cancel := context.WithCancel(context.Background())
+			var meta remote.TargetMeta
+			reportMeta(ctx, []remote.Target{{ID: 1}}, []*stats.TargetStats{target}, bind, func(m remote.TargetMeta, _ time.Time) {
+				meta = m
+				cancel()
+			})
+			if routed != tt.want || meta.SourceIP != "192.0.2.5" {
+				t.Errorf("source looked up through %+v = %q, want through %+v", routed, meta.SourceIP, tt.want)
+			}
+			if tt.cfg.ifaceName != "" && meta.MTU != 1400 {
+				t.Errorf("MTU = %d, want the interface's 1400", meta.MTU)
+			}
+		})
+	}
+	if _, err := probeBind(config{ifaceName: "ens99"}); err == nil || !strings.Contains(err.Error(), "interface ens99") {
+		t.Errorf("unknown interface: %v, want it named", err)
 	}
 }
 

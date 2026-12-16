@@ -274,22 +274,32 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 	}
 }
 
-func TestConnRejectsOldProbeWithoutRouteBeforeSendingPlan(t *testing.T) {
-	for _, route := range []string{RouteMTR, RoutePath} {
-		t.Run(route, func(t *testing.T) {
+func TestConnRejectsAProbeTooOldForItsSettingsBeforeSendingThePlan(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		features []string
+		set      func(*Start)
+		want     string
+	}{
+		{"mtr", []string{"ping"}, func(s *Start) { s.Route = RouteMTR }, "too old for -M/-T"},
+		{"traceroute", []string{"ping"}, func(s *Start) { s.Route = RoutePath }, "too old for -M/-T"},
+		{"interface", []string{"ping", "route"}, func(s *Start) { s.Interface = "ens19" }, "too old for interface/source"},
+		{"source", []string{"ping", "route"}, func(s *Start) { s.Source = "192.0.2.5" }, "too old for interface/source"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			var received atomic.Int64
 			p := &fakeProcess{remote: func(in io.Reader, out io.Writer, _ <-chan struct{}) int {
-				say(out, &Hello{Protocol: ProtocolVersion, Version: "v0.1.0", Features: []string{"ping"}})
+				say(out, &Hello{Protocol: ProtocolVersion, Version: "v0.1.0", Features: tt.features})
 				n, _ := io.Copy(io.Discard, in)
 				received.Store(n)
 				return 0
 			}}
 			c := testConn(p.start, stats.NewTargetStats("a"))
-			c.Settings.Route = route
+			tt.set(&c.Settings)
 			err := wait(t, runConn(t, context.Background(), c))
 			var f *Failure
-			if !errors.As(err, &f) || !strings.Contains(f.Message, "too old") {
-				t.Fatalf("Run = %v, want a *Failure saying the remote mping is too old", err)
+			if !errors.As(err, &f) || !strings.Contains(f.Message, tt.want) {
+				t.Fatalf("Run = %v, want a *Failure with %q", err, tt.want)
 			}
 			if received.Load() != 0 {
 				t.Fatalf("sent %d bytes to old probe before rejecting it, want 0", received.Load())

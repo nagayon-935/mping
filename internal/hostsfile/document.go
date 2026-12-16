@@ -69,10 +69,13 @@ func (h *Entry) UnmarshalYAML(value *yaml.Node) error {
 
 // Probe is one entry of a hosts file's probes: list. It unmarshals from either
 // a bare scalar string (name and ssh destination are the same) or a mapping
-// with a required 'name' key and an optional 'ssh' key.
+// with a required 'name' key and optional 'ssh', 'interface' and 'source'
+// keys. Interface and Source are what that host measures through.
 type Probe struct {
-	Name string
-	SSH  string
+	Name      string
+	SSH       string
+	Interface string
+	Source    string
 }
 
 // UnmarshalYAML implements yaml.Unmarshaler with strict key and value checks,
@@ -86,8 +89,9 @@ func (p *Probe) UnmarshalYAML(value *yaml.Node) error {
 		return nil
 	}
 	if value.Kind != yaml.MappingNode {
-		return fmt.Errorf("probe entry: line %d: expected a string or a mapping with 'name'/'ssh' keys, got %v", value.Line, value.Kind)
+		return fmt.Errorf("probe entry: line %d: expected a string or a mapping with 'name', 'ssh', 'interface' and 'source' keys, got %v", value.Line, value.Kind)
 	}
+	fields := map[string]*string{"name": &p.Name, "ssh": &p.SSH, "interface": &p.Interface, "source": &p.Source}
 	seen := make(map[string]bool)
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		k, val := value.Content[i], value.Content[i+1]
@@ -98,22 +102,17 @@ func (p *Probe) UnmarshalYAML(value *yaml.Node) error {
 			return fmt.Errorf("probe entry: line %d: duplicate key %q", k.Line, k.Value)
 		}
 		seen[k.Value] = true
-		switch k.Value {
-		case "name", "ssh":
-			if val.Kind != yaml.ScalarNode {
-				return fmt.Errorf("probe entry: line %d: %q must be a string", val.Line, k.Value)
-			}
-			if val.Tag == "!!null" || strings.TrimSpace(val.Value) == "" {
-				return fmt.Errorf("probe entry: line %d: %q must not be empty", val.Line, k.Value)
-			}
-			if k.Value == "name" {
-				p.Name = val.Value
-			} else {
-				p.SSH = val.Value
-			}
-		default:
-			return fmt.Errorf("probe entry: line %d: unknown field %q (expected 'name' or 'ssh')", k.Line, k.Value)
+		field, known := fields[k.Value]
+		if !known {
+			return fmt.Errorf("probe entry: line %d: unknown field %q (expected 'name', 'ssh', 'interface' or 'source')", k.Line, k.Value)
 		}
+		if val.Kind != yaml.ScalarNode {
+			return fmt.Errorf("probe entry: line %d: %q must be a string", val.Line, k.Value)
+		}
+		if val.Tag == "!!null" || strings.TrimSpace(val.Value) == "" {
+			return fmt.Errorf("probe entry: line %d: %q must not be empty", val.Line, k.Value)
+		}
+		*field = val.Value
 	}
 	if p.Name == "" {
 		return fmt.Errorf("probe entry: line %d: 'name' field is required", value.Line)

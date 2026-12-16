@@ -61,13 +61,17 @@ func measurePlan(plan *remote.Plan, r *remote.Reporter) (func(), error) {
 	cfg := config{
 		asnEnabled: plan.Start.ASN, ptrEnabled: plan.Start.PTR,
 		ipv4Only: plan.Start.Network == "ip4", ipv6Only: plan.Start.Network == "ip6",
+		ifaceName: plan.Start.Interface, sourceAddr: plan.Start.Source,
+	}
+	bind, err := probeBind(cfg)
+	if err != nil {
+		return nil, &remote.Error{Code: remote.CodeInput, Message: err.Error()}
 	}
 	targets := make([]*stats.TargetStats, len(plan.Targets))
 	for i, t := range plan.Targets {
 		targets[i] = stats.NewTargetStats(t.Host)
 		r.Observe(t.ID, targets[i])
 	}
-	bind := pinger.BindConfig{}
 	opts := buildPingerOptions(cfg, bind, resolveNetwork(cfg), newCustomResolver("", bind))
 	p := makePingerFactory(targets, opts, cfg, bind)(plan.Start.Size)
 	interval := time.Duration(plan.Start.IntervalMS) * time.Millisecond
@@ -90,7 +94,7 @@ func measurePlan(plan *remote.Plan, r *remote.Reporter) (func(), error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var reporters sync.WaitGroup
-	reporters.Go(func() { reportMeta(ctx, plan.Targets, targets, r.Meta) })
+	reporters.Go(func() { reportMeta(ctx, plan.Targets, targets, bind, r.Meta) })
 	if routeEngine != nil {
 		reporters.Go(func() { reportRoutes(ctx, plan.Targets, targets, r.Route) })
 	}
@@ -105,6 +109,18 @@ func measurePlan(plan *remote.Plan, r *remote.Reporter) (func(), error) {
 		p.Close()
 		reporters.Wait()
 	}, nil
+}
+
+// probeBind is what a probe measures through, checked on its own host.
+func probeBind(cfg config) (pinger.BindConfig, error) {
+	if err := validateBinding(cfg); err != nil {
+		return pinger.BindConfig{}, err
+	}
+	bindIP, _, _, err := determineSourceIPs(cfg, nil)
+	if err != nil {
+		return pinger.BindConfig{}, err
+	}
+	return checkerBindConfig(cfg, bindIP), nil
 }
 
 // reportRoutes sends each target's route snapshot once per second when it has
@@ -138,7 +154,7 @@ func reportRoutes(ctx context.Context, ids []remote.Target, targets []*stats.Tar
 
 // reportMeta sends each target's metadata whenever it has changed, with the
 // source address and MTU this host uses towards it.
-func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, send func(remote.TargetMeta, time.Time)) {
+func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.TargetStats, bind pinger.BindConfig, send func(remote.TargetMeta, time.Time)) {
 	ticker := time.NewTicker(metaPollInterval)
 	defer ticker.Stop()
 	sent := make([]remote.TargetMeta, len(targets))
@@ -151,8 +167,8 @@ func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.Targe
 			m := sent[i]
 			at := time.Now()
 			if m.IP != v.IP {
-				m = remote.TargetMeta{ID: ids[i].ID, IP: v.IP, SourceIP: getPreferredOutboundIPFn(v.IP, "udp")}
-				if mtu, err := getInterfaceMTU("", m.SourceIP, "", nil, ""); err == nil {
+				m = remote.TargetMeta{ID: ids[i].ID, IP: v.IP, SourceIP: getPreferredOutboundIPBoundFn(v.IP, "udp", bind)}
+				if mtu, err := getInterfaceMTU(bind.Interface, m.SourceIP, "", nil, ""); err == nil {
 					m.MTU = mtu
 				}
 				if n := len(v.IPHistory); n > 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -78,8 +79,8 @@ func (r *probeRun) wantExit(t *testing.T, want int) {
 func (r *probeRun) startMeasuring(t *testing.T) {
 	t.Helper()
 	h := next[*Hello](t, r.reports)
-	if len(h.Features) < 2 || h.Features[0] != "ping" || h.Features[1] != "route" {
-		t.Fatalf("hello features = %q, want ping and route", h.Features)
+	if want := []string{"ping", "route", "bind"}; !slices.Equal(h.Features, want) {
+		t.Fatalf("hello features = %q, want %q", h.Features, want)
 	}
 	r.command(t, &Targets{Targets: []Target{{ID: 4, Host: "a"}}})
 	start := validStart()
@@ -135,6 +136,13 @@ func TestProbeExplainsWhyItEnds(t *testing.T) {
 			r.command(t, &Targets{Targets: []Target{{ID: 1, Host: "a"}}})
 			r.command(t, validStart())
 		}, CodeRawSocket, ExitRawSocket},
+		{"settings this host cannot follow", &Probe{Measure: func(*Plan, *Reporter) (func(), error) {
+			return nil, &Error{Code: CodeInput, Message: "no such interface"}
+		}}, func(t *testing.T, r *probeRun, _ context.CancelFunc) {
+			next[*Hello](t, r.reports)
+			r.command(t, &Targets{Targets: []Target{{ID: 1, Host: "a"}}})
+			r.command(t, validStart())
+		}, CodeInput, ExitInput},
 		{"no heartbeat", &Probe{heartbeatTimeout: 50 * time.Millisecond}, func(t *testing.T, r *probeRun, _ context.CancelFunc) {
 			next[*Hello](t, r.reports)
 		}, CodeHeartbeat, ExitHeartbeat},

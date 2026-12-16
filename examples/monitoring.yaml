@@ -28,3 +28,4 @@ http-follow-redirects: false
 #   - tokyo-vps
 #   - name: osaka
 #     ssh: osaka-vps
+#     interface: ens19 # on that site; or source: <IP address>

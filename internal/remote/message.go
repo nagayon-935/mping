@@ -28,18 +28,20 @@ const (
 	MaxPerLine = 500     // targets or events in one message
 	MaxTargets = 4096
 
-	maxHostLen   = 253
-	maxTextLen   = 256
-	maxRTT       = time.Hour
-	maxMTU       = 1 << 17 // Linux's loopback has 65536
-	maxRouteHops = 64
-	maxCount     = 1<<31 - 1
+	maxHostLen      = 253
+	maxInterfaceLen = 64
+	maxTextLen      = 256
+	maxRTT          = time.Hour
+	maxMTU          = 1 << 17 // Linux's loopback has 65536
+	maxRouteHops    = 64
+	maxCount        = 1<<31 - 1
 )
 
 // Feature names announced in Hello.Features.
 const (
 	FeaturePing  = "ping"
 	FeatureRoute = "route"
+	FeatureBind  = "bind" // Start.Interface and Start.Source
 )
 
 // Route monitoring modes for Start.Route.
@@ -92,6 +94,10 @@ type (
 		ASN        bool   `json:"asn,omitempty"`
 		PTR        bool   `json:"ptr,omitempty"`
 		Epoch      uint64 `json:"epoch"` // the statistics window results begin in
+
+		// What the probe's host measures through, "" to follow its routes.
+		Interface string `json:"interface,omitempty"`
+		Source    string `json:"source,omitempty"`
 	}
 
 	// Heartbeat tells the probe that mping is still there.

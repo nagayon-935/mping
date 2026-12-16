@@ -213,12 +213,8 @@ func (c *Conn) receive(ctx context.Context, messages <-chan Message, greeted cha
 			}
 			switch m := m.(type) {
 			case *Hello:
-				if c.Settings.Route != RouteOff && !slices.Contains(m.Features, FeatureRoute) {
-					ver := ""
-					if m.Version != "" {
-						ver = " " + m.Version
-					}
-					return fmt.Errorf("the remote mping%s is too old for -M/-T: update it", ver)
+				if err := c.checkFeatures(m); err != nil {
+					return err
 				}
 				close(greeted)
 				limit.Reset(c.limits.ready)
@@ -231,6 +227,28 @@ func (c *Conn) receive(ctx context.Context, messages <-chan Message, greeted cha
 			}
 		}
 	}
+}
+
+// checkFeatures refuses a probe that does not know a setting it would need:
+// it could only reject it, or worse, measure something else.
+func (c *Conn) checkFeatures(hello *Hello) error {
+	s := &c.Settings
+	for _, need := range []struct {
+		used          bool
+		feature, what string
+	}{
+		{s.Route != RouteOff, FeatureRoute, "-M/-T"},
+		{s.Interface != "" || s.Source != "", FeatureBind, "interface/source in probes:"},
+	} {
+		if need.used && !slices.Contains(hello.Features, need.feature) {
+			version := ""
+			if hello.Version != "" {
+				version = " " + hello.Version
+			}
+			return fmt.Errorf("the remote mping%s is too old for %s: update it", version, need.what)
+		}
+	}
+	return nil
 }
 
 func answered(greeted <-chan struct{}) bool {

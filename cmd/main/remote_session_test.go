@@ -275,11 +275,15 @@ probes:
   - tokyo-vps
   - name: osaka
     ssh: osaka-vps
+    interface: ens19
+    source: "::ffff:192.0.2.5"
   - local
 `)
 	type wantProbe struct {
-		Name string `json:"name"`
-		SSH  string `json:"ssh"`
+		Name      string `json:"name"`
+		SSH       string `json:"ssh"`
+		Interface string `json:"interface"`
+		Source    string `json:"source"`
 	}
 	checkProbes := func(t *testing.T, args []string) []wantProbe {
 		t.Helper()
@@ -322,17 +326,17 @@ probes:
 		got := checkProbes(t, []string{"-f", file})
 		want := []wantProbe{
 			{Name: "tokyo-vps", SSH: "tokyo-vps"},
-			{Name: "osaka", SSH: "osaka-vps"},
+			{Name: "osaka", SSH: "osaka-vps", Interface: "ens19", Source: "192.0.2.5"},
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("probes = %+v, want %+v", got, want)
 		}
 	})
 
-	t.Run("--from overrides YAML and looks up ssh destination by name", func(t *testing.T) {
+	t.Run("--from overrides YAML and looks up settings by name", func(t *testing.T) {
 		got := checkProbes(t, []string{"-f", file, "--from", "osaka,fukuoka"})
 		want := []wantProbe{
-			{Name: "osaka", SSH: "osaka-vps"},
+			{Name: "osaka", SSH: "osaka-vps", Interface: "ens19", Source: "192.0.2.5"},
 			{Name: "fukuoka", SSH: "fukuoka"},
 		}
 		if !slices.Equal(got, want) {
@@ -362,6 +366,10 @@ probes:
 		{"unused invalid YAML probe still checked with --from local", "hosts: [127.0.0.1]\nprobes:\n  - name: local\n    ssh: other\n", []string{"--from", "local"}, []string{"probes:", "reserved"}},
 		{"invalid --from name", "hosts: [127.0.0.1]\n", []string{"--from", "-oProxyCommand=id"}, []string{"--from:", "invalid ssh host"}},
 		{"duplicate --from name", "hosts: [127.0.0.1]\n", []string{"--from", "tokyo,tokyo"}, []string{"--from:", "twice"}},
+		{"invalid probe interface", "hosts: [127.0.0.1]\nprobes:\n  - name: tokyo\n    interface: en 0\n", nil, []string{"probes: tokyo:", "invalid interface"}},
+		{"invalid probe source", "hosts: [127.0.0.1]\nprobes:\n  - name: tokyo\n    source: ens19\n", nil, []string{"probes: tokyo:", "expected an IP address"}},
+		{"probe source of the other family", "hosts: [127.0.0.1]\nprobes:\n  - name: tokyo\n    source: 192.0.2.5\n", []string{"-6"}, []string{"probes: tokyo:", "IP family"}},
+		{"local with an interface", "hosts: [127.0.0.1]\nprobes:\n  - name: local\n    ssh: local\n    interface: en0\n", nil, []string{"probes:", "remote hosts"}},
 		{"unsupported option with YAML probes", "hosts: [127.0.0.1]\nprobes: [tokyo]\ndiscovery-mtu: true\n", nil, []string{"-m/--discovery-mtu"}},
 	}
 	for _, tt := range badFiles {
@@ -379,6 +387,34 @@ probes:
 				}
 			}
 		})
+	}
+}
+
+// Two names for one host compare its interfaces; one it does not have ends
+// only that probe.
+func TestAProbeWithAnUnknownInterfaceFailsAlone(t *testing.T) {
+	// Arrange
+	fakeSSH(t, `exec "$MPING" __probe`)
+	t.Setenv(fakePingerEnv, "ok")
+	path := writeHostsYAML(t, "hosts:\n  - 127.0.0.1\nprobes:\n  - tokyo\n  - name: tokyo-b\n    ssh: tokyo\n    interface: mping-none0\n")
+	stubRunSeams(t, func(opts ui.RunOptions) error {
+		waitUntil(t, "one probe to connect and the other to fail", func() bool {
+			states := probeStates(opts.TargetSource())
+			return states["tokyo"] == ui.ProbeConnected && states["tokyo-b"] == stats.StateDisconnected
+		})
+		return nil
+	})
+
+	// Act
+	var out, errOut bytes.Buffer
+	code := run([]string{"-f", path}, &out, &errOut)
+
+	// Assert
+	if code != 3 || !strings.Contains(out.String(), "tokyo: ok\n") {
+		t.Errorf("run = %d, want 3 with tokyo ok:\n%s%s", code, out.String(), errOut.String())
+	}
+	if want := "tokyo-b: never started measuring (ssh exit code 11): the remote probe failed: interface mping-none0: "; !strings.Contains(out.String(), want) {
+		t.Errorf("summary lacks %q:\n%s", want, out.String())
 	}
 }
 

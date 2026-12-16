@@ -92,10 +92,13 @@ probes:
   - tokyo-vps        # the name shown is also the ssh destination
   - name: osaka      # the name shown
     ssh: osaka-vps   # a host name or an alias from ~/.ssh/config
+    interface: ens19 # optional: the interface to use on that site
 ```
 
-- `--from` replaces `probes:`: only the sites it names are used. A name defined in `probes:` connects to its `ssh` destination.
+- `--from` replaces `probes:`: only the sites it names are used. A name defined in `probes:` uses the settings given there.
 - `--from local` measures from this host only.
+- `interface` and `source` (a source IP address) apply to ping and `-M` / `-T` on that site. Without them the site's routes decide. List one `ssh` destination under several names to compare its links.
+- If a site does not have the interface, only that site fails.
 - `probes:` is read once at startup. Restart mping after changing it.
 
 See [Measuring from several sites](usage.md#measuring-from-several-sites) for what each site needs and the current limits.

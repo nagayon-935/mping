@@ -19,10 +19,13 @@ import (
 )
 
 // probeSpec is one resolved remote probe: name is shown in the UI and
-// reports; ssh is passed to ssh.
+// reports; ssh is passed to ssh. iface and source are what the probe's host
+// measures through, "" to follow its routes.
 type probeSpec struct {
-	name string
-	ssh  string
+	name   string
+	ssh    string
+	iface  string
+	source string
 }
 
 // localProbeName is the group of what this host measures, which remote probes
@@ -60,6 +63,9 @@ func parseDocProbes(raw []hostsfile.Probe) ([]probeSpec, error) {
 			if p.SSH != "" && p.SSH != localProbeName {
 				return nil, fmt.Errorf("probes: %q is reserved for this host", localProbeName)
 			}
+			if p.Interface != "" || p.Source != "" {
+				return nil, fmt.Errorf("probes: %q cannot have an interface or source: they are for remote hosts", localProbeName)
+			}
 			continue
 		}
 		if !sshHost.MatchString(p.Name) {
@@ -76,13 +82,26 @@ func parseDocProbes(raw []hostsfile.Probe) ([]probeSpec, error) {
 			return nil, fmt.Errorf("probes: %s is given twice", p.Name)
 		}
 		seen[p.Name] = true
-		out = append(out, probeSpec{name: p.Name, ssh: ssh})
+		spec := probeSpec{name: p.Name, ssh: ssh, iface: p.Interface}
+		if p.Interface != "" {
+			if err := remote.CheckInterface(p.Interface); err != nil {
+				return nil, fmt.Errorf("probes: %s: %w", p.Name, err)
+			}
+		}
+		if p.Source != "" {
+			source, _, err := normalizeSourceAddr(p.Source)
+			if err != nil {
+				return nil, fmt.Errorf("probes: %s: %w", p.Name, err)
+			}
+			spec.source = source
+		}
+		out = append(out, spec)
 	}
 	return out, nil
 }
 
 // resolveProbes chooses the probes to run: --from wins when set (looking up
-// matching names in probes: for their ssh destination), otherwise probes:
+// matching names in probes: for their settings), otherwise probes:
 // applies. Every entry in probes: is validated regardless.
 func resolveProbes(from []string, fromSet bool, docProbes []hostsfile.Probe) ([]probeSpec, error) {
 	defined, err := parseDocProbes(docProbes)
@@ -92,17 +111,17 @@ func resolveProbes(from []string, fromSet bool, docProbes []hostsfile.Probe) ([]
 	if !fromSet {
 		return defined, nil
 	}
-	byName := make(map[string]string, len(defined))
+	byName := make(map[string]probeSpec, len(defined))
 	for _, p := range defined {
-		byName[p.name] = p.ssh
+		byName[p.name] = p
 	}
 	out := make([]probeSpec, 0, len(from))
 	for _, name := range from {
-		ssh, ok := byName[name]
+		spec, ok := byName[name]
 		if !ok {
-			ssh = name
+			spec = probeSpec{name: name, ssh: name}
 		}
-		out = append(out, probeSpec{name: name, ssh: ssh})
+		out = append(out, spec)
 	}
 	return out, nil
 }
@@ -133,6 +152,12 @@ func validateRemoteConfig(cfg config) error {
 	}
 	if len(unsupported) > 0 {
 		return fmt.Errorf("remote probes (--from / probes:) do not support %s yet (check the flags and the hosts file)", strings.Join(unsupported, ", "))
+	}
+	for _, p := range cfg.probes {
+		// The interface is the remote host's: only it can look it up.
+		if err := validateBinding(config{sourceAddr: p.source, ipv4Only: cfg.ipv4Only, ipv6Only: cfg.ipv6Only}); err != nil {
+			return fmt.Errorf("probes: %s: %w", p.name, err)
+		}
 	}
 	return nil
 }
@@ -200,6 +225,8 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 			p.rows = append(p.rows, t)
 			byID[targets[i].ID] = t
 		}
+		settings := settings
+		settings.Interface, settings.Source = ps.iface, ps.source
 		p.conn = &remote.Conn{
 			Start:   func() (*remote.Process, error) { return startSSH(ps.ssh) },
 			Targets: targets, Settings: settings, Ingest: remote.NewIngest(byID, 0),

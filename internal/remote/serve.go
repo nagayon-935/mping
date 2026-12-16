@@ -47,7 +47,8 @@ const (
 type Probe struct {
 	Version string
 	// Measure starts measuring the plan, reporting through r, and returns
-	// the function that stops and joins the measurement.
+	// the function that stops and joins the measurement. An *Error it returns
+	// is reported as it is, any other error as CodeRawSocket.
 	Measure func(plan *Plan, r *Reporter) (stop func(), err error)
 
 	heartbeatTimeout, stopGrace time.Duration // 0: the defaults; set by tests
@@ -84,7 +85,7 @@ func (p *Probe) Serve(ctx context.Context, in io.Reader, out io.Writer) int {
 	started := time.Now()
 	s := newSender(out)
 	go s.run()
-	s.send(&Hello{Protocol: ProtocolVersion, Version: Text(p.Version), Features: []string{FeaturePing, FeatureRoute}})
+	s.send(&Hello{Protocol: ProtocolVersion, Version: Text(p.Version), Features: []string{FeaturePing, FeatureRoute, FeatureBind}})
 
 	stop := func() {}
 	failure := p.serve(ctx, in, s, started, &stop)
@@ -173,6 +174,10 @@ func (p *Probe) serve(ctx context.Context, in io.Reader, s *sender, started time
 			}
 			stopMeasuring, err := p.Measure(plan, &Reporter{sender: s, started: started, epoch: plan.Start.Epoch})
 			if err != nil {
+				var failure *Error
+				if errors.As(err, &failure) {
+					return fail(failure.Code, errors.New(failure.Message))
+				}
 				return fail(CodeRawSocket, err)
 			}
 			*stop = stopMeasuring

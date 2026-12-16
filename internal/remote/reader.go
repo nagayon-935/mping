@@ -112,11 +112,30 @@ func (m *Start) check() error {
 	if m.Route != RouteOff && m.Route != RoutePath && m.Route != RouteMTR {
 		return fmt.Errorf("invalid route %q", Text(m.Route))
 	}
+	if m.Interface != "" {
+		if err := CheckInterface(m.Interface); err != nil {
+			return err
+		}
+	}
+	if m.Source != "" {
+		if err := checkIP("source", m.Source); err != nil {
+			return err
+		}
+	}
 	return errors.Join(
 		inRange("interval_ms", m.IntervalMS, 100, 60000),
 		inRange("timeout_ms", m.TimeoutMS, 10, 30000),
 		inRange("size", m.Size, 1, 9872),
 	)
+}
+
+// CheckInterface rejects what cannot name a network interface. Whether it
+// exists is for the probe's host to say.
+func CheckInterface(name string) error {
+	if name == "" || len(name) > maxInterfaceLen || strings.ContainsFunc(name, notInHost) {
+		return fmt.Errorf("invalid interface name %q", Text(name))
+	}
+	return nil
 }
 
 func (m *Hello) check() error {

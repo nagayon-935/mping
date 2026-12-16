@@ -353,6 +353,8 @@ probes:
   - name: osaka
     ssh: osaka-vps
   - name: nagoya
+    interface: ens19
+    source: 192.0.2.5
   - local
 `
 		doc, err := Parse(writeHostsYAML(t, yaml))
@@ -362,7 +364,7 @@ probes:
 		want := []Probe{
 			{Name: "tokyo-vps", SSH: "tokyo-vps"},
 			{Name: "osaka", SSH: "osaka-vps"},
-			{Name: "nagoya", SSH: "nagoya"},
+			{Name: "nagoya", SSH: "nagoya", Interface: "ens19", Source: "192.0.2.5"},
 			{Name: "local", SSH: "local"},
 		}
 		if !reflect.DeepEqual(doc.Probes, want) {
@@ -386,6 +388,8 @@ probes:
 		{"null ssh value", "hosts: [a]\nprobes:\n  - name: osaka\n    ssh: null\n", "line 4"},
 		{"non-scalar name", "hosts: [a]\nprobes:\n  - name: [a]\n", "line 3"},
 		{"non-scalar ssh", "hosts: [a]\nprobes:\n  - name: osaka\n    ssh: {a: b}\n", "line 4"},
+		{"empty interface value", "hosts: [a]\nprobes:\n  - name: osaka\n    interface: \"\"\n", "line 4"},
+		{"duplicate source key", "hosts: [a]\nprobes:\n  - name: a\n    source: 192.0.2.1\n    source: 192.0.2.2\n", "line 5"},
 		{"sequence entry", "hosts: [a]\nprobes:\n  - [tokyo, osaka]\n", "line 3"},
 	}
 	for _, tt := range invalid {

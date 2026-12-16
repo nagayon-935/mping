@@ -28,7 +28,8 @@ func encode(t *testing.T, m Message) []byte {
 func TestMessagesSurviveTheWire(t *testing.T) {
 	commands := []Message{
 		&Targets{Targets: []Target{{ID: 1, Host: "example.com"}, {ID: 2, Host: "fe80::1%en0"}}},
-		&Start{IntervalMS: 100, TimeoutMS: 30000, Size: 9872, Network: "ip6", Route: RouteMTR, ASN: true, PTR: true, Epoch: 7},
+		&Start{IntervalMS: 100, TimeoutMS: 30000, Size: 9872, Network: "ip6", Route: RouteMTR, ASN: true, PTR: true, Epoch: 7,
+			Interface: "ens19", Source: "fe80::1%ens19"},
 		&Heartbeat{},
 	}
 	reports := []Message{
@@ -97,6 +98,9 @@ func TestReaderRejectsInvalidInput(t *testing.T) {
 		"timeout too long":       `{"type":"start","interval_ms":1000,"timeout_ms":30001,"size":56,"network":"ip"}`,
 		"size zero":              `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":0,"network":"ip"}`,
 		"size too large":         `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":9873,"network":"ip"}`,
+		"interface with a space": `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"ip","interface":"en 0"}`,
+		"interface too long":     `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"ip","interface":"` + strings.Repeat("e", 65) + `"}`,
+		"source not an address":  `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"ip","source":"ens19"}`,
 		"unknown network":        `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"tcp"}`,
 		"unknown route":          `{"type":"start","interval_ms":1000,"timeout_ms":1000,"size":56,"network":"ip","route":"bgp"}`,
 		"no targets":             `{"type":"targets","targets":[]}`,
