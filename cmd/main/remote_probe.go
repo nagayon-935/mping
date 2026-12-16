@@ -158,6 +158,7 @@ func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.Targe
 	ticker := time.NewTicker(metaPollInterval)
 	defer ticker.Stop()
 	sent := make([]remote.TargetMeta, len(targets))
+	refreshAt := make([]time.Time, len(targets))
 	for {
 		for i, t := range targets {
 			v := t.GetViewWindow(0)
@@ -166,12 +167,18 @@ func reportMeta(ctx context.Context, ids []remote.Target, targets []*stats.Targe
 			}
 			m := sent[i]
 			at := time.Now()
-			if m.IP != v.IP {
-				m = remote.TargetMeta{ID: ids[i].ID, IP: v.IP, SourceIP: getPreferredOutboundIPBoundFn(v.IP, "udp", bind)}
-				if mtu, err := getInterfaceMTU(bind.Interface, m.SourceIP, "", nil, ""); err == nil {
-					m.MTU = mtu
+			ipChanged := m.IP != v.IP
+			if ipChanged || !at.Before(refreshAt[i]) {
+				source := getPreferredOutboundIPBoundFn(v.IP, "udp", bind)
+				mtu, err := getInterfaceMTU(bind.Interface, source, "", nil, "")
+				m.ID, m.IP, m.SourceIP, m.MTU = ids[i].ID, v.IP, source, mtu
+				ttl := sourceHintTTL
+				if source == "" || err != nil {
+					ttl = sourceMissTTL
 				}
-				if n := len(v.IPHistory); n > 0 {
+				at = time.Now()
+				refreshAt[i] = at.Add(ttl)
+				if n := len(v.IPHistory); ipChanged && n > 0 {
 					at = v.IPHistory[n-1].At
 				}
 			}

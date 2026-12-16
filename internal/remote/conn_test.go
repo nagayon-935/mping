@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -165,6 +166,45 @@ func TestConnSendsHeartbeats(t *testing.T) {
 	if err := wait(t, done); err != nil {
 		t.Fatalf("Run = %v", err)
 	}
+}
+
+func TestConnDetectsSilenceAfterReady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &fakeProcess{remote: func(in io.Reader, out io.Writer, killed <-chan struct{}) int {
+			say(out, &Hello{Protocol: ProtocolVersion}, &Ready{})
+			go func() { _, _ = io.Copy(io.Discard, in) }() // SSH keeps accepting heartbeats.
+			time.Sleep(65 * time.Second)
+			say(out, &Ping{Events: []Event{{ID: 1, Kind: KindUnsent, Reason: "DNS Error"}}})
+			<-killed
+			return -1
+		}}
+		target := stats.NewTargetStats("a")
+		c := testConn(p.start, target)
+		c.Settings.IntervalMS = 60000
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := runConn(t, ctx, c)
+
+		time.Sleep(100 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("the DNS report did not extend the deadline: %v", err)
+		default:
+		}
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			var f *Failure
+			if !errors.As(err, &f) || !strings.Contains(f.Message, "no reports") || !p.killed.Load() {
+				t.Fatalf("Run = %v, killed = %v, want a report timeout and a stopped process", err, p.killed.Load())
+			}
+		default:
+			t.Fatal("the silent probe did not disconnect")
+		}
+	})
 }
 
 func TestConnExplainsFailures(t *testing.T) {

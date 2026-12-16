@@ -125,3 +125,12 @@ test("latestProbeAt compares parsed timestamps rather than RFC3339Nano text", ()
   assert.equal(latestProbeAt([]), undefined);
   assert.equal(measurementState({ snapshot: {} }), undefined);
 });
+
+test("common cause excludes disconnected targets even when they have old health", () => {
+  const disconnected = t => ({ ...t, measurement_state: "disconnected" });
+  const rtt = host("warn", "RTT 220.0ms > 200.0ms");
+  const ok = host("ok", "Within thresholds");
+  assert.equal(detectCommonCause([ok, disconnected(rtt), disconnected(rtt), disconnected(rtt)]), null);
+  assert.deepEqual(detectCommonCause([rtt, rtt, rtt, disconnected(ok), disconnected(ok)]),
+    { metric: "RTT", unit: "ms", count: 3, answering: 3, total: 3, min: 220, max: 220 });
+});

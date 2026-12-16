@@ -206,6 +206,11 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			routeDest, dest = current, current
 		}
 	}
+	checkFlap := func(prevIPs []string) {
+		if changed, desc := mtr.CheckFlap(prevIPs, time.Now()); changed && cfg.OnFlap != nil {
+			cfg.OnFlap(ts.DisplayName(), desc)
+		}
+	}
 	rediscover := func() {
 		adoptResolved()
 		current := ts.EffectiveAddress()
@@ -256,11 +261,8 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		sendFailed = false
 		haveRoute = true
 		mtr.SetError("")
-		if first {
-			return
-		}
-		if changed, desc := mtr.CheckFlap(prevIPs, time.Now()); changed && cfg.OnFlap != nil {
-			cfg.OnFlap(ts.DisplayName(), desc)
+		if !first {
+			checkFlap(prevIPs)
 		}
 	}
 	rediscover()
@@ -307,12 +309,18 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 					}
 					ttl := destTTL(replies)
 					if n := length.observe(ttl, hopCount); n > 0 {
+						prevIPs := mtr.RouteSnapshot()
 						hopCount = n
 						mtr.TruncateLen(n)
-						// Discovery missed this hop: name it, or the next
-						// rediscovery reports the correction as a flap.
 						ip := replies[ttl-1].SrcIP
 						mtr.SetIP(n, ip, ann.cached(ip))
+						// Discovery may have missed the destination.
+						// Losing a known router confirms a route change.
+						if haveRoute && n <= len(prevIPs) && slices.ContainsFunc(prevIPs[n-1:], func(oldIP string) bool {
+							return oldIP != "" && oldIP != ip
+						}) {
+							checkFlap(prevIPs)
+						}
 					}
 				}
 			}

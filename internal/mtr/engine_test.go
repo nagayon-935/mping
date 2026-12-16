@@ -803,3 +803,50 @@ func TestEngine_StopsProbingTheOldDestinationWhenTheNewOneCannotOpen(t *testing.
 		t.Fatalf("kept probing after the destination moved: %v", got)
 	}
 }
+
+func TestEngine_ProbingReportsConfirmedShorterRoute(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		routerTTL int
+		desc      string
+	}{
+		{"fully discovered", 2, "path length: 3 → 2 hops"},
+		{"timeout before a known router", 3, "path length: 4 → 2 hops"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const dest = "192.0.2.1"
+				first := pinger.HopReply{SrcIP: "192.0.2.2", Responded: true}
+				second := pinger.HopReply{SrcIP: "192.0.2.3", Responded: true}
+				echo := pinger.HopReply{SrcIP: dest, Responded: true, ReachedDest: true}
+				target := newTestTarget(dest)
+				prober := newFakeProber(map[int]pinger.HopReply{1: first, tt.routerTTL: second, tt.routerTTL + 1: echo})
+				var calls atomic.Int32
+				eng := NewEngine(prober, []*stats.TargetStats{target}, Config{
+					ProbeInterval: time.Second, RediscoverEvery: 10500 * time.Millisecond, MaxHops: 5,
+					OnFlap: func(string, string) { calls.Add(1) },
+				})
+				eng.Start()
+				defer eng.Stop()
+				synctest.Wait()
+
+				prober.setReplies(map[int]pinger.HopReply{1: first, 2: echo, 3: echo, 4: echo})
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
+				if count, _, _ := target.MTR().FlapInfo(); count != 0 || calls.Load() != 0 {
+					t.Fatalf("before confirmation: recorded %d flaps, called OnFlap %d times", count, calls.Load())
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if count, _, desc := target.MTR().FlapInfo(); count != 1 || calls.Load() != 1 || desc != tt.desc {
+					t.Fatalf("after confirmation: recorded %d flaps (%q), called OnFlap %d times", count, desc, calls.Load())
+				}
+				time.Sleep(9 * time.Second)
+				synctest.Wait()
+				if count, _, _ := target.MTR().FlapInfo(); count != 1 || calls.Load() != 1 {
+					t.Fatalf("after rediscovery: recorded %d flaps, called OnFlap %d times", count, calls.Load())
+				}
+			})
+		})
+	}
+}

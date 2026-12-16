@@ -3,6 +3,7 @@
 // cause is more likely on this side (local link, Wi-Fi, upstream) than at
 // each host, so the monitor states that once instead of in every row.
 import { parseBreaches, withUnit } from "./health_text.js";
+import { isDisconnected } from "./model.js";
 
 const COMMON_CAUSE_MIN_TARGETS = 3;
 const COMMON_CAUSE_RATIO = 0.75;
@@ -22,7 +23,8 @@ function answering(t) {
  */
 export function detectCommonCause(targets, { minTargets = COMMON_CAUSE_MIN_TARGETS, ratio = COMMON_CAUSE_RATIO } = {}) {
   if (!Array.isArray(targets)) return null;
-  const replying = targets.filter(answering);
+  const connected = targets.filter(t => !isDisconnected(t));
+  const replying = connected.filter(answering);
   if (replying.length < minTargets) return null;
   const byMetric = new Map();
   for (const t of replying) {
@@ -47,7 +49,7 @@ export function detectCommonCause(targets, { minTargets = COMMON_CAUSE_MIN_TARGE
     unit: best.unit,
     count: best.values.length,
     answering: replying.length,
-    total: targets.length,
+    total: connected.length,
     min: Math.min(...best.values),
     max: Math.max(...best.values),
   };

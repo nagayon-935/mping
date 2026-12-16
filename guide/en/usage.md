@@ -121,7 +121,7 @@ mping connects to each `--from` host with `ssh`, runs mping there and shows the 
 - **On this host**, run mping as a regular user. `--from` does not work with `sudo` or as root.
 - **Names are resolved at each site**, so one name can have a different address at each.
 - **Routes (`-M` and `-T`) are measured from each site**, showing the hops seen from there.
-- **When a connection is lost**, only that site becomes `disconnected`; the rest keeps measuring. The disconnection is not counted as packet loss. mping does not reconnect.
+- **When a connection is lost**, only that site becomes `disconnected`. Other sites keep measuring. A probe that sends no reports for the measurement interval plus 30 seconds is also disconnected, even if SSH is still connected. The disconnection is not counted as packet loss. mping does not reconnect.
 - **Not available yet**: `-m`, `-p`, `-H`, `-c`, `-d`, `-I`, `-S`, `--resolve-all`, adding or deleting hosts, stop, restart, reset, and reloading the hosts file.
 
 The exit summary lists how each site fared. The exit code is `3` if any site never started measuring or was disconnected at the end.

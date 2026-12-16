@@ -198,11 +198,18 @@ func (c *Conn) receive(ctx context.Context, messages <-chan Message, greeted cha
 	limit := time.NewTimer(c.limits.hello)
 	defer limit.Stop()
 	late := fmt.Errorf("no answer from the remote probe within %s", c.limits.hello)
+	// An unresolved target can spend a full interval waiting to retry, then
+	// up to five seconds resolving before reporting. Leave room for that
+	// and report delivery even at the longest supported interval.
+	reportLimit := time.Duration(c.Settings.IntervalMS)*time.Millisecond + 30*time.Second
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-limit.C:
+			if ctx.Err() != nil {
+				return nil
+			}
 			return late
 		case m, ok := <-messages:
 			if !ok {
@@ -220,10 +227,13 @@ func (c *Conn) receive(ctx context.Context, messages <-chan Message, greeted cha
 				limit.Reset(c.limits.ready)
 				late = fmt.Errorf("the remote probe did not start measuring within %s", c.limits.ready)
 			case *Ready:
-				limit.Stop()
+				limit.Reset(reportLimit)
+				late = fmt.Errorf("no reports from the remote probe for %s", reportLimit)
 				if c.OnReady != nil {
 					c.OnReady()
 				}
+			case *Ping, *TargetMeta, *Route:
+				limit.Reset(reportLimit)
 			}
 		}
 	}

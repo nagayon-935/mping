@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nagayon-935/mping/internal/mtr"
@@ -233,6 +235,97 @@ func TestProbeMeasuresThroughItsInterfaceOrSource(t *testing.T) {
 	if _, err := probeBind(config{ifaceName: "ens99"}); err == nil || !strings.Contains(err.Error(), "interface ens99") {
 		t.Errorf("unknown interface: %v, want it named", err)
 	}
+}
+
+func TestProbeRefreshesSourceAndMTUForSameTargetIP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		origIface, origRoute := interfaceByName, getPreferredOutboundIPBoundFn
+		t.Cleanup(func() { interfaceByName, getPreferredOutboundIPBoundFn = origIface, origRoute })
+		var mu sync.Mutex
+		var source string
+		var mtu, lookupCount int
+		var sent []remote.TargetMeta
+		setRoute := func(addr string, size int) {
+			mu.Lock()
+			source, mtu = addr, size
+			mu.Unlock()
+		}
+		observe := func() ([]remote.TargetMeta, int) {
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(sent), lookupCount
+		}
+		interfaceByName = func(name string) (*net.Interface, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if mtu == 0 {
+				return nil, errors.New("interface unavailable")
+			}
+			return &net.Interface{Name: name, MTU: mtu}, nil
+		}
+		getPreferredOutboundIPBoundFn = func(string, string, pinger.BindConfig) string {
+			mu.Lock()
+			defer mu.Unlock()
+			lookupCount++
+			return source
+		}
+		target := stats.NewTargetStats("a")
+		target.SetIP("198.51.100.1")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		defer func() {
+			cancel()
+			<-done
+		}()
+		go func() {
+			defer close(done)
+			reportMeta(ctx, []remote.Target{{ID: 1}}, []*stats.TargetStats{target}, pinger.BindConfig{Interface: "ens19"},
+				func(m remote.TargetMeta, _ time.Time) {
+					mu.Lock()
+					sent = append(sent, m)
+					mu.Unlock()
+				})
+		}()
+		reports, lookups := observe()
+		if len(reports) != 1 || reports[0].SourceIP != "" || reports[0].MTU != 0 || lookups != 1 {
+			t.Fatalf("initial reports = %+v, lookups = %d", reports, lookups)
+		}
+		setRoute("192.0.2.1", 1500)
+		time.Sleep(sourceMissTTL + metaPollInterval)
+		reports, lookups = observe()
+		if len(reports) != 2 || reports[1].SourceIP != "192.0.2.1" || reports[1].MTU != 1500 || lookups != 2 {
+			t.Fatalf("reports after recovery = %+v, lookups = %d", reports, lookups)
+		}
+		setRoute("192.0.2.2", 1400)
+		time.Sleep(sourceHintTTL - 2*metaPollInterval)
+		reports, lookups = observe()
+		if len(reports) != 2 || lookups != 2 {
+			t.Fatalf("reported or looked up too soon: reports = %+v, lookups = %d", reports, lookups)
+		}
+		time.Sleep(2 * metaPollInterval)
+		reports, lookups = observe()
+		if len(reports) != 3 || reports[2].IP != reports[1].IP || reports[2].SourceIP != "192.0.2.2" || reports[2].MTU != 1400 || lookups != 3 {
+			t.Fatalf("reports after route change = %+v, lookups = %d", reports, lookups)
+		}
+		time.Sleep(sourceHintTTL + metaPollInterval)
+		reports, lookups = observe()
+		if len(reports) != 3 || lookups != 4 {
+			t.Fatalf("unchanged refresh: reports = %+v, lookups = %d", reports, lookups)
+		}
+		setRoute("192.0.2.2", 0)
+		time.Sleep(sourceHintTTL + metaPollInterval)
+		reports, lookups = observe()
+		if len(reports) != 4 || reports[3].MTU != 0 || lookups != 5 {
+			t.Fatalf("reports after MTU lookup failure = %+v, lookups = %d", reports, lookups)
+		}
+		setRoute("192.0.2.2", 1300)
+		time.Sleep(sourceMissTTL + metaPollInterval)
+		reports, lookups = observe()
+		if len(reports) != 5 || reports[4].MTU != 1300 || lookups != 6 {
+			t.Fatalf("reports after MTU recovery = %+v, lookups = %d", reports, lookups)
+		}
+	})
 }
 
 func TestRemoteProbeFailuresAreExplained(t *testing.T) {

@@ -184,17 +184,13 @@ type remoteProbes struct {
 	wg     sync.WaitGroup
 }
 
-// newRemoteProbes prepares the probes of cfg.probes, each measuring specs. It
-// returns nil when there are none.
-func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
+// remoteProbePlan builds and validates the startup messages without I/O.
+func remoteProbePlan(cfg config, specs []targetSpec) ([]remote.Target, []remote.Start, error) {
 	if len(cfg.probes) == 0 {
-		return nil, nil
-	}
-	if remoteRealUID() == 0 {
-		return nil, errRemoteAsRoot
+		return nil, nil, nil
 	}
 	if len(specs) > remote.MaxTargets {
-		return nil, fmt.Errorf("remote probes support up to %d hosts, got %d", remote.MaxTargets, len(specs))
+		return nil, nil, fmt.Errorf("remote probes support up to %d hosts, got %d", remote.MaxTargets, len(specs))
 	}
 	targets := make([]remote.Target, len(specs))
 	for i, spec := range specs {
@@ -202,7 +198,7 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 	}
 	for _, m := range remote.SplitTargets(targets) {
 		if _, err := remote.Encode(m); err != nil {
-			return nil, fmt.Errorf("remote probes: %w", err)
+			return nil, nil, fmt.Errorf("remote probes: %w", err)
 		}
 	}
 	route := remote.RouteOff
@@ -215,9 +211,34 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 		IntervalMS: cfg.intervalMs, TimeoutMS: cfg.timeoutMs, Size: cfg.packetSize,
 		Network: resolveNetwork(cfg), Route: route, ASN: cfg.asnEnabled, PTR: cfg.ptrEnabled,
 	}
+
+	settingsByProbe := make([]remote.Start, len(cfg.probes))
+	for i, ps := range cfg.probes {
+		settings.Interface, settings.Source = ps.iface, ps.source
+		if _, err := remote.Encode(&settings); err != nil {
+			return nil, nil, fmt.Errorf("probes: %s: %w", ps.name, err)
+		}
+		settingsByProbe[i] = settings
+	}
+	return targets, settingsByProbe, nil
+}
+
+// newRemoteProbes prepares the probes of cfg.probes, each measuring specs. It
+// returns nil when there are none.
+func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
+	if len(cfg.probes) == 0 {
+		return nil, nil
+	}
+	if remoteRealUID() == 0 {
+		return nil, errRemoteAsRoot
+	}
+	targets, settingsByProbe, err := remoteProbePlan(cfg, specs)
+	if err != nil {
+		return nil, err
+	}
 	r := &remoteProbes{perRow: len(specs)}
 	r.ctx, r.stop = context.WithCancel(context.Background())
-	for _, ps := range cfg.probes {
+	for probeIndex, ps := range cfg.probes {
 		p := &remoteProbe{name: ps.name, state: stats.StateConnecting}
 		byID := make(map[uint32]*stats.TargetStats, len(specs))
 		for i, spec := range specs {
@@ -225,11 +246,9 @@ func newRemoteProbes(cfg config, specs []targetSpec) (*remoteProbes, error) {
 			p.rows = append(p.rows, t)
 			byID[targets[i].ID] = t
 		}
-		settings := settings
-		settings.Interface, settings.Source = ps.iface, ps.source
 		p.conn = &remote.Conn{
 			Start:   func() (*remote.Process, error) { return startSSH(ps.ssh) },
-			Targets: targets, Settings: settings, Ingest: remote.NewIngest(byID, 0),
+			Targets: targets, Settings: settingsByProbe[probeIndex], Ingest: remote.NewIngest(byID, 0),
 		}
 		r.probes = append(r.probes, p)
 	}

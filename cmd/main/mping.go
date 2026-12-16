@@ -54,6 +54,10 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 	}
 	cfg := sp.cfg
 	if cfg.checkConfig {
+		if _, _, err := remoteProbePlan(cfg, sp.hosts); err != nil {
+			fmt.Fprintf(errOut, "Error: %v\n", err)
+			return 1
+		}
 		if err := printCheckedConfig(out, sp); err != nil {
 			fmt.Fprintf(errOut, "Error: %v\n", err)
 			return 1
