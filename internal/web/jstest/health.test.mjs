@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { breachLevel, connectionSummary, explainBreach, parseBreaches, shortReason, ttlHops, withUnit } from "../static/js/health_text.js";
-import { commonCauseText, detectCommonCause, formatRange } from "../static/js/common_cause.js";
+import { commonCauseText, detectCommonCause, detectCommonCauses, formatRange } from "../static/js/common_cause.js";
 import { describeEvent, latestEvents } from "../static/js/inspect_events.js";
 import { latestProbeAt, measurementState } from "../static/js/header.js";
 
@@ -68,7 +68,7 @@ test("common cause: most answering hosts breaching one metric is reported once",
   ];
   const cause = detectCommonCause(targets);
   assert.deepEqual(cause, { metric: "Jitter", unit: "ms", count: 4, answering: 4, total: 5, min: 47.4, max: 50.5 });
-  assert.equal(commonCauseText(cause).headline, "Common cause: Jitter over threshold on 4 / 5 hosts (47–51 ms)");
+  assert.equal(commonCauseText([cause]).headline, "Common cause: Jitter over threshold on 4 / 5 hosts (47–51 ms)");
 });
 
 test("common cause needs at least 3 answering hosts", () => {
@@ -133,4 +133,29 @@ test("common cause excludes disconnected targets even when they have old health"
   assert.equal(detectCommonCause([ok, disconnected(rtt), disconnected(rtt), disconnected(rtt)]), null);
   assert.deepEqual(detectCommonCause([rtt, rtt, rtt, disconnected(ok), disconnected(ok)]),
     { metric: "RTT", unit: "ms", count: 3, answering: 3, total: 3, min: 220, max: 220 });
+});
+
+test("common cause is judged for each measuring site on its own", () => {
+  const rtt = (probe) => ({ ...host("warn", "RTT 220.0ms > 200.0ms"), probe });
+  const ok = (probe) => ({ ...host("ok", "Within thresholds"), probe });
+  const three = (make, probe) => [make(probe), make(probe), make(probe)];
+
+  assert.deepEqual(detectCommonCauses([undefined, "tokyo", "osaka", "nagoya"].map(rtt)), [],
+    "one slow host seen from four sites is not a site's problem");
+
+  const local = detectCommonCauses([...three(rtt), ...three(ok, "tokyo")]);
+  assert.deepEqual(local.map((c) => [c.site, c.count, c.total]), [["local", 3, 3]], "a healthy site must not hide it");
+  assert.match(commonCauseText(local).headline, /^Common cause at local: RTT over threshold on 3 \/ 3 hosts/);
+
+  const both = commonCauseText(detectCommonCauses([...three(ok), ...three(rtt, "tokyo"), ...three(rtt, "osaka")]));
+  assert.match(both.headline, /at tokyo: .* · Common cause at osaka: /);
+  assert.match(both.detail, /of the site/);
+});
+
+test("common cause names no site without remote probes", () => {
+  const causes = detectCommonCauses([jitter(20), jitter(30), jitter(40)]);
+  assert.equal(causes.length, 1);
+  assert.match(commonCauseText(causes).headline, /^Common cause: Jitter/);
+  assert.match(commonCauseText(causes).detail, /the local link or upstream/);
+  assert.deepEqual(detectCommonCauses(null), []);
 });

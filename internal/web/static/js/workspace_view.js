@@ -1,7 +1,7 @@
 // Monitor workspace rendering. Selection, ordering and fetching live outside
 // this module; the table and route panes share one prepared target list.
 import { $ } from "./dom.js";
-import { commonCauseText, detectCommonCause } from "./common_cause.js";
+import { commonCauseText, detectCommonCauses } from "./common_cause.js";
 import { prepareSparks } from "./spark_view.js";
 import { renderTargets } from "./table.js";
 import { renderMTR } from "./mtr.js";
@@ -100,13 +100,13 @@ export function createWorkspaceView({ inspect, activity, canControl, selectTarge
   }
 
   /** One banner instead of the same red cell on most rows. It considers
-   * every host, not just the filtered ones: the cause is fleet-wide. */
+   * every host, not just the filtered ones: the cause is shared by a whole site. */
   function renderCommonCause(allTargets) {
-    const cause = detectCommonCause(allTargets);
+    const causes = detectCommonCauses(allTargets);
     const banner = $("common-cause");
-    banner.hidden = !cause;
-    if (!cause) return;
-    const text = commonCauseText(cause);
+    banner.hidden = causes.length === 0;
+    if (banner.hidden) return;
+    const text = commonCauseText(causes);
     $("common-cause-headline").textContent = text.headline;
     $("common-cause-detail").textContent = text.detail;
     banner.title = text.title;

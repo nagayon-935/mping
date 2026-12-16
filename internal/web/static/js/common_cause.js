@@ -1,7 +1,9 @@
 // Common-cause detection (no DOM, unit-tested under node). When most of the
 // hosts that are answering breach the same threshold at the same moment, the
 // cause is more likely on this side (local link, Wi-Fi, upstream) than at
-// each host, so the monitor states that once instead of in every row.
+// each host, so the monitor states that once instead of in every row. With
+// remote probes that holds for each measuring site on its own: one slow host
+// seen from several sites says nothing about any site's link.
 import { parseBreaches, withUnit } from "./health_text.js";
 import { isDisconnected } from "./model.js";
 
@@ -55,6 +57,26 @@ export function detectCommonCause(targets, { minTargets = COMMON_CAUSE_MIN_TARGE
   };
 }
 
+/**
+ * detectCommonCause for each site that measures, this host ("local") first.
+ * Causes carry the site's name, or none when there are no remote probes.
+ */
+export function detectCommonCauses(targets) {
+  if (!Array.isArray(targets)) return [];
+  const sites = new Map();
+  for (const t of targets) {
+    const site = t.probe || "local";
+    if (!sites.has(site)) sites.set(site, []);
+    sites.get(site).push(t);
+  }
+  const remote = targets.some((t) => t.probe);
+  return [...sites].flatMap(([site, members]) => {
+    const cause = detectCommonCause(members);
+    if (!cause) return [];
+    return [remote ? { ...cause, site } : cause];
+  });
+}
+
 /** Whole numbers from 10 up ("47–51 ms"); smaller values keep a decimal. */
 function rangeValue(v) {
   return v >= 10 ? String(Math.round(v)) : v.toFixed(1);
@@ -67,12 +89,22 @@ export function formatRange(min, max, unit) {
   return unit === "%" ? `${span}%` : `${span} ms`;
 }
 
-/** Banner text: a headline and a short interpretation. */
-export function commonCauseText(cause) {
+function causeText(cause) {
+  const at = cause.site ? ` at ${cause.site}` : "";
   return {
-    headline: `Common cause: ${cause.metric} over threshold on ${cause.count} / ${cause.total} hosts (${formatRange(cause.min, cause.max, cause.unit)})`,
-    detail: "Likely the local link or upstream rather than the individual hosts.",
-    title: `${cause.count} of ${cause.answering} answering hosts breach the ${cause.metric} threshold at the same time `
+    headline: `Common cause${at}: ${cause.metric} over threshold on ${cause.count} / ${cause.total} hosts (${formatRange(cause.min, cause.max, cause.unit)})`,
+    title: `${cause.site ? `${cause.site}: ` : ""}${cause.count} of ${cause.answering} answering hosts breach the ${cause.metric} threshold at the same time `
       + `(values ${withUnit(cause.min, cause.unit)} to ${withUnit(cause.max, cause.unit)}).`,
+  };
+}
+
+/** Banner text for at least one cause: a headline and a short interpretation. */
+export function commonCauseText(causes) {
+  const texts = causes.map(causeText);
+  const link = causes[0].site ? "the link or upstream of the site" : "the local link or upstream";
+  return {
+    headline: texts.map((t) => t.headline).join(" · "),
+    detail: `Likely ${link} rather than the individual hosts.`,
+    title: texts.map((t) => t.title).join("\n"),
   };
 }
