@@ -98,6 +98,7 @@ probes:
 - `--from` replaces `probes:`: only the sites it names are used. A name defined in `probes:` uses the settings given there.
 - `--from local` measures from this host only.
 - `interface` and `source` (a source IP address) apply to ping and `-M` / `-T` on that site. Without them the site's routes decide. List one `ssh` destination under several names to compare its links.
+- `source` only sets the source address; the site's routes still decide which link is used. Use `interface` to choose the link.
 - If a site does not have the interface, only that site fails.
 - `probes:` is read once at startup. Restart mping after changing it.
 
