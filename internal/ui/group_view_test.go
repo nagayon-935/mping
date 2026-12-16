@@ -245,7 +245,7 @@ func TestGroupBannerShowsTheProbeState(t *testing.T) {
 	}{
 		{"connected", ProbeStatus{State: ProbeConnected}, " · ○ all OK"},
 		{"connecting", ProbeStatus{State: stats.StateConnecting}, " · – connecting"},
-		{"disconnected", ProbeStatus{State: stats.StateDisconnected, LastSeen: seen}, " · ◼ disconnected · last data 03:04:05"},
+		{"disconnected", ProbeStatus{State: stats.StateDisconnected, LastSeen: seen}, " · ◼ disconnected · last 03:04:05"},
 		{"never connected", ProbeStatus{State: stats.StateDisconnected}, " · ◼ disconnected"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -285,5 +285,38 @@ func TestRemoteRowsShowTheProbesOwnView(t *testing.T) {
 	}
 	if got := graphLabel(v); got != "a.example @tokyo (disconnected, not updating)" {
 		t.Errorf("graph label = %q", got)
+	}
+}
+
+// The columns are as wide as their data, and none needs to have room for the
+// state next to the group's name.
+func TestProbeStateIsShownWhateverTheColumnWidths(t *testing.T) {
+	probe := &ProbeStatus{State: stats.StateDisconnected, LastSeen: time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)}
+	for _, tt := range []struct {
+		name   string
+		widths []int
+		want   []string
+	}{
+		{"label in the second last column", []int{14, 12, 8, 18, 18, 22, 17}, []string{"nag-nuc", "◼ disconnected", "last 03:04:05"}},
+		{"label first", []int{26, 12, 20, 18}, []string{"nag-nuc", "◼ disconnected", "last 03:04:05"}},
+		{"no room for the word", []int{10, 10, 24}, []string{"◼ nag-nuc"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table := tview.NewTable()
+			setGroupHeaderRow(table, 0, tt.widths, TargetGroup{Name: "nag-nuc", Indices: []int{0, 1}, Probe: probe}, make([]columnRowContext, 2))
+			var banner strings.Builder
+			for c, w := range tt.widths {
+				text := table.GetCell(0, c).Text
+				if got := tview.TaggedStringWidth(text); got != w {
+					t.Errorf("cell %d is %d wide, want %d", c, got, w)
+				}
+				banner.WriteString(text)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(banner.String(), want) {
+					t.Errorf("banner %q lacks %q", banner.String(), want)
+				}
+			}
+		})
 	}
 }

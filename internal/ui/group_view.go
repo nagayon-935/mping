@@ -130,7 +130,7 @@ func groupStatusSummary(group TargetGroup, rows []columnRowContext) (int, []boxC
 		}
 		summary := []boxCell{{text: fmt.Sprintf(" · %s %s", statusSymbol(level), p.State), tag: levelTag(level)}}
 		if !p.LastSeen.IsZero() {
-			summary = append(summary, boxCell{text: " · last data " + p.LastSeen.Format(logTimeLayout), tag: levelTag(level)})
+			summary = append(summary, boxCell{text: " · last " + p.LastSeen.Format(logTimeLayout), tag: levelTag(level)})
 		}
 		return len(group.Indices), summary
 	}
@@ -173,6 +173,10 @@ func setGroupHeaderRow(table *tview.Table, tableRow int, widths []int,
 ) {
 	total, summary := groupStatusSummary(group, rows)
 	label := fmt.Sprintf("▸ %s  (%d hosts)", group.Name, total)
+	if p := group.Probe; p != nil && p.State == stats.StateDisconnected {
+		// Shown even when no column has room for the word.
+		label = fmt.Sprintf("▸ %s %s  (%d hosts)", statusSymbol(levelStopped), group.Name, total)
+	}
 	// The banner must not widen a column (that pushes the last columns off
 	// the table), so the label goes in the first column when it fits there,
 	// else in the widest one, cut to that column's width.
@@ -184,25 +188,29 @@ func setGroupHeaderRow(table *tview.Table, tableRow int, widths []int,
 			}
 		}
 	}
-	for c, w := range widths {
-		innerWidth := w - boxCellPadding
-		var text string
-		if c >= labelCol {
-			if c == labelCol {
-				text = tview.Escape(truncateToDisplayWidth(label, innerWidth))
+	texts := make([]string, len(widths))
+	texts[labelCol] = tview.Escape(truncateToDisplayWidth(label, widths[labelCol]-boxCellPadding))
+	// The summary follows the label; what has no room there goes into the
+	// columns before it.
+	for i := range widths {
+		c := (labelCol + i) % len(widths)
+		remaining := widths[c] - boxCellPadding - tview.TaggedStringWidth(texts[c])
+		for len(summary) > 0 {
+			part := summary[0].text
+			if texts[c] == "" {
+				part = strings.TrimPrefix(part, " · ")
 			}
-			remaining := innerWidth - tview.TaggedStringWidth(text)
-			for len(summary) > 0 {
-				part := summary[0]
-				width := runewidth.StringWidth(part.text)
-				if width > remaining {
-					break
-				}
-				text += part.tag + part.text + "[-]"
-				remaining -= width
-				summary = summary[1:]
+			width := runewidth.StringWidth(part)
+			if width > remaining {
+				break
 			}
+			texts[c] += summary[0].tag + part + "[-]"
+			remaining -= width
+			summary = summary[1:]
 		}
+	}
+	for c, w := range widths {
+		innerWidth, text := w-boxCellPadding, texts[c]
 		text = " " + text + strings.Repeat(" ", max(innerWidth-tview.TaggedStringWidth(text), 0)+1)
 		cell := tview.NewTableCell(text).
 			SetTextColor(groupBannerFg).
