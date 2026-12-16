@@ -9,20 +9,30 @@ export function lossRate(t) {
 }
 
 export const STATUS_LABELS = { crit: "Critical", warn: "Warning", pending: "Waiting", ok: "OK" };
-export const LEVEL_SEVERITY = { crit: 4, warn: 3, pending: 2, ok: 1 };
+export const LEVEL_SEVERITY = { crit: 5, warn: 4, stopped: 3, pending: 2, ok: 1 };
 
-/** Overall status of a target row: the server's current health judgment. */
+/** True for a target of a remote probe whose connection is lost. */
+export function isDisconnected(t) {
+  return t.measurement_state === "disconnected";
+}
+
+/**
+ * Overall status of a target row: the server's current health judgment, or
+ * "stopped" when a lost remote probe leaves only an outdated one.
+ */
 export function rowLevel(t) {
+  if (isDisconnected(t)) return "stopped";
   return Object.hasOwn(STATUS_LABELS, t.health?.status) ? t.health.status : "pending";
 }
 
 /** Status shown in live tables, including when measurement ends. */
 export function targetStatus(t) {
-  return ["stopped", "finished", "disconnected"].includes(t.measurement_state) ? "stopped" : rowLevel(t);
+  return ["stopped", "finished"].includes(t.measurement_state) ? "stopped" : rowLevel(t);
 }
 
 /** Why the target has its rowLevel, as the server explained it. */
 export function statusReason(t) {
+  if (isDisconnected(t)) return "Disconnected from the remote probe; the values shown are the last ones received";
   return t.health?.reason || "Waiting for a completed probe";
 }
 
@@ -123,7 +133,7 @@ export function groupSummary(targets, probe) {
 }
 
 export function summarize(targets) {
-  const out = { total: targets.length, ok: 0, warn: 0, crit: 0, pending: 0 };
+  const out = { total: targets.length, ok: 0, warn: 0, crit: 0, pending: 0, stopped: 0 };
   for (const t of targets) out[rowLevel(t)]++;
   return out;
 }

@@ -41,6 +41,14 @@ test("many hosts: only non-OK hosts, longest-lasting first, OK hosts counted", (
   assert.equal(okCount, 2);
 });
 
+test("a target of a lost remote probe needs attention since its last probe", () => {
+  const lost = { host: "lost", measurement_state: "disconnected",
+    health: { status: "ok", reason: "Within thresholds", since: ago(3600), last_probe_at: ago(30) } };
+  const { items, okCount } = activityItems([host("a", "ok", 10), lost], { mode: "attention", now: NOW });
+  assert.deepEqual(items.map((i) => [i.target.host, i.level, i.durationMs]), [["lost", "stopped", 30_000]]);
+  assert.equal(okCount, 1);
+});
+
 test("a host without a since time sorts after timed ones and shows no duration", () => {
   const { items } = activityItems([{ host: "x", health: { status: "warn", reason: "r" } }, host("y", "warn", 5)], { mode: "attention", now: NOW });
   assert.deepEqual(items.map((i) => [i.target.host, i.durationMs]), [["y", 5000], ["x", null]]);

@@ -1,9 +1,10 @@
 // Selected-host Summary: header (host, status pill, since), the reason, four
 // KPI tiles, the RTT chart, recent events and the remaining facts in a
 // collapsible section. Global logs, HTTP checks and routes have their own views.
-import { el, readSession, replaceTableContent, statusChip, writeSession } from "./dom.js";
-import { STATUS_LABELS, formatASN, formatMs, formatPct, formatRTT, lossRate, rowLevel, statusReason } from "./model.js";
+import { el, readSession, replaceTableContent, statusChip, statusLabel, writeSession } from "./dom.js";
+import { formatASN, formatMs, formatPct, formatRTT, isDisconnected, lossRate, rowLevel, statusReason } from "./model.js";
 import { formatTime, formatDateTime } from "./time.js";
+import { levelSince } from "./activity_model.js";
 import { portsFor } from "./checks.js";
 import { breachLevel, explainBreach, parseBreaches, ttlHops } from "./health_text.js";
 import { createSummaryChart } from "./summary_chart.js";
@@ -25,19 +26,19 @@ function section(title, ...children) {
 }
 
 /** "dns.google · AS15169 Google LLC · Critical since 12:04:11" */
-function subline(t, meta) {
-  const level = rowLevel(t);
+export function subline(t, meta) {
+  const at = levelSince(t);
   const asn = meta.features.asn ? formatASN(t.asn, t.org) : "";
   const ptr = meta.features.ptr && t.ptr && t.ptr !== t.host ? t.ptr : "";
   const ip = t.ip && t.ip !== t.host ? t.ip : "";
-  const since = t.health?.since ? `${STATUS_LABELS[level]} since ${formatTime(t.health.since)}` : "";
+  const since = at ? `${statusLabel(rowLevel(t))} since ${formatTime(at)}` : "";
   return [ptr || ip, asn, since].filter(Boolean).join(" · ");
 }
 
 /** Why the host has its status, one line per breach with its threshold. */
-function reasonBanner(t, meta) {
+export function reasonBanner(t, meta) {
   const level = rowLevel(t);
-  const breaches = parseBreaches(t.health?.reason);
+  const breaches = isDisconnected(t) ? [] : parseBreaches(t.health?.reason);
   const lines = breaches.length
     ? breaches.map((b) => {
       const { lead, rest } = explainBreach(b, meta.thresholds, t.levels, t.health?.status);

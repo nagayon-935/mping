@@ -2,7 +2,7 @@
 // long each host has been in its state, which hosts to list and in what
 // order, a summary of the last hour of health events, and the recent events
 // across all hosts.
-import { LEVEL_SEVERITY, rowLevel } from "./model.js";
+import { LEVEL_SEVERITY, isDisconnected, rowLevel } from "./model.js";
 import { healthTransition, parseBreaches, shortReason } from "./health_text.js";
 
 const HOUR_MS = 3600 * 1000;
@@ -26,6 +26,11 @@ export function formatDuration(ms) {
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 }
 
+/** When the target entered the state rowLevel reports, if known. */
+export function levelSince(target) {
+  return isDisconnected(target) ? target.health?.last_probe_at : target.health?.since;
+}
+
 /**
  * Hosts to list with their current state and how long it has lasted.
  * mode "all" lists every host, problems first (severity, then longest).
@@ -37,7 +42,7 @@ export function formatDuration(ms) {
 export function activityItems(targets, { mode = "all", now = Date.now() } = {}) {
   const rows = (targets ?? []).map((target, index) => {
     const level = rowLevel(target);
-    const since = Date.parse(target.health?.since ?? "");
+    const since = Date.parse(levelSince(target) ?? "");
     return {
       target, index, level,
       durationMs: Number.isFinite(since) ? Math.max(0, now - since) : null,

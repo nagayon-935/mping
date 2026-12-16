@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { badgeIcon } from "../static/js/dom.js";
 import { groupSummary, targetStatus } from "../static/js/model.js";
+import { reasonBanner, subline } from "../static/js/inspect.js";
 import { renderMTR } from "../static/js/mtr.js";
+import { formatTime } from "../static/js/time.js";
 import { tracePath } from "../static/js/traceroute.js";
 
 test("status symbols distinguish health, waiting and stopped measurements", () => {
@@ -248,6 +250,21 @@ test("MTR and Traceroute reflect connecting and disconnected remote probe states
   assert.equal(withHops.children[0].children[0].className, "status lvl-stopped");
   assert.equal(withHops.children[0].children[0].children[1].textContent, "Disconnected");
   assert.equal(withHops.children[1].textContent, "1 hop · 0 no reply");
+});
+
+test("the Summary of a disconnected host does not repeat its last judgment", (t) => {
+  mockDocument(t);
+  const meta = { features: {}, thresholds: {} };
+  const lost = { host: "192.0.2.1 @tokyo", ip: "", measurement_state: "disconnected",
+    health: { status: "crit", reason: "RTT 250.0ms > 200.0ms", since: "2026-12-16T05:00:00Z", last_probe_at: "2026-12-16T05:36:41Z" } };
+
+  const banner = reasonBanner(lost, meta);
+  const [chip, lines] = banner.children;
+  assert.equal(banner.className, "reason-banner lvl-stopped");
+  assert.equal(chip.children[1].textContent, "Stopped");
+  assert.match(lines.children[0].textContent, /^Disconnected from the remote probe/);
+  assert.equal(subline(lost, meta), `Stopped since ${formatTime(lost.health.last_probe_at)}`);
+  assert.match(subline({ ...lost, measurement_state: "running" }, meta), /^Critical since /);
 });
 
 test("group summary text leads with the worst state and omits zero counts", () => {
