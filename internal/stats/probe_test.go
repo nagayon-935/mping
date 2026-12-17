@@ -37,7 +37,7 @@ func TestProbeAtRecordsTheObservationTimeEverywhere(t *testing.T) {
 	probe := target.NewProbe()
 
 	// Act
-	target.SetIPAt("192.0.2.1", base)
+	target.SetMetadataAt(TargetMetadata{IP: "192.0.2.1"}, base)
 	probe.At(base.Add(1*time.Second)).OnSuccess(5*time.Millisecond, 64)
 	probe.At(base.Add(2 * time.Second)).OnFailure(PingTimeoutReason)
 	probe.At(base.Add(3*time.Second)).OnSuccess(5*time.Millisecond, 64)

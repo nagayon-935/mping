@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -87,13 +88,9 @@ func (p *Probe) Serve(ctx context.Context, in io.Reader, out io.Writer) int {
 	go s.run()
 	s.send(&Hello{Protocol: ProtocolVersion, Version: Text(p.Version), Features: []string{FeaturePing, FeatureRoute, FeatureBind}})
 
-	stop := func() {}
-	failure := p.serve(ctx, in, s, started, &stop)
+	stop, failure := p.serve(ctx, in, s, started)
 
-	grace := p.stopGrace
-	if grace == 0 {
-		grace = stopGrace
-	}
+	grace := cmp.Or(p.stopGrace, stopGrace)
 	stopped := make(chan struct{})
 	go func() { stop(); close(stopped) }()
 	waitFor(stopped, grace)
@@ -114,8 +111,9 @@ func waitFor(ch <-chan struct{}, limit time.Duration) {
 	}
 }
 
-// serve returns why the probe must end; nil when mping closed the input.
-func (p *Probe) serve(ctx context.Context, in io.Reader, s *sender, started time.Time, stop *func()) *Error {
+// serve returns what stops the measurement, if any was started, and why the
+// probe must end; nil when mping closed the input.
+func (p *Probe) serve(ctx context.Context, in io.Reader, s *sender, started time.Time) (stop func(), failure *Error) {
 	type command struct {
 		m   Message
 		err error
@@ -138,13 +136,13 @@ func (p *Probe) serve(ctx context.Context, in io.Reader, s *sender, started time
 		}
 	}()
 
-	timeout := p.heartbeatTimeout
-	if timeout == 0 {
-		timeout = heartbeatTimeout
-	}
+	timeout := cmp.Or(p.heartbeatTimeout, heartbeatTimeout)
 	silence := time.NewTimer(timeout)
 	defer silence.Stop()
-	fail := func(code string, err error) *Error { return &Error{Code: code, Message: Text(err.Error())} }
+	stop = func() {}
+	fail := func(code string, err error) (func(), *Error) {
+		return stop, &Error{Code: code, Message: Text(err.Error())}
+	}
 	var builder PlanBuilder
 	for {
 		select {
@@ -159,7 +157,7 @@ func (p *Probe) serve(ctx context.Context, in io.Reader, s *sender, started time
 			return fail(CodeInternal, err)
 		case c := <-commands:
 			if c.err == io.EOF {
-				return nil
+				return stop, nil
 			}
 			if c.err != nil {
 				return fail(CodeInput, c.err)
@@ -174,13 +172,13 @@ func (p *Probe) serve(ctx context.Context, in io.Reader, s *sender, started time
 			}
 			stopMeasuring, err := p.Measure(plan, &Reporter{sender: s, started: started, epoch: plan.Start.Epoch})
 			if err != nil {
-				var failure *Error
-				if errors.As(err, &failure) {
-					return fail(failure.Code, errors.New(failure.Message))
+				var reported *Error
+				if errors.As(err, &reported) {
+					return fail(reported.Code, errors.New(reported.Message))
 				}
 				return fail(CodeRawSocket, err)
 			}
-			*stop = stopMeasuring
+			stop = stopMeasuring
 			s.send(&Ready{})
 		}
 	}

@@ -3,6 +3,7 @@ package remote
 import (
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"time"
 )
@@ -181,20 +182,13 @@ func (s *sender) take() (out []Message, more, finished bool) {
 				s.events = nil // let the written batches go
 			}
 		}
-		if !s.finishing {
-			if n := min(len(s.routeOrder), maxRoutesPerTurn); n > 0 {
-				for _, id := range s.routeOrder[:n] {
-					out = append(out, s.routes[id])
-					delete(s.routes, id)
-				}
-				rem := copy(s.routeOrder, s.routeOrder[n:])
-				if rem == 0 {
-					s.routeOrder = nil
-				} else {
-					s.routeOrder = s.routeOrder[:rem]
-				}
-			}
+		// None are queued once finishing.
+		n := min(len(s.routeOrder), maxRoutesPerTurn)
+		for _, id := range s.routeOrder[:n] {
+			out = append(out, s.routes[id])
+			delete(s.routes, id)
 		}
+		s.routeOrder = slices.Delete(s.routeOrder, 0, n)
 	}
 	if !s.finishing {
 		return out, s.released && (len(s.events) >= MaxPerLine || len(s.routeOrder) > 0), false

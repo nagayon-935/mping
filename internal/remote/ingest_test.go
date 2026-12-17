@@ -3,6 +3,7 @@ package remote
 import (
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -238,8 +239,8 @@ func TestStreamReproducesTheProbesStatistics(t *testing.T) {
 	pr, pw := io.Pipe()
 	go func() {
 		messages := []Message{&Hello{Protocol: ProtocolVersion, Version: "v1"}, &Ready{}}
-		for _, batch := range SplitEvents(events) {
-			messages = append(messages, batch)
+		for batch := range slices.Chunk(events, MaxPerLine) {
+			messages = append(messages, &Ping{Events: batch})
 		}
 		for _, m := range messages {
 			b, err := Encode(m)

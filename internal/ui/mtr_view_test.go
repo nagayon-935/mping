@@ -385,8 +385,7 @@ func TestRenderMTRTable_RemoteProbeSourceAndStates(t *testing.T) {
 	t.Run("disconnected without route", func(t *testing.T) {
 		target := stats.NewTargetStats("example.com @tokyo")
 		target.SetProbe("tokyo")
-		target.SetIP("192.0.2.10")
-		target.SetSourceIP("198.51.100.7")
+		target.SetMetadataAt(stats.TargetMetadata{IP: "192.0.2.10", SourceIP: "198.51.100.7"}, time.Now())
 		target.SetMeasurementState(stats.StateDisconnected)
 		out := renderMTRTable([]*stats.TargetStats{target}, 120, localSources)
 		plain := tview.NewTextView().SetDynamicColors(true).SetText(out).GetText(true)
@@ -406,7 +405,7 @@ func TestRenderMTRTable_RemoteProbeSourceAndStates(t *testing.T) {
 			{TTL: 1, IP: "198.51.100.1", Sent: 2, Recv: 2, AvgRTT: time.Millisecond},
 		})
 		target.SetProbe("tokyo")
-		target.SetSourceIP("198.51.100.7")
+		target.SetMetadataAt(stats.TargetMetadata{IP: "192.0.2.10", SourceIP: "198.51.100.7"}, time.Now())
 		target.SetMeasurementState(stats.StateDisconnected)
 		out := renderMTRTable([]*stats.TargetStats{target}, 120, localSources)
 		plain := tview.NewTextView().SetDynamicColors(true).SetText(out).GetText(true)

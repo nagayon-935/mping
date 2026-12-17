@@ -87,7 +87,7 @@ type TargetStats struct {
 	probeEpoch       uint64 // Reset invalidates every probe from the previous window.
 	displayName      string
 	probe            string // see SetProbe
-	sourceIP         string // see SetSourceIP
+	sourceIP         string // see SetMetadataAt
 	resolveAddress   string
 	health           targetHealth
 	historyTimes     []int64
@@ -128,12 +128,9 @@ func (t *TargetStats) MTR() *MTRStats {
 }
 
 // SetIP records the resolved IP, tracking changes and clearing estimates for another IP.
-func (t *TargetStats) SetIP(ip string) { t.SetIPAt(ip, time.Now()) }
-
-// SetIPAt is SetIP for an address that was resolved at the given time.
-func (t *TargetStats) SetIPAt(ip string, at time.Time) {
+func (t *TargetStats) SetIP(ip string) {
 	t.mu.Lock()
-	changed := t.setIPLocked(ip, at)
+	changed := t.setIPLocked(ip, time.Now())
 	t.mu.Unlock()
 	if changed {
 		bumpGeneration()
@@ -482,17 +479,6 @@ func (t *TargetStats) SetProbe(name string) {
 	t.mu.Lock()
 	changed := t.probe != name
 	t.probe = name
-	t.mu.Unlock()
-	if changed {
-		bumpGeneration()
-	}
-}
-
-// SetSourceIP records the address a remote probe uses towards this target.
-func (t *TargetStats) SetSourceIP(ip string) {
-	t.mu.Lock()
-	changed := t.sourceIP != ip
-	t.sourceIP = ip
 	t.mu.Unlock()
 	if changed {
 		bumpGeneration()

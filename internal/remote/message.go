@@ -8,6 +8,7 @@
 package remote
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -231,8 +232,8 @@ func NewEvent(id uint32, epoch uint64, started time.Time, e stats.ProbeEvent) Ev
 	out := Event{ID: id, Epoch: epoch + e.Window, Kind: eventKinds[e.Kind], At: max(0, e.At.Sub(started))}
 	switch e.Kind {
 	case stats.ProbeReply:
-		out.RTT = min(max(e.RTT, 1), maxRTT)
-		out.TTL = min(max(e.TTL, 0), 255)
+		out.RTT = clamp(e.RTT, 1, maxRTT)
+		out.TTL = clamp(e.TTL, 0, 255)
 	case stats.ProbeLost, stats.ProbeUnsent:
 		if out.Reason = Text(e.Reason); out.Reason == "" {
 			out.Reason = "Unknown error"
@@ -249,7 +250,7 @@ func NewRoute(id uint32, epoch uint64, started, at time.Time, view stats.RouteVi
 		ID:    id,
 		Epoch: epoch,
 		At:    max(0, at.Sub(started)),
-		Flaps: min(max(view.FlapCount, 0), maxCount),
+		Flaps: clamp(view.FlapCount, 0, maxCount),
 		Error: Text(view.Error),
 	}
 	if out.Flaps > 0 {
@@ -258,49 +259,41 @@ func NewRoute(id uint32, epoch uint64, started, at time.Time, view stats.RouteVi
 		}
 		out.FlapDesc = Text(view.LastFlapDesc)
 	}
-	n := min(len(view.Hops), maxRouteHops)
-	if n > 0 {
-		out.Hops = make([]Hop, n)
-		for i := range n {
-			h := view.Hops[i]
-			ip := h.IP
-			if ip != "" && checkIP("ip", ip) != nil {
-				ip = ""
-			}
-			sent := min(max(h.Sent, 0), maxCount)
-			recv := min(max(h.Recv, 0), sent)
-			out.Hops[i] = Hop{
-				IP:      ip,
-				ASN:     Text(h.ASN),
-				Country: Text(h.Country),
-				Org:     Text(h.Org),
-				PTR:     Text(h.PTR),
-				Sent:    sent,
-				Recv:    recv,
-				Last:    clampDuration(h.LastRTT),
-				Avg:     clampDuration(h.AvgRTT),
-				Min:     clampDuration(h.MinRTT),
-				Max:     clampDuration(h.MaxRTT),
-				Jitter:  clampDuration(h.Jitter),
-			}
-		}
+	for _, h := range view.Hops[:min(len(view.Hops), maxRouteHops)] {
+		out.Hops = append(out.Hops, newHop(h))
 	}
 	return out
 }
 
-func clampDuration(d time.Duration) time.Duration {
-	return min(max(d, 0), maxRTT)
+func newHop(h stats.HopView) Hop {
+	ip := h.IP
+	if ip != "" && checkIP("ip", ip) != nil {
+		ip = ""
+	}
+	sent := clamp(h.Sent, 0, maxCount)
+	return Hop{
+		IP:      ip,
+		ASN:     Text(h.ASN),
+		Country: Text(h.Country),
+		Org:     Text(h.Org),
+		PTR:     Text(h.PTR),
+		Sent:    sent,
+		Recv:    clamp(h.Recv, 0, sent),
+		Last:    clamp(h.LastRTT, 0, maxRTT),
+		Avg:     clamp(h.AvgRTT, 0, maxRTT),
+		Min:     clamp(h.MinRTT, 0, maxRTT),
+		Max:     clamp(h.MaxRTT, 0, maxRTT),
+		Jitter:  clamp(h.Jitter, 0, maxRTT),
+	}
 }
+
+func clamp[T cmp.Ordered](v, low, high T) T { return min(max(v, low), high) }
 
 // View converts m into a stats.RouteView, using flapAt for the last flap's
 // local timestamp (ignored when Flaps is 0).
 func (m *Route) View(flapAt time.Time) stats.RouteView {
 	hops := make([]stats.HopView, len(m.Hops))
 	for i, h := range m.Hops {
-		var lossPct float64
-		if h.Sent > 0 {
-			lossPct = float64(h.Sent-h.Recv) / float64(h.Sent) * 100
-		}
 		hops[i] = stats.HopView{
 			TTL:     i + 1,
 			IP:      h.IP,
@@ -310,7 +303,7 @@ func (m *Route) View(flapAt time.Time) stats.RouteView {
 			PTR:     h.PTR,
 			Sent:    h.Sent,
 			Recv:    h.Recv,
-			LossPct: lossPct,
+			LossPct: stats.LossRatio(h.Recv, h.Sent-h.Recv),
 			LastRTT: h.Last,
 			AvgRTT:  h.Avg,
 			MinRTT:  h.Min,
@@ -337,17 +330,6 @@ func SplitTargets(targets []Target) []*Targets {
 		n := min(len(targets), MaxPerLine)
 		out = append(out, &Targets{Targets: targets[:n:n]})
 		targets = targets[n:]
-	}
-	return out
-}
-
-// SplitEvents packs events into as few messages as the limits allow.
-func SplitEvents(events []Event) []*Ping {
-	var out []*Ping
-	for len(events) > 0 {
-		n := min(len(events), MaxPerLine)
-		out = append(out, &Ping{Events: events[:n:n]})
-		events = events[n:]
 	}
 	return out
 }

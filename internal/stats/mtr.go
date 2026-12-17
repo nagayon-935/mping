@@ -269,11 +269,7 @@ func (m *MTRStats) Replace(v RouteView) {
 		return
 	}
 	m.hops = nil
-	if len(v.Hops) > 0 {
-		m.remote = slices.Clone(v.Hops)
-	} else {
-		m.remote = nil
-	}
+	m.remote = slices.Clone(v.Hops)
 	m.flapCount = v.FlapCount
 	m.lastFlapAt = v.LastFlapAt
 	m.lastFlapDesc = v.LastFlapDesc
@@ -302,10 +298,6 @@ func (m *MTRStats) viewLocked() []HopView {
 		if h.Recv > 0 {
 			avg = h.SumRTT / time.Duration(h.Recv)
 		}
-		var lossPct float64
-		if h.Sent > 0 {
-			lossPct = float64(h.Sent-h.Recv) / float64(h.Sent) * 100
-		}
 		views[i] = HopView{
 			TTL:     h.TTL,
 			IP:      h.IP,
@@ -315,7 +307,7 @@ func (m *MTRStats) viewLocked() []HopView {
 			PTR:     h.PTR,
 			Sent:    h.Sent,
 			Recv:    h.Recv,
-			LossPct: lossPct,
+			LossPct: LossRatio(h.Recv, h.Sent-h.Recv),
 			LastRTT: h.LastRTT,
 			AvgRTT:  avg,
 			MinRTT:  h.MinRTT,

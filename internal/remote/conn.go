@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,9 +57,7 @@ type Conn struct {
 // *Failure. The process is gone and Ingest disconnected when it returns.
 func (c *Conn) Run(ctx context.Context) error {
 	defer c.Ingest.Disconnect()
-	if c.limits == (connLimits{}) {
-		c.limits = defaultConnLimits
-	}
+	c.limits = cmp.Or(c.limits, defaultConnLimits)
 	lines, err := c.startLines()
 	if err != nil {
 		return &Failure{Code: CodeInput, Exit: -1, Message: err.Error()}
@@ -118,12 +117,7 @@ func (c *Conn) Run(ctx context.Context) error {
 	case errors.Is(runErr, errEnded):
 		return explainEnd(readErr, exit, p.Stderr(), answered(greeted))
 	default:
-		f := &Failure{Code: CodeProtocol, Exit: exit, Message: runErr.Error()}
-		var remote *Error
-		if errors.As(runErr, &remote) {
-			f.Code, f.Message = remote.Code, "the remote probe failed: "+remote.Message
-		}
-		return f
+		return explainFailure(runErr, exit)
 	}
 }
 
@@ -268,6 +262,15 @@ func answered(greeted <-chan struct{}) bool {
 	default:
 		return false
 	}
+}
+
+// explainFailure says why mping gave up on a probe that was still connected.
+func explainFailure(err error, exit int) *Failure {
+	var reported *Error
+	if errors.As(err, &reported) {
+		return &Failure{Code: reported.Code, Exit: exit, Message: "the remote probe failed: " + reported.Message}
+	}
+	return &Failure{Code: CodeProtocol, Exit: exit, Message: err.Error()}
 }
 
 // explainEnd says why the output ended before mping asked for it.

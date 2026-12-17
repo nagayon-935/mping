@@ -114,9 +114,9 @@ func (in *Ingest) applyMeta(m *TargetMeta) error {
 	if in.state != measuring {
 		return errors.New("target metadata before ready")
 	}
-	r, ok := in.rows[m.ID]
-	if !ok {
-		return fmt.Errorf("unknown target %d", m.ID)
+	r, err := in.row(m.ID)
+	if err != nil {
+		return err
 	}
 	at, err := in.localTime(m.At)
 	if err != nil {
@@ -133,18 +133,8 @@ func (in *Ingest) applyRoute(m *Route) error {
 	if in.state != measuring {
 		return errors.New("route before ready")
 	}
-	r, ok := in.rows[m.ID]
-	if !ok {
-		return fmt.Errorf("unknown target %d", m.ID)
-	}
-	if m.Epoch < in.epoch {
-		return nil // sent before the probe heard of the reset
-	}
-	if m.Epoch > in.epoch {
-		return fmt.Errorf("epoch %d is ahead of %d", m.Epoch, in.epoch)
-	}
-	at, err := in.localTime(m.At)
-	if err != nil {
+	r, err := in.resultRow(m.ID, m.Epoch)
+	if r == nil {
 		return err
 	}
 	var flapAt time.Time
@@ -153,8 +143,8 @@ func (in *Ingest) applyRoute(m *Route) error {
 			return err
 		}
 	}
-	if at.After(in.lastSeen) {
-		in.lastSeen = at
+	if _, err := in.observed(m.At); err != nil {
+		return err
 	}
 	route := r.stats.MTR()
 	known, _, _ := route.FlapInfo()
@@ -166,22 +156,13 @@ func (in *Ingest) applyRoute(m *Route) error {
 }
 
 func (in *Ingest) applyEvent(e Event) error {
-	r, ok := in.rows[e.ID]
-	if !ok {
-		return fmt.Errorf("unknown target %d", e.ID)
-	}
-	if e.Epoch < in.epoch {
-		return nil // sent before the probe heard of the reset
-	}
-	if e.Epoch > in.epoch {
-		return fmt.Errorf("epoch %d is ahead of %d", e.Epoch, in.epoch)
-	}
-	at, err := in.localTime(e.At)
-	if err != nil {
+	r, err := in.resultRow(e.ID, e.Epoch)
+	if r == nil {
 		return err
 	}
-	if at.After(in.lastSeen) {
-		in.lastSeen = at
+	at, err := in.observed(e.At)
+	if err != nil {
+		return err
 	}
 	switch e.Kind {
 	case KindSent:
@@ -210,6 +191,39 @@ func (in *Ingest) applyEvent(e Event) error {
 		probe.OnLateReply()
 	}
 	return nil
+}
+
+func (in *Ingest) row(id uint32) (*row, error) {
+	r, ok := in.rows[id]
+	if !ok {
+		return nil, fmt.Errorf("unknown target %d", id)
+	}
+	return r, nil
+}
+
+// resultRow is the row a result of epoch belongs to. It is nil without an
+// error for a result sent before the probe heard of a reset, which is dropped.
+func (in *Ingest) resultRow(id uint32, epoch uint64) (*row, error) {
+	r, err := in.row(id)
+	if err != nil {
+		return nil, err
+	}
+	if epoch > in.epoch {
+		return nil, fmt.Errorf("epoch %d is ahead of %d", epoch, in.epoch)
+	}
+	if epoch < in.epoch {
+		return nil, nil
+	}
+	return r, nil
+}
+
+// observed is localTime for an observation, which LastSeen then covers.
+func (in *Ingest) observed(at time.Duration) (time.Time, error) {
+	local, err := in.localTime(at)
+	if err == nil && local.After(in.lastSeen) {
+		in.lastSeen = local
+	}
+	return local, err
 }
 
 // localTime converts a time of the probe to the local clock. Hello's own

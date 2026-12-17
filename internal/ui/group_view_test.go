@@ -276,7 +276,7 @@ func TestRemoteRowsShowTheProbesOwnView(t *testing.T) {
 	if got := sources.forView(v); got != "–" {
 		t.Errorf("source before it is known = %q, want this host's hint left out", got)
 	}
-	target.SetSourceIP("198.51.100.7")
+	target.SetMetadataAt(stats.TargetMetadata{SourceIP: "198.51.100.7"}, time.Now())
 	if got := sources.forView(target.GetView()); got != "198.51.100.7" {
 		t.Errorf("source = %q, want the probe's", got)
 	}
