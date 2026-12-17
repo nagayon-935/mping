@@ -67,6 +67,62 @@ func (h *Entry) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+// Probe is one entry of a hosts file's probes: list. It unmarshals from either
+// a bare scalar string (name and ssh destination are the same) or a mapping
+// with a required 'name' key and optional 'ssh', 'interface' and 'source'
+// keys. Interface and Source are what that host measures through.
+type Probe struct {
+	Name      string
+	SSH       string
+	Interface string
+	Source    string
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler with strict key and value checks,
+// reporting the YAML line number on every error.
+func (p *Probe) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		if value.Tag == "!!null" || strings.TrimSpace(value.Value) == "" {
+			return fmt.Errorf("probe entry: line %d: empty value", value.Line)
+		}
+		p.Name, p.SSH = value.Value, value.Value
+		return nil
+	}
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("probe entry: line %d: expected a string or a mapping with 'name', 'ssh', 'interface' and 'source' keys, got %v", value.Line, value.Kind)
+	}
+	fields := map[string]*string{"name": &p.Name, "ssh": &p.SSH, "interface": &p.Interface, "source": &p.Source}
+	seen := make(map[string]bool)
+	for i := 0; i+1 < len(value.Content); i += 2 {
+		k, val := value.Content[i], value.Content[i+1]
+		if k.Kind != yaml.ScalarNode {
+			return fmt.Errorf("probe entry: line %d: key must be a string", k.Line)
+		}
+		if seen[k.Value] {
+			return fmt.Errorf("probe entry: line %d: duplicate key %q", k.Line, k.Value)
+		}
+		seen[k.Value] = true
+		field, known := fields[k.Value]
+		if !known {
+			return fmt.Errorf("probe entry: line %d: unknown field %q (expected 'name', 'ssh', 'interface' or 'source')", k.Line, k.Value)
+		}
+		if val.Kind != yaml.ScalarNode {
+			return fmt.Errorf("probe entry: line %d: %q must be a string", val.Line, k.Value)
+		}
+		if val.Tag == "!!null" || strings.TrimSpace(val.Value) == "" {
+			return fmt.Errorf("probe entry: line %d: %q must not be empty", val.Line, k.Value)
+		}
+		*field = val.Value
+	}
+	if p.Name == "" {
+		return fmt.Errorf("probe entry: line %d: 'name' field is required", value.Line)
+	}
+	if p.SSH == "" {
+		p.SSH = p.Name
+	}
+	return nil
+}
+
 // Group represents a named host group in the YAML config file.
 type Group struct {
 	Name    string      `yaml:"name"`
@@ -80,6 +136,7 @@ type Document struct {
 	Hosts               []Entry     `yaml:"hosts"`
 	Include             IncludeList `yaml:"include"`
 	Groups              []Group     `yaml:"groups"`
+	Probes              []Probe     `yaml:"probes"`
 	IntervalMs          *int        `yaml:"interval"`
 	TimeoutMs           *int        `yaml:"timeout"`
 	IfaceName           *string     `yaml:"interface"`
@@ -119,15 +176,18 @@ var removedSettings = map[string]string{
 	"event-output": "save a statistics snapshot from the TUI or the Web UI instead; delete the key",
 }
 
-// checkRemovedSettings rejects a document that still uses a removed
-// setting, at the top level or in a host entry, naming its line. Syntax
-// errors are left to the strict decode.
-func checkRemovedSettings(data []byte) error {
+// checkNodes rejects what the strict decode would not explain or notice: a
+// removed setting, at the top level or in a host entry, and an empty probes:
+// entry. Errors name the line. Syntax errors are left to the strict decode.
+func checkNodes(data []byte) error {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil
 	}
-	return findRemovedKey(&root)
+	if err := findRemovedKey(&root); err != nil {
+		return err
+	}
+	return checkNullProbes(&root)
 }
 
 func findRemovedKey(n *yaml.Node) error {
@@ -141,6 +201,32 @@ func findRemovedKey(n *yaml.Node) error {
 	for _, c := range n.Content {
 		if err := findRemovedKey(c); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkNullProbes reports the line of a null entry (e.g. "- ~" or "- ") in
+// probes:, which yaml.v3 drops from []Probe without calling Probe.UnmarshalYAML.
+func checkNullProbes(root *yaml.Node) error {
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "probes" {
+			continue
+		}
+		seq := root.Content[i+1]
+		if seq.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range seq.Content {
+			if item.Kind == yaml.ScalarNode && item.ShortTag() == "!!null" {
+				return fmt.Errorf("probe entry: line %d: empty value", item.Line)
+			}
 		}
 	}
 	return nil
@@ -177,7 +263,7 @@ func Parse(path string) (Document, error) {
 		return doc, nil
 	}
 
-	if err := checkRemovedSettings(data); err != nil {
+	if err := checkNodes(data); err != nil {
 		return Document{}, fmt.Errorf("parse hosts file %q: %w", path, err)
 	}
 	var doc Document

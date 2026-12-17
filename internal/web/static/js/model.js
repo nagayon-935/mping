@@ -9,20 +9,37 @@ export function lossRate(t) {
 }
 
 export const STATUS_LABELS = { crit: "Critical", warn: "Warning", pending: "Waiting", ok: "OK" };
-export const LEVEL_SEVERITY = { crit: 4, warn: 3, pending: 2, ok: 1 };
+export const LEVEL_SEVERITY = { crit: 5, warn: 4, stopped: 3, pending: 2, ok: 1 };
 
-/** Overall status of a target row: the server's current health judgment. */
+/** True for a target of a remote probe whose connection is lost. */
+export function isDisconnected(t) {
+  return t.measurement_state === "disconnected";
+}
+
+/** What a route view says about a target without hops: that its remote probe
+ * is not connected, or else the view's own text for waiting. */
+export function routePlaceholder(t, waiting) {
+  if (isDisconnected(t)) return "Disconnected";
+  return t.measurement_state === "connecting" ? "Connecting…" : waiting;
+}
+
+/**
+ * Overall status of a target row: the server's current health judgment, or
+ * "stopped" when a lost remote probe leaves only an outdated one.
+ */
 export function rowLevel(t) {
+  if (isDisconnected(t)) return "stopped";
   return Object.hasOwn(STATUS_LABELS, t.health?.status) ? t.health.status : "pending";
 }
 
 /** Status shown in live tables, including when measurement ends. */
 export function targetStatus(t) {
-  return t.measurement_state === "stopped" || t.measurement_state === "finished" ? "stopped" : rowLevel(t);
+  return ["stopped", "finished"].includes(t.measurement_state) ? "stopped" : rowLevel(t);
 }
 
 /** Why the target has its rowLevel, as the server explained it. */
 export function statusReason(t) {
+  if (isDisconnected(t)) return "Disconnected from the remote probe; the values shown are the last ones received";
   return t.health?.reason || "Waiting for a completed probe";
 }
 
@@ -96,15 +113,25 @@ export function buildSections(targets, groups) {
         placed.add(id);
       }
     }
-    if (members.length > 0) sections.push({ name: g.name, targets: members });
+    if (members.length > 0) sections.push({ name: g.name, targets: members, probe: g.probe });
   }
   const rest = targets.filter((t) => !placed.has(t.id));
   if (rest.length > 0) sections.push({ name: "Ungrouped", targets: rest });
   return sections;
 }
 
-/** Non-OK counts in display order, with the worst active status first. */
-export function groupSummary(targets) {
+/**
+ * Non-OK counts in display order, with the worst active status first. For a
+ * remote probe without a connection, that state instead: the last judgments
+ * of its targets say nothing then.
+ */
+export function groupSummary(targets, probe) {
+  if (probe && probe.state !== "connected") {
+    const parts = [probe.state];
+    if (probe.last_seen_at) parts.push(`last data ${new Date(probe.last_seen_at).toLocaleTimeString()}`);
+    if (probe.reason) parts.push(probe.reason);
+    return [{ level: probe.state === "disconnected" ? "stopped" : "pending", label: parts.join(" · ") }];
+  }
   const counts = { crit: 0, warn: 0, pending: 0, stopped: 0, ok: 0 };
   for (const target of targets) counts[targetStatus(target)]++;
   if (targets.length > 0 && counts.ok === targets.length) return [{ level: "ok", label: "all OK" }];
@@ -113,7 +140,7 @@ export function groupSummary(targets) {
 }
 
 export function summarize(targets) {
-  const out = { total: targets.length, ok: 0, warn: 0, crit: 0, pending: 0 };
+  const out = { total: targets.length, ok: 0, warn: 0, crit: 0, pending: 0, stopped: 0 };
   for (const t of targets) out[rowLevel(t)]++;
   return out;
 }

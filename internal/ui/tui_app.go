@@ -262,6 +262,10 @@ func (t *tui) handleKey(event *tcell.EventKey, input func(*tcell.EventKey) *tcel
 		t.help.show()
 		return nil
 	}
+	if t.opts.ReadOnly != "" && !typing && strings.ContainsRune("adsSR", event.Rune()) {
+		t.notifyResult(t.opts.ReadOnly, true)
+		return nil
+	}
 	if event.Rune() == 'b' && !typing && t.opts.WebControlURL != "" {
 		t.webAccess.show()
 		return nil

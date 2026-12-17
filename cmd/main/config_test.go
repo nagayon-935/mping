@@ -427,6 +427,10 @@ func setSentinel(fieldName string, v reflect.Value) bool {
 		v.SetBool(true)
 		return true
 	case reflect.Slice:
+		if v.Type() == reflect.TypeFor[[]hostsfile.Probe]() {
+			v.Set(reflect.ValueOf([]hostsfile.Probe{{Name: "sentinel", SSH: "sentinel"}}))
+			return true
+		}
 		if v.Type().Elem().Kind() == reflect.String {
 			v.Set(reflect.ValueOf([]string{"sentinel"}))
 			return true

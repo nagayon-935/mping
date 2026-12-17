@@ -23,6 +23,10 @@ const (
 	// ? 2 : 0). Returned only when --count is set (a bounded, script-friendly
 	// run) and every target finished with zero replies.
 	exitCodeNoResponse = 2
+
+	// exitCodeProbeFailed is returned when a remote probe (--from) never
+	// started measuring or was disconnected at the end.
+	exitCodeProbeFailed = 3
 )
 
 var uiRun = func(opts ui.RunOptions) error { return ui.Run(opts) }
@@ -40,6 +44,9 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 	if len(args) > 0 && args[0] == watchProcessCommand {
 		return runWatchProcess(os.Stdin, out)
 	}
+	if len(args) > 0 && args[0] == probeProcessCommand {
+		return runProbeProcess(os.Stdin, out)
+	}
 
 	sp, code, ok := parseAndLoadHosts(args, out, errOut)
 	if !ok {
@@ -47,11 +54,24 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 	}
 	cfg := sp.cfg
 	if cfg.checkConfig {
+		if _, _, err := remoteProbePlan(cfg, sp.hosts); err != nil {
+			fmt.Fprintf(errOut, "Error: %v\n", err)
+			return 1
+		}
 		if err := printCheckedConfig(out, sp); err != nil {
 			fmt.Fprintf(errOut, "Error: %v\n", err)
 			return 1
 		}
 		return 0
+	}
+	groups := sp.groups
+	remotes, err := newRemoteProbes(cfg, sp.hosts)
+	if err != nil {
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return 1
+	}
+	if remotes != nil {
+		groups = remotes.groups()
 	}
 	env, code, ok := prepareRunEnv(cfg, sp.hosts, out, errOut)
 	if !ok {
@@ -72,7 +92,7 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 		rc:      newReloadCoordinator(sp.fs, sp.cliCfg, sp.cliHosts),
 		watched: sp.watched,
 		ids:     &pinger.IDAllocator{}, startedAt: time.Now().UTC(),
-		cfg: cfg, hosts: sp.hosts, groups: sp.groups, env: env,
+		cfg: cfg, hosts: sp.hosts, groups: groups, env: env, remote: remotes,
 		activePortSpecsRaw: cfg.portSpecs,
 	}
 
@@ -101,6 +121,9 @@ func run(args []string, out io.Writer, errOut io.Writer) int {
 			if s.cfg.count > 0 && !anyReply {
 				return exitCodeNoResponse
 			}
+			if !printProbeSummary(out, s.remote) {
+				return exitCodeProbeFailed
+			}
 			return 0
 		}
 	}
@@ -119,10 +142,12 @@ func printExitSummary(out io.Writer, targets []*stats.TargetStats) bool {
 		v := t.GetViewWindow(0)
 		// Recv counts unique, on-time replies. Duplicates add no receipt,
 		// and late replies belong to probes already counted in Loss.
-		unanswered := max(0, v.Sent-v.Recv)
+		// The outcome of interrupted probes is unknown, not a loss.
+		known := max(0, v.Sent-v.Interrupted)
+		unanswered := max(0, known-v.Recv)
 		lossRate := 0.0
-		if v.Sent > 0 {
-			lossRate = (float64(min(unanswered, v.Sent)) / float64(v.Sent)) * 100
+		if known > 0 {
+			lossRate = (float64(unanswered) / float64(known)) * 100
 		}
 		fmt.Fprintf(out, "%s (%s): %d packets transmitted, %d received", v.Host, v.IP, v.Sent, v.Recv)
 		// Mirrors ping.c's "+N duplicates" / "N packets out of wait time":
@@ -136,6 +161,9 @@ func printExitSummary(out io.Writer, targets []*stats.TargetStats) bool {
 		}
 		if inFlight := unanswered - v.Loss; inFlight > 0 {
 			fmt.Fprintf(out, ", %d in flight at exit counted as lost", inFlight)
+		}
+		if v.Interrupted > 0 {
+			fmt.Fprintf(out, ", %d interrupted by the lost connection", v.Interrupted)
 		}
 		fmt.Fprintln(out)
 		if v.Recv > 0 {

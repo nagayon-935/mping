@@ -42,7 +42,9 @@ func (s *supervisor) archiveTarget(target *stats.TargetStats) {
 // or at removal for an archived target).
 func (s *supervisor) newReportTarget(t *stats.TargetStats) report.Target {
 	record := report.NewTarget(t)
-	record.SourceIP = s.cfg.sources.resolve(record.Statistics.IP)
+	if record.Statistics.Probe == "" {
+		record.SourceIP = s.cfg.sources.resolve(record.Statistics.IP)
+	}
 	return record
 }
 
@@ -106,6 +108,7 @@ func (s *supervisor) captureReport(selectedID uint64) (report.Report, error) {
 			r.HTTPChecks = stats.HTTPCheckSummaries(s.httpChecker.Results())
 		}
 	}
+	r.Probes = s.cfg.remote.report()
 	r.CaptureCompletedAt = time.Now().UTC()
 	return r, nil
 }

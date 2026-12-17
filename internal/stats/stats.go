@@ -42,6 +42,7 @@ type TargetStats struct {
 	ipHistory       []IPChange
 	ipChanges       int
 	cancelled       int
+	interrupted     int // the part of cancelled lost with a remote probe connection
 
 	ip          string
 	asn         string
@@ -85,11 +86,14 @@ type TargetStats struct {
 	eventsDropped    int
 	probeEpoch       uint64 // Reset invalidates every probe from the previous window.
 	displayName      string
+	probe            string // see SetProbe
+	sourceIP         string // see SetMetadataAt
 	resolveAddress   string
 	health           targetHealth
 	historyTimes     []int64
 	measurementState string
 	eventSink        func(Event)
+	probeObserver    func(ProbeEvent)
 
 	mu sync.RWMutex
 }
@@ -126,6 +130,14 @@ func (t *TargetStats) MTR() *MTRStats {
 // SetIP records the resolved IP, tracking changes and clearing estimates for another IP.
 func (t *TargetStats) SetIP(ip string) {
 	t.mu.Lock()
+	changed := t.setIPLocked(ip, time.Now())
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
+}
+
+func (t *TargetStats) setIPLocked(ip string, at time.Time) bool {
 	changed := false
 	if t.pathMTU.IP != "" && t.pathMTU.IP != ip {
 		t.pathMTU = PathMTUInfo{}
@@ -133,16 +145,55 @@ func (t *TargetStats) SetIP(ip string) {
 	}
 	if t.ip != ip {
 		changed = true
-		t.recordEventLocked("dns", "IP: "+t.ip+" → "+ip)
+		t.recordEventLocked(at, "dns", "IP: "+t.ip+" → "+ip)
 		if t.ip != "" {
 			t.ipChanges++
 			t.asn, t.country, t.org, t.ptr = "", "", "", ""
 		}
-		t.ipHistory = append(t.ipHistory, IPChange{At: time.Now(), IP: ip})
+		t.ipHistory = append(t.ipHistory, IPChange{At: at, IP: ip})
 		if len(t.ipHistory) > 64 {
 			t.ipHistory = append([]IPChange(nil), t.ipHistory[len(t.ipHistory)-64:]...)
 		}
 		t.ip = ip
+	}
+	return changed
+}
+
+// TargetMetadata describes the current destination and the path used to reach it.
+type TargetMetadata struct {
+	IP, ASN, Country, Org, PTR string
+	SourceIP                   string
+	IfaceMTU                   int
+}
+
+func (t *TargetStats) metadataLocked() TargetMetadata {
+	return TargetMetadata{
+		IP: t.ip, ASN: t.asn, Country: t.country, Org: t.org, PTR: t.ptr,
+		SourceIP: t.sourceIP, IfaceMTU: t.ifaceMTU,
+	}
+}
+
+// Metadata returns the address information and time of the last IP change
+// without copying the route, ping samples or IP history.
+func (t *TargetStats) Metadata() (TargetMetadata, time.Time) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	var at time.Time
+	if n := len(t.ipHistory); n > 0 {
+		at = t.ipHistory[n-1].At
+	}
+	return t.metadataLocked(), at
+}
+
+// SetMetadataAt applies a whole remote report under one lock so readers
+// never see a new destination paired with the previous source or MTU.
+func (t *TargetStats) SetMetadataAt(m TargetMetadata, at time.Time) {
+	t.mu.Lock()
+	changed := t.setIPLocked(m.IP, at)
+	if t.metadataLocked() != m {
+		t.asn, t.country, t.org, t.ptr = m.ASN, m.Country, m.Org, m.PTR
+		t.sourceIP, t.ifaceMTU = m.SourceIP, m.IfaceMTU
+		changed = true
 	}
 	t.mu.Unlock()
 	if changed {
@@ -282,12 +333,12 @@ func (t *TargetStats) OnSuccess(rtt time.Duration, ttl int) {
 	defer bumpGeneration()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.onSuccessLocked(rtt, ttl)
+	t.onSuccessLocked(time.Now(), rtt, ttl)
 }
 
-func (t *TargetStats) onSuccessLocked(rtt time.Duration, ttl int) {
+func (t *TargetStats) onSuccessLocked(now time.Time, rtt time.Duration, ttl int) {
 	if t.lastError != "" {
-		t.recordEventLocked("recovery", "Ping replies resumed")
+		t.recordEventLocked(now, "recovery", "Ping replies resumed")
 	}
 	// RFC 1889 Jitter Calculation: J = J + (|D| - J) / 16
 	if t.recv > 0 {
@@ -298,7 +349,6 @@ func (t *TargetStats) onSuccessLocked(rtt time.Duration, ttl int) {
 	t.lastRTT = rtt
 	t.lastTTL = ttl
 	t.rtt.record(rtt)
-	now := time.Now()
 	t.appendHistoryLocked(rtt, now)
 	t.recordOutcomeLocked(now, true)
 
@@ -333,21 +383,21 @@ func (t *TargetStats) OnFailure(reason string) {
 	defer bumpGeneration()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.onFailureLocked(reason)
+	t.onFailureLocked(time.Now(), reason)
 }
 
-func (t *TargetStats) onFailureLocked(reason string) {
+func (t *TargetStats) onFailureLocked(now time.Time, reason string) {
 	t.loss++
-	t.lastLossTime = time.Now()
+	t.lastLossTime = now
 	t.lastFailureReason = reason
 	// Keep a more specific failure, including a DNS error, until a reply
 	// succeeds or another specific failure replaces it.
 	if reason != PingTimeoutReason || t.lastError == "" {
 		t.lastError = reason
 	}
-	t.recordEventLocked("ping", reason)
-	t.appendHistoryLocked(0, t.lastLossTime)
-	t.recordOutcomeLocked(t.lastLossTime, false)
+	t.recordEventLocked(now, "ping", reason)
+	t.appendHistoryLocked(0, now)
+	t.recordOutcomeLocked(now, false)
 }
 
 // Reset starts a new statistics window, invalidating outstanding probes.
@@ -374,9 +424,10 @@ func (t *TargetStats) reset(keepRoute bool) {
 		now = t.windowStartedAt.Add(time.Nanosecond)
 	}
 	t.windowStartedAt = now
-	t.recordEventLocked("reset", "Statistics reset")
+	t.recordEventLocked(now, "reset", "Statistics reset")
 	t.sent = 0
 	t.cancelled = 0
+	t.interrupted = 0
 	t.recv = 0
 	t.loss = 0
 	t.duplicates = 0
@@ -418,8 +469,20 @@ func (t *TargetStats) SetDisplayName(name string) {
 		return
 	}
 	t.displayName = name
-	t.recordEventLocked("renamed", "Display name changed to "+name)
+	t.recordEventLocked(time.Now(), "renamed", "Display name changed to "+name)
 	bumpGeneration()
+}
+
+// SetProbe names the remote probe that measures this target; "" means that
+// mping measures it itself.
+func (t *TargetStats) SetProbe(name string) {
+	t.mu.Lock()
+	changed := t.probe != name
+	t.probe = name
+	t.mu.Unlock()
+	if changed {
+		bumpGeneration()
+	}
 }
 
 // SetResolveAddress sets the address used for name resolution and auxiliary probes.

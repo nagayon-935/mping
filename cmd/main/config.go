@@ -48,8 +48,12 @@ type config struct {
 	thresholds                       stats.Thresholds
 	healthFailures, healthRecoveries int
 	healthWindow                     time.Duration
-	checkConfig                      bool // CLI only and read once at startup.
-	httpFollowRedirects              bool
+	// from holds the --from flag values (without "local"); probes is the
+	// resolved list to run, from --from or the hosts file's probes:.
+	from                []string
+	probes              []probeSpec
+	checkConfig         bool // CLI only and read once at startup.
+	httpFollowRedirects bool
 }
 
 // applyDocToCfg applies YAML document fields to cfg, respecting CLI flag
@@ -83,6 +87,11 @@ func applyDocToCfg(cfg config, fs *pflag.FlagSet, doc hostsfile.Document) (confi
 	if err := syncDuration(fs, "duration", doc.Duration, &cfg.duration); err != nil {
 		return cfg, err
 	}
+	probes, err := resolveProbes(cfg.from, fs.Changed("from"), doc.Probes)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.probes = probes
 	cfg.thresholds = overlayThresholdsDoc(cfg.thresholds, fs, doc.Thresholds)
 	if cfg.ipv4Only && cfg.ipv6Only {
 		return cfg, fmt.Errorf("cannot use both -4 and -6")

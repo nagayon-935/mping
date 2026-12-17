@@ -17,6 +17,8 @@ type TargetSummary struct {
 	ID               uint64    `json:"id"`
 	StartedAt        time.Time `json:"started_at"`
 	Cancelled        int       `json:"cancelled,omitempty"`
+	Interrupted      int       `json:"interrupted,omitempty"` // the part of cancelled lost with a probe connection
+	Probe            string    `json:"probe,omitempty"`       // remote probe name; absent for mping itself
 	Host             string    `json:"host"`
 	IP               string    `json:"ip"`
 	ASN              string    `json:"asn,omitempty"`
@@ -131,7 +133,7 @@ func TargetSummaryFromView(v TargetView) TargetSummary {
 
 	return TargetSummary{
 		Health: v.Health, Levels: v.Levels, MeasurementState: v.MeasurementState,
-		ID: v.ID, StartedAt: v.StartedAt, Cancelled: v.Cancelled,
+		ID: v.ID, StartedAt: v.StartedAt, Cancelled: v.Cancelled, Interrupted: v.Interrupted, Probe: v.Probe,
 		Host:             v.Host,
 		IP:               v.IP,
 		ASN:              v.ASN,

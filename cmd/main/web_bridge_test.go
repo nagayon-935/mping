@@ -262,7 +262,7 @@ func TestWebGroupsIsEmptyWithoutGroups(t *testing.T) {
 	}
 }
 
-func TestCheckWebReloadDrift(t *testing.T) {
+func TestWebReloadDriftText(t *testing.T) {
 	on := func(port int) config { return config{webEnabled: true, webPort: port} }
 	off := func(port int) config { return config{webEnabled: false, webPort: port} }
 	tests := []struct {
@@ -279,10 +279,10 @@ func TestCheckWebReloadDrift(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := checkWebReloadDrift(tt.active, tt.reloaded)
+			got := webReloadDriftText(tt.active, tt.reloaded)
 
 			if (got != "") != tt.wantWarned {
-				t.Fatalf("checkWebReloadDrift = %q, want warned=%v", got, tt.wantWarned)
+				t.Fatalf("webReloadDriftText = %q, want warned=%v", got, tt.wantWarned)
 			}
 			if tt.wantWarned && !strings.Contains(got, "restart") {
 				t.Errorf("warning %q does not mention a restart", got)

@@ -178,12 +178,20 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			sock.Close()
 		}
 	}()
+	// Zero pauses probing until discovery succeeds. The last known route
+	// can still be displayed while probing is paused.
 	hopCount := 0
-	waitingForRoute := false
-
-	// sendFailed marks an error shown because no probe could be sent; the
-	// next round that sends clears it.
-	var sendFailed bool
+	var length lengthCheck
+	roundFailed := func(err error) {
+		length = lengthCheck{}
+		// A send outage can recover on the next probe. Other failures
+		// require a fresh discovery before we can probe again.
+		var sendErr *routeSendError
+		if !errors.As(err, &sendErr) {
+			hopCount = 0
+		}
+		mtr.SetError(err.Error())
+	}
 	// routeDest is the destination the displayed route belongs to. It is
 	// tracked apart from sock/dest so a failed socket open for a new
 	// destination cannot leave the previous destination's route behind.
@@ -205,6 +213,11 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			routeDest, dest = current, current
 		}
 	}
+	checkFlap := func(prevIPs []string) {
+		if changed, desc := mtr.CheckFlap(prevIPs, time.Now()); changed && cfg.OnFlap != nil {
+			cfg.OnFlap(ts.DisplayName(), desc)
+		}
+	}
 	rediscover := func() {
 		adoptResolved()
 		current := ts.EffectiveAddress()
@@ -216,15 +229,14 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 				sock, dest = nil, ""
 			}
 			mtr.TruncateLen(0)
-			hopCount, haveRoute, sendFailed = 0, false, false
+			hopCount, haveRoute = 0, false
 			routeDest = current
 		}
 		if sock == nil {
 			next, err := prober.OpenHopSocket(ctx, current)
 			if err != nil {
-				waitingForRoute = true
 				if ctx.Err() == nil {
-					mtr.SetError(err.Error())
+					roundFailed(err)
 				}
 				return
 			}
@@ -235,32 +247,18 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 		if ctx.Err() != nil {
 			return
 		}
-		var sendErr *routeSendError
-		if err != nil && !errors.As(err, &sendErr) {
-			waitingForRoute = true
-			mtr.SetError(err.Error())
-			return
-		}
-		waitingForRoute = false
-		// A round where nothing could be sent keeps its slots for later
-		// probes but must not look like a clean, silent route, and it has
-		// no new path to compare for flaps.
-		first := !haveRoute
+		// Even a failed discovery can return slots for later probes.
 		hopCount = newHopCount
-		if sendErr != nil {
-			sendFailed = true
-			mtr.SetError(err.Error())
+		if err != nil {
+			roundFailed(err)
 			return
 		}
-		sendFailed = false
-		haveRoute = true
+		length = lengthCheck{}
 		mtr.SetError("")
-		if first {
-			return
+		if haveRoute {
+			checkFlap(prevIPs)
 		}
-		if changed, desc := mtr.CheckFlap(prevIPs, time.Now()); changed && cfg.OnFlap != nil {
-			cfg.OnFlap(ts.DisplayName(), desc)
-		}
+		haveRoute = true
 	}
 	rediscover()
 
@@ -270,7 +268,6 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 	// (or retries a socket that failed to open) here.
 	probeTicker := time.NewTicker(cfg.ProbeInterval)
 	defer probeTicker.Stop()
-	probeC := probeTicker.C
 
 	for {
 		select {
@@ -278,7 +275,7 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 			return
 		case <-rediscoverTicker.C:
 			rediscover()
-		case <-probeC:
+		case <-probeTicker.C:
 			// Follow a DNS change (or retry a socket that failed to
 			// open) at the probe tick, not at the next rediscovery.
 			adoptResolved()
@@ -286,22 +283,27 @@ func runTarget(ctx context.Context, prober HopProber, ts *stats.TargetStats, cfg
 				rediscover()
 				continue
 			}
-			if !cfg.PathOnly && hopCount > 0 && !waitingForRoute {
-				err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
-				var sendErr *routeSendError
-				switch {
-				case ctx.Err() != nil:
-				case errors.As(err, &sendErr):
-					// Nothing could be sent this round: show it, but keep
-					// probing so the route resumes as soon as sends work.
-					sendFailed = true
-					mtr.SetError(err.Error())
-				case err != nil:
-					waitingForRoute = true
-					mtr.SetError(err.Error())
-				case sendFailed:
-					sendFailed = false
-					mtr.SetError("")
+			if cfg.PathOnly || hopCount == 0 {
+				continue
+			}
+			replies, err := probe(ctx, prober, sock, mtr, dest, hopCount, cfg, sem, ann)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				roundFailed(err)
+				continue
+			}
+			mtr.SetError("")
+			ttl := destTTL(replies)
+			if n := length.observe(ttl, hopCount); n > 0 {
+				prevIPs := mtr.RouteSnapshot()
+				hopCount = n
+				mtr.TruncateLen(n)
+				ip := replies[ttl-1].SrcIP
+				mtr.SetIP(n, ip, ann.cached(ip))
+				if haveRoute && lostRouter(prevIPs, n, ip) {
+					checkFlap(prevIPs)
 				}
 			}
 		}

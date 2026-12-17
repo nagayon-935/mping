@@ -110,6 +110,9 @@ type RunOptions struct {
 	// Groups defines named groups of targets for grouped display.
 	// Nil means flat (ungrouped) layout.
 	Groups []TargetGroup
+	// ReadOnly, when set, is why the keys that change the measurements
+	// (a, d, s, S, R) are refused.
+	ReadOnly string
 }
 
 // Run starts the TUI application with the given options.

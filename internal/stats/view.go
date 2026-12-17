@@ -19,8 +19,11 @@ type TargetView struct {
 	IPHistory        []IPChange
 	IPChanges        int
 	Cancelled        int
+	Interrupted      int // the part of Cancelled whose result was lost with a remote probe connection
 
 	Host             string
+	Probe            string // the remote probe measuring the target, "" for mping itself
+	SourceIP         string // only known here for a remote probe
 	IP               string
 	ASN              string
 	Country          string
@@ -67,9 +70,12 @@ func (t *TargetStats) viewLocked(n int) TargetView {
 	// MTRStats carries its own lock; snapshot it while the target reference
 	// is protected by TargetStats.mu.
 	if t.mtrStats != nil {
-		view.MTRHops = t.mtrStats.View()
-		view.MTRFlapCount, view.MTRLastFlapAt, view.MTRLastFlapDesc = t.mtrStats.FlapInfo()
-		view.MTRError = t.mtrStats.Error()
+		route := t.mtrStats.Snapshot()
+		view.MTRHops = route.Hops
+		view.MTRFlapCount = route.FlapCount
+		view.MTRLastFlapAt = route.LastFlapAt
+		view.MTRLastFlapDesc = route.LastFlapDesc
+		view.MTRError = route.Error
 	}
 	return view
 }
@@ -100,7 +106,10 @@ func (t *TargetStats) pingViewLocked(n int) TargetView {
 		StartedAt:        t.startedAt,
 		WindowStartedAt:  t.windowStartedAt,
 		Cancelled:        t.cancelled,
+		Interrupted:      t.interrupted,
 		Host:             t.displayNameLocked(),
+		Probe:            t.probe,
+		SourceIP:         t.sourceIP,
 		IP:               t.ip,
 		ASN:              t.asn,
 		Country:          t.country,

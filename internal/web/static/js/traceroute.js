@@ -1,15 +1,18 @@
 import { el, statusChip } from "./dom.js";
 import { sameValues, syncChildren } from "./live_rows.js";
-import { formatASN, targetAddress } from "./model.js";
+import { formatASN, isDisconnected, routePlaceholder, targetAddress } from "./model.js";
 
 /** The discovered hops of one target (mtr_hops). AS and PTR annotations
  * follow the current feature flags. */
 export function tracePath(target, features) {
   const hops = target.mtr_hops ?? [];
-  const failure = target.mtr_error && el("div", { className: "trace-message" },
-    statusChip("warn", "Route discovery failed"), el("p", { text: target.mtr_error }));
+  const message = (level, label, ...details) =>
+    el("div", { className: "trace-message" }, statusChip(level, label), ...details);
+  const disconnected = isDisconnected(target) && message("stopped", "Disconnected");
+  const failure = target.mtr_error && message("warn", "Route discovery failed", el("p", { text: target.mtr_error }));
   if (!hops.length) {
-    return failure || el("div", { className: "trace-message" }, statusChip("pending", "Discovering…"));
+    if (disconnected && failure) return el("div", { className: "trace-result" }, disconnected, failure);
+    return disconnected || failure || message("pending", routePlaceholder(target, "Discovering…"));
   }
   const noReply = hops.filter((hop) => !hop.ip).length;
   const summary = `${hops.length} ${hops.length === 1 ? "hop" : "hops"} · ${noReply} no reply`;
@@ -33,7 +36,7 @@ export function tracePath(target, features) {
       el("span", { className: "trace-number", text: String(hop.ttl), attrs: { "aria-label": `Hop ${hop.ttl}` } }), identity,
       destination && el("span", { className: "trace-tag", text: "Destination" })));
   }
-  return el("div", { className: "trace-result" }, failure,
+  return el("div", { className: "trace-result" }, disconnected, failure,
     el("p", { className: "trace-summary", text: summary }), list);
 }
 
@@ -82,7 +85,7 @@ export function renderTraceroutes(container, targets, features, selectedId = nul
     for (const target of targets) {
       // The same snapshot also carries per-hop statistics, but a trace only
       // shows identities and the discovery result.
-      const values = [target.host, target.ip, target.mtr_error];
+      const values = [target.host, target.ip, target.mtr_error, target.measurement_state];
       for (const hop of target.mtr_hops ?? []) {
         values.push(hop.ttl, hop.ip, features.ptr && hop.ptr, features.asn && hop.asn, features.asn && hop.org);
       }

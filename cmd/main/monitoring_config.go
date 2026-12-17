@@ -58,7 +58,7 @@ func validateBinding(cfg config) error {
 	}
 	if cfg.ifaceName != "" {
 		if _, err := interfaceByName(cfg.ifaceName); err != nil {
-			return fmt.Errorf("interface: %w", err)
+			return fmt.Errorf("interface %s: %w", cfg.ifaceName, err)
 		}
 	}
 	return nil
@@ -72,6 +72,16 @@ func printCheckedConfig(out io.Writer, sp startupParams) error {
 		targets[i] = map[string]string{"host": spec.Host, "address": spec.resolveAddr(), "name": spec.display()}
 	}
 	cfg := sp.cfg
+	probes := make([]map[string]string, len(cfg.probes))
+	for i, p := range cfg.probes {
+		probes[i] = map[string]string{"name": p.name, "ssh": p.ssh}
+		if p.iface != "" {
+			probes[i]["interface"] = p.iface
+		}
+		if p.source != "" {
+			probes[i]["source"] = p.source
+		}
+	}
 	groups := make([]map[string]any, len(sp.groups))
 	for i, group := range sp.groups {
 		names := []string{}
@@ -88,6 +98,7 @@ func printCheckedConfig(out io.Writer, sp startupParams) error {
 		"valid": true, "target_count": len(targets), "targets": targets,
 		"groups": groups, "cli_overrides": overrides,
 		"settings": map[string]any{
+			"probes":      probes,
 			"interval_ms": cfg.intervalMs, "timeout_ms": cfg.timeoutMs,
 			"size": cfg.packetSize, "count": cfg.count, "duration": cfg.duration.String(),
 			"interface": cfg.ifaceName, "source": cfg.sourceAddr,

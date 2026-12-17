@@ -20,8 +20,7 @@ type Event struct {
 	Message  string    `json:"message"`
 }
 
-func (t *TargetStats) recordEventLocked(kind, message string) {
-	now := time.Now()
+func (t *TargetStats) recordEventLocked(now time.Time, kind, message string) {
 	e := Event{At: now, TargetID: t.id, Kind: kind, Message: message, Count: 1, LastAt: now}
 	if t.health.configured && kind == "ping" && len(t.events) > 0 {
 		// Health transitions can sit between two identical probe failures.
@@ -64,7 +63,7 @@ func (t *TargetStats) SetEventSink(sink func(Event)) {
 func (t *TargetStats) RecordEvent(kind, message string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.recordEventLocked(kind, message)
+	t.recordEventLocked(time.Now(), kind, message)
 	bumpGeneration()
 }
 

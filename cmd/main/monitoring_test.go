@@ -213,3 +213,30 @@ func TestCheckConfigDNSServerPort(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckConfigValidatesRemotePlan(t *testing.T) {
+	path := writeHostsYAML(t, "probes: [tokyo]\nhosts: ['a{1..1024}', 'b{1..1024}', 'c{1..1024}', 'd{1..1024}']\n")
+	invalidSource := writeHostsYAML(t, "hosts: ['::1']\nprobes:\n  - name: tokyo\n    source: fe80::1%bad/zone\n")
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"limit", []string{"-f", path}, ""},
+		{"YAML plus CLI exceeds limit", []string{"-f", path, "extra"}, "up to 4096 hosts, got 4097"},
+		{"invalid source zone", []string{"-f", invalidSource}, "encode start: source: invalid address"},
+		{"invalid target", []string{"--from", "tokyo", "bad name"}, "bad name"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			code := run(append([]string{"--check-config"}, tt.args...), &out, &errOut)
+			if tt.wantErr == "" {
+				if code != 0 || !strings.Contains(out.String(), `"valid": true`) {
+					t.Fatalf("code=%d, stderr=%q, stdout=%q", code, errOut.String(), out.String())
+				}
+			} else if code != 1 || !strings.Contains(errOut.String(), tt.wantErr) || out.Len() != 0 {
+				t.Fatalf("code=%d, stderr=%q, stdout=%q", code, errOut.String(), out.String())
+			}
+		})
+	}
+}

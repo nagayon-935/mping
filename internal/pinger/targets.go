@@ -3,7 +3,7 @@ package pinger
 import (
 	"context"
 	"fmt"
-	"os"
+	"math/rand/v2"
 	"sync"
 
 	"github.com/nagayon-935/mping/internal/stats"
@@ -15,14 +15,31 @@ import (
 // replies for a removed worker. Exhaustion fails safely instead of aliasing.
 // Echo IDs occupy [0, 32768); reusable route IDs occupy [32768, 65536).
 type IDAllocator struct {
-	mu     sync.Mutex
-	echo   int
-	trace  int
-	traces map[int]bool
+	mu      sync.Mutex
+	started bool
+	offset  int // see start
+	echo    int
+	trace   int
+	traces  map[int]bool
 }
 
 // idPartitionSize splits the 16-bit wire ID space equally between echo and route probes.
 const idPartitionSize = 1 << 15
+
+// randomIDOffset picks where a session starts numbering, swappable in tests.
+var randomIDOffset = func() int { return rand.IntN(idPartitionSize) }
+
+// start returns the session's offset into both partitions. Raw ICMP sockets
+// see the replies to every process on the host, so two mping processes must
+// not walk through the same IDs. Process IDs would not separate them: those
+// of processes started together are adjacent, and each container starts at 1.
+// The caller holds mu.
+func (a *IDAllocator) start() int {
+	if !a.started {
+		a.started, a.offset = true, randomIDOffset()
+	}
+	return a.offset
+}
 
 func (a *IDAllocator) echoID() (int, error) {
 	a.mu.Lock()
@@ -30,9 +47,7 @@ func (a *IDAllocator) echoID() (int, error) {
 	if a.echo >= idPartitionSize {
 		return 0, fmt.Errorf("session echo IDs exhausted; restart mping")
 	}
-	// Offset by the process ID: raw ICMP sockets see every echo reply on the
-	// host, so two mping processes numbering from 0 would share IDs.
-	id := (os.Getpid() + a.echo) % idPartitionSize
+	id := (a.start() + a.echo) % idPartitionSize
 	a.echo++
 	return id, nil
 }
@@ -44,9 +59,7 @@ func (a *IDAllocator) traceID() int {
 		a.traces = make(map[int]bool)
 	}
 	for range idPartitionSize {
-		// Offset by the process ID, like echo IDs: other mping processes
-		// see these replies too.
-		id := idPartitionSize + (os.Getpid()+a.trace)%idPartitionSize
+		id := idPartitionSize + (a.start()+a.trace)%idPartitionSize
 		a.trace++
 		if !a.traces[id] {
 			a.traces[id] = true

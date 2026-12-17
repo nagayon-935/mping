@@ -11,14 +11,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nagayon-935/mping/internal/pinger"
 	"github.com/nagayon-935/mping/internal/stats"
 	"github.com/nagayon-935/mping/internal/web"
 )
 
 // TestMain lets the test binary stand in for mping as the web UI process:
 // spawnWebProcess runs os.Executable(), which here is this binary. The same
-// goes for the hosts-file watch process (watchPathsViaProcess).
+// goes for the hosts-file watch process (watchPathsViaProcess) and for the
+// mping a fake ssh runs on the "remote" host (see remote_probe_test.go).
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == probeProcessCommand {
+		if mode := os.Getenv(fakePingerEnv); mode != "" {
+			newPinger = func(targets []*stats.TargetStats, _ pinger.Options) pingerController {
+				return &fakeProbePinger{targets: targets, fail: mode == "fail"}
+			}
+		}
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && (os.Args[1] == webProcessCommand || os.Args[1] == watchProcessCommand) {
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	}

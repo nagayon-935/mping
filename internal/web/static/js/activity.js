@@ -6,7 +6,7 @@ import { badgeIcon, el, fetchJSON, statusChip } from "./dom.js";
 import { createVisibilityPoller, loadErrorMsg, SESSION_ENDED_MSG } from "./poller.js";
 import { STATUS_LABELS, targetAddress } from "./model.js";
 import { formatTime } from "./time.js";
-import { activityItems, formatDuration, lastHourSummary, recentAcrossHosts } from "./activity_model.js";
+import { activityItems, formatDuration, lastHourSummary, levelSince, recentAcrossHosts } from "./activity_model.js";
 
 /** "△ host" with the level spelled out for screen readers. */
 function whoChip(level, who) {
@@ -34,11 +34,12 @@ function stateItem(item, onSelect) {
   });
   select.addEventListener("click", () => onSelect(target.id));
   const duration = formatDuration(durationMs);
+  const since = levelSince(target);
   return el("li", { className: `activity-item lvl-${level}` },
     statusChip(level),
     el("span", { className: "activity-host" }, select, address ? el("span", { className: "activity-reason", text: ` ${address}` }) : null),
     el("span", { className: "activity-duration", text: duration === "–" ? "" : `for ${duration}`,
-      attrs: { title: target.health?.since ? `Since ${formatTime(target.health.since)}` : "" } }));
+      attrs: { title: since ? `Since ${formatTime(since)}` : "" } }));
 }
 
 function statesSection(targets, mode, onSelect) {

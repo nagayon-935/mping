@@ -146,3 +146,23 @@ func TestDeleteWithoutTargetCallbackKeepsTableFocus(t *testing.T) {
 		t.Fatalf("delete without OnDeleteTarget opened a host prompt: page=%q", page)
 	}
 }
+
+func TestReadOnlySessionRefusesMeasurementKeys(t *testing.T) {
+	ui := newTUI(RunOptions{
+		Targets: []*stats.TargetStats{stats.NewTargetStats("a")}, ReadOnly: "not with --from",
+		OnStop: func() { t.Error("stopped") }, OnReset: func() { t.Error("reset") },
+	})
+	ui.session = newUISession()
+	defer func() { ui.session.Stop(); ui.session.Wait() }()
+	ui.buildLayout()
+	ui.buildDialogs()
+	input := newInputHandler(ui.inputDeps())
+	for i, r := range "adsSR" {
+		if got := ui.handleKey(tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone), input); got != nil {
+			t.Errorf("%c was passed on", r)
+		}
+		if n := len(ui.vs.errorLogs); n != i+1 || !strings.Contains(ui.vs.errorLogs[i], "not with --from") {
+			t.Fatalf("after %c the log is %q, want the reason added", r, ui.vs.errorLogs)
+		}
+	}
+}

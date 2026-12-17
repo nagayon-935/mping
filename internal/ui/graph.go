@@ -55,13 +55,22 @@ func newGraphView(targets []*stats.TargetStats, interval time.Duration) *graphVi
 	}
 }
 
+// graphLabel marks a graph that no longer advances: the samples are drawn
+// without their times, so the gap since the last one would not show.
+func graphLabel(v stats.TargetView) string {
+	if v.MeasurementState == stats.StateDisconnected {
+		return v.Host + " (disconnected, not updating)"
+	}
+	return v.Host
+}
+
 // buildDetailSeries snapshots the ping and port-check histories for the
 // details graph, whose layout depends on the number of live ports.
 func (g *graphView) buildDetailSeries(historyWindow int) []graphSeries {
 	out := make([]graphSeries, 0, len(g.targets))
 	for _, t := range g.targets {
 		v := t.GetViewWindow(historyWindow)
-		out = append(out, graphSeries{label: v.Host, history: v.History, lastRTT: v.LastRTT, thresholds: v.Thresholds})
+		out = append(out, graphSeries{label: graphLabel(v), history: v.History, lastRTT: v.LastRTT, thresholds: v.Thresholds})
 		for _, port := range v.PortResults {
 			out = append(out, graphSeries{label: fmt.Sprintf("%s %d/%s", v.Host, port.Port, port.Protocol), history: port.History, lastRTT: port.RTT, thresholds: v.Thresholds})
 		}
@@ -80,7 +89,7 @@ func (g *graphView) visiblePingSeries(start, end, historyWindow int) ([]graphSer
 			continue
 		}
 		view := t.GetPingViewWindow(historyWindow)
-		series = append(series, graphSeries{label: view.Host, history: view.History, lastRTT: view.LastRTT, thresholds: view.Thresholds})
+		series = append(series, graphSeries{label: graphLabel(view), history: view.History, lastRTT: view.LastRTT, thresholds: view.Thresholds})
 	}
 	return series, max(peak, windowMax(series, historyWindow))
 }

@@ -15,6 +15,8 @@ import {
   formatPct,
   formatASN,
   buildSections,
+  groupSummary,
+  targetStatus,
   summarize,
   matchesFilter,
   tokenFromHash,
@@ -124,7 +126,7 @@ test("buildSections drops groups left empty", () => {
 
 test("summarize counts targets per level", () => {
   const ts = [target(health("ok")), target(health("warn")), target(health("crit")), target()];
-  assert.deepEqual(summarize(ts), { total: 4, ok: 1, warn: 1, crit: 1, pending: 1 });
+  assert.deepEqual(summarize(ts), { total: 4, ok: 1, warn: 1, crit: 1, pending: 1, stopped: 0 });
 });
 
 test("matchesFilter searches host, IP, PTR and AS fields case-insensitively", () => {
@@ -218,3 +220,14 @@ test("formatASN joins ASN and organisation cleanly", () => {
   assert.equal(formatASN(null, undefined), "");
 });
 
+
+test("a remote probe without a connection hides its targets' last judgments", () => {
+  const ts = [{ id: 1, health: { status: "ok" }, measurement_state: "disconnected" }];
+  const [section] = buildSections(ts, [{ name: "tokyo", target_ids: [1], probe: { state: "disconnected", reason: "ssh failed" } }]);
+  assert.deepEqual(groupSummary(section.targets, section.probe), [{ level: "stopped", label: "disconnected · ssh failed" }]);
+  assert.deepEqual(groupSummary(ts, { state: "connecting" }), [{ level: "pending", label: "connecting" }]);
+  assert.equal(targetStatus(ts[0]), "stopped");
+  assert.equal(rowLevel(ts[0]), "stopped");
+  assert.deepEqual(summarize(ts), { total: 1, ok: 0, warn: 0, crit: 0, pending: 0, stopped: 1 });
+  assert.match(statusReason(ts[0]), /^Disconnected/);
+});

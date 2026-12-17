@@ -18,7 +18,7 @@ func (s *supervisor) onFlap(host, desc string) {
 // been joined. A failed Start is released here and leaves the state stopped.
 func (s *supervisor) startAll() error {
 	s.clearFinished()
-	next := s.cfg.makePinger(s.cfg.packetSize, s.cfg.targets)
+	next := s.cfg.makePinger(s.cfg.packetSize, s.localTargets())
 	if err := next.Start(s.cfg.interval, s.cfg.timeout); err != nil {
 		next.Stop()
 		next.Wait()
@@ -30,13 +30,14 @@ func (s *supervisor) startAll() error {
 		s.restartRoute()
 	}
 	// A restart keeps the previous port/HTTP results; only Reset clears them.
-	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, true)
+	s.portChecker = setupPortChecker(s.localTargets(), s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, true)
 	s.httpChecker = s.setupHTTPChecker(s.previousHTTPResults())
 	s.state = stateRunning
-	for _, t := range s.cfg.targets {
+	for _, t := range s.localTargets() {
 		t.SetMeasurementState("running")
 		t.RecordEvent("started", "Measurements started")
 	}
+	s.cfg.remote.start(s.cmds, s.cfg.logCh)
 	if s.cfg.countLimited {
 		s.startCountObserver(next)
 	}
@@ -114,7 +115,7 @@ func (s *supervisor) restartRoute() {
 	if s.p == nil {
 		return
 	}
-	s.routeEngine = mtr.NewEngine(s.p.MTRProber(), s.cfg.targets, mtr.Config{
+	s.routeEngine = mtr.NewEngine(s.p.MTRProber(), s.localTargets(), mtr.Config{
 		PathOnly:   !s.cfg.config.mtr,
 		DisableASN: !s.cfg.config.asnEnabled,
 		DisablePTR: !s.cfg.config.ptrEnabled,
@@ -134,7 +135,7 @@ func (s *supervisor) stopPortChecker() {
 // freshly configured one.
 func (s *supervisor) restartPortChecker() {
 	s.stopPortChecker()
-	s.portChecker = setupPortChecker(s.cfg.targets, s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, false)
+	s.portChecker = setupPortChecker(s.localTargets(), s.cfg.portSpecs, s.cfg.interval, s.cfg.timeout, s.cfg.bind, false)
 }
 
 func (s *supervisor) stopHTTPChecker() {

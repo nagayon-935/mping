@@ -294,6 +294,18 @@ func TestHandleICMPError(t *testing.T) {
 			},
 			errorFn: icmpErrorString,
 		},
+		{
+			// The worker compares it with the address it probed.
+			name: "the quoted destination is passed on",
+			msg: func(id int) *icmp.Message {
+				return &icmp.Message{
+					Type: ipv4.ICMPTypeDestinationUnreachable, Code: 1,
+					Body: &icmp.DstUnreach{Data: ipPacketTo("192.0.2.9", id, 3)},
+				}
+			},
+			errorFn: icmpErrorString,
+			want:    &reply{Seq: 3, Err: "Destination Host Unreachable", Src: netip.MustParseAddr("192.0.2.9")},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

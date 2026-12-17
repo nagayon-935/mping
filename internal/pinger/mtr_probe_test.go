@@ -152,6 +152,43 @@ func TestAcceptHopPacket(t *testing.T) {
 	}
 }
 
+// Raw sockets see the ICMP errors of every process on the host, and another
+// mping may be using the same ID and TTL at this moment. The quoted packet
+// says which destination the expired probe was for.
+func TestAcceptHopPacketChecksTheQuotedDestination(t *testing.T) {
+	const traceID, ttl = 0x1234, 5
+	router := &net.IPAddr{IP: net.IPv4(203, 0, 113, 7)}
+	tests := []struct {
+		name   string
+		typ    icmp.Type
+		quoted string
+		dst    string
+		want   bool
+	}{
+		{"own IPv4 probe", ipv4.ICMPTypeTimeExceeded, "192.0.2.1", "192.0.2.1", true},
+		{"own IPv6 probe", ipv6.ICMPTypeTimeExceeded, "2001:db8::1", "2001:db8::1", true},
+		{"another IPv4 destination", ipv4.ICMPTypeTimeExceeded, "192.0.2.2", "192.0.2.1", false},
+		{"another IPv6 destination", ipv6.ICMPTypeTimeExceeded, "2001:db8::2", "2001:db8::1", false},
+		{"unreachable for another destination", ipv4.ICMPTypeDestinationUnreachable, "192.0.2.2", "192.0.2.1", false},
+		{"an IPv6 probe expiring while IPv4 is probed", ipv6.ICMPTypeTimeExceeded, "2001:db8::1", "192.0.2.1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := ipPacketTo(tt.quoted, traceID, ttl)
+			var body icmp.MessageBody = &icmp.TimeExceeded{Data: data}
+			if tt.typ == ipv4.ICMPTypeDestinationUnreachable || tt.typ == ipv6.ICMPTypeDestinationUnreachable {
+				body = &icmp.DstUnreach{Data: data}
+			}
+			msg := parseHopMsg(t, tt.typ.Protocol(), mustMarshal(t, &icmp.Message{Type: tt.typ, Body: body}))
+			dst := netip.MustParseAddr(tt.dst)
+
+			if _, matched := acceptHopPacket(msg, router, dst, traceID, ttl); matched != tt.want {
+				t.Fatalf("matched = %v, want %v", matched, tt.want)
+			}
+		})
+	}
+}
+
 func TestProbeHop_ViaTraceChan_TimeExceeded(t *testing.T) {
 	p := newHopPinger("8.8.8.8")
 	p.connV4 = &fakePacketConn{} // a running pinger: replies arrive through the shared receiver

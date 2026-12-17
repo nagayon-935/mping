@@ -28,6 +28,8 @@ func TestGeneration_AdvancesOnMutation(t *testing.T) {
 	mustAdvance("OnDuplicate", func() { tgt.OnDuplicate() })
 	mustAdvance("OnLateReply", func() { tgt.OnLateReply() })
 	mustAdvance("SetIP", func() { tgt.SetIP("1.1.1.1") })
+	mustAdvance("SetProbe", func() { tgt.SetProbe("tokyo") })
+	mustAdvance("SetMetadataAt", func() { tgt.SetMetadataAt(TargetMetadata{IP: "1.1.1.1", SourceIP: "192.0.2.1"}, time.Now()) })
 	mustAdvance("SetASNInfo", func() { tgt.SetASNInfo("AS15169", "US", "Google LLC") })
 	mustAdvance("SetDNSServer", func() { tgt.SetDNSServer("8.8.8.8") })
 	mustAdvance("ConfigureHealth", func() { tgt.ConfigureHealth(DefaultHealthPolicy()) })

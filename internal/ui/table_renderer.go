@@ -174,7 +174,7 @@ func (tr *tableRenderer) fetchRows(start, end int) []columnRowContext {
 		}
 		view := target.GetPingViewWindow(points)
 		rows[i] = columnRowContext{
-			view: view, sourceIP: tr.sources.forDst(view.IP),
+			view: view, sourceIP: tr.sources.forView(view),
 			packetSize: tr.packetSize, lossRate: stats.LossRatio(view.Recv, view.Loss),
 		}
 	}

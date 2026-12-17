@@ -108,27 +108,31 @@ func (rc *reloadCoordinator) takePending() *pendingReload {
 func reloadWarnings(startup, reloaded config, activePortSpecs []string) []string {
 	var warnings []string
 	for _, w := range []string{
-		checkWebReloadDrift(startup, reloaded),
-		checkDurationReloadDrift(startup, reloaded),
-		checkPortReloadDrift(activePortSpecs, reloaded.portSpecs),
+		webReloadDriftText(startup, reloaded),
+		durationReloadDriftText(startup, reloaded),
+		probesReloadDriftText(startup, reloaded),
+		portReloadDriftText(activePortSpecs, reloaded.portSpecs),
 	} {
 		if w != "" {
-			warnings = append(warnings, w)
+			warnings = append(warnings, logLine("yellow", w))
 		}
 	}
 	return warnings
 }
 
-// checkPortReloadDrift explains that port checks were rebuilt from the new
+// portReloadDriftText explains that port checks were rebuilt from the new
 // configuration. reloadWarnings emits it after a successful reload whose port
 // specs differ from the ones the running checkers were built from.
-func checkPortReloadDrift(activeRaw, reloadedRaw []string) string {
+func portReloadDriftText(activeRaw, reloadedRaw []string) string {
 	if slices.Equal(activeRaw, reloadedRaw) {
 		return ""
 	}
-	return logLine("yellow", "port: change detected in the reloaded config — port checks restarted with updated configuration")
+	return "port: change detected in the reloaded config — port checks restarted with updated configuration"
 }
 
+// webReloadDriftText warns when a reload changes web:/web-port:. The web
+// server is started once from the startup config (active) and never moved;
+// changing it requires restarting mping.
 func webReloadDriftText(active, reloaded config) string {
 	if active.webEnabled == reloaded.webEnabled &&
 		(!active.webEnabled || active.webPort == reloaded.webPort) {
@@ -137,17 +141,8 @@ func webReloadDriftText(active, reloaded config) string {
 	return "web: change detected in the reloaded config — the web UI requires a full restart of mping to take effect"
 }
 
-// checkWebReloadDrift warns when a reload changes web:/web-port:. The web
-// server is started once from the startup config (active) and never moved;
-// changing it requires restarting mping.
-func checkWebReloadDrift(active, reloaded config) string {
-	msg := webReloadDriftText(active, reloaded)
-	if msg == "" {
-		return ""
-	}
-	return logLine("yellow", msg)
-}
-
+// durationReloadDriftText warns when a reload changes duration:. The session
+// deadline is armed once at startup; changing it requires restarting mping.
 func durationReloadDriftText(active, reloaded config) string {
 	if active.duration == reloaded.duration {
 		return ""
@@ -155,14 +150,13 @@ func durationReloadDriftText(active, reloaded config) string {
 	return "duration: change detected in the reloaded config — duration limit changes require restarting mping"
 }
 
-// checkDurationReloadDrift warns when a reload changes duration:. The session
-// deadline is armed once at startup; changing it requires restarting mping.
-func checkDurationReloadDrift(active, reloaded config) string {
-	msg := durationReloadDriftText(active, reloaded)
-	if msg == "" {
+// probesReloadDriftText warns when a reload changes probes:. Remote probes
+// are started once at startup; changing them requires restarting mping.
+func probesReloadDriftText(active, reloaded config) string {
+	if slices.Equal(active.probes, reloaded.probes) {
 		return ""
 	}
-	return logLine("yellow", msg)
+	return "probes: change detected in the reloaded config — remote probes require restarting mping to take effect"
 }
 
 // reloadError logs every reload failure in red with the same framing,

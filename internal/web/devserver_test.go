@@ -218,12 +218,13 @@ func (s *simulation) DeleteTarget(id uint64) error {
 	return errors.New("selected target is no longer active")
 }
 
-func (s *simulation) ResetStats() {
+func (s *simulation) ResetStats() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, st := range s.targets {
 		st.ts.Reset()
 	}
+	return nil
 }
 
 func (s *simulation) Frame() (Meta, []*stats.TargetStats) {

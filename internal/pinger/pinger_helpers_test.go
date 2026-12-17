@@ -3,6 +3,7 @@ package pinger
 import (
 	"context"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -89,6 +90,18 @@ func ipPacketWithEcho(v6 bool, id, seq int) []byte {
 		panic(err)
 	}
 	return append(hdr, inner...)
+}
+
+// ipPacketTo is ipPacketWithEcho with dst filled in as the destination.
+func ipPacketTo(dst string, id, seq int) []byte {
+	addr := netip.MustParseAddr(dst)
+	packet := ipPacketWithEcho(addr.Is6(), id, seq)
+	if addr.Is6() {
+		copy(packet[24:40], addr.AsSlice())
+	} else {
+		copy(packet[16:20], addr.AsSlice())
+	}
+	return packet
 }
 
 // eventually polls cond until it holds or timeout elapses, failing the test

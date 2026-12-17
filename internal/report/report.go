@@ -93,6 +93,7 @@ func NewTarget(t *stats.TargetStats) Target {
 	}
 	return Target{
 		InterfaceMTU:     v.IfaceMTU,
+		SourceIP:         v.SourceIP,
 		DNSServer:        v.DNSServer,
 		MTRFlapCount:     v.MTRFlapCount,
 		MTRLastFlapAt:    v.MTRLastFlapAt,
@@ -106,6 +107,15 @@ func NewTarget(t *stats.TargetStats) Target {
 		EventsDropped:    dropped,
 		PortDetails:      ports,
 	}
+}
+
+// Probe is the outcome of one remote probe (--from).
+type Probe struct {
+	Name     string     `json:"name"`
+	State    string     `json:"state"`                  // connecting, connected or disconnected
+	Reason   string     `json:"reason,omitempty"`       // why it is disconnected
+	ExitCode *int       `json:"exit_code,omitempty"`    // of its ssh process; absent when mping ended it
+	LastSeen *time.Time `json:"last_seen_at,omitempty"` // its latest observation
 }
 
 // Report is an immutable investigation snapshot shared by all output formats.
@@ -123,4 +133,5 @@ type Report struct {
 	RemovedTargets        []Target                 `json:"removed_targets,omitempty"`
 	RemovedTargetsDropped int                      `json:"removed_targets_dropped"`
 	HTTPChecks            []stats.HTTPCheckSummary `json:"http_checks,omitempty"`
+	Probes                []Probe                  `json:"probes,omitempty"`
 }
