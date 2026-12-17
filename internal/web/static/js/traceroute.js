@@ -1,23 +1,18 @@
 import { el, statusChip } from "./dom.js";
 import { sameValues, syncChildren } from "./live_rows.js";
-import { formatASN, targetAddress } from "./model.js";
+import { formatASN, isDisconnected, routePlaceholder, targetAddress } from "./model.js";
 
 /** The discovered hops of one target (mtr_hops). AS and PTR annotations
  * follow the current feature flags. */
 export function tracePath(target, features) {
   const hops = target.mtr_hops ?? [];
-  const disconnected = target.measurement_state === "disconnected" && el("div", { className: "trace-message" },
-    statusChip("stopped", "Disconnected"));
-  const failure = target.mtr_error && el("div", { className: "trace-message" },
-    statusChip("warn", "Route discovery failed"), el("p", { text: target.mtr_error }));
+  const message = (level, label, ...details) =>
+    el("div", { className: "trace-message" }, statusChip(level, label), ...details);
+  const disconnected = isDisconnected(target) && message("stopped", "Disconnected");
+  const failure = target.mtr_error && message("warn", "Route discovery failed", el("p", { text: target.mtr_error }));
   if (!hops.length) {
     if (disconnected && failure) return el("div", { className: "trace-result" }, disconnected, failure);
-    if (failure) return failure;
-    if (disconnected) return disconnected;
-    if (target.measurement_state === "connecting") {
-      return el("div", { className: "trace-message" }, statusChip("pending", "Connecting…"));
-    }
-    return el("div", { className: "trace-message" }, statusChip("pending", "Discovering…"));
+    return disconnected || failure || message("pending", routePlaceholder(target, "Discovering…"));
   }
   const noReply = hops.filter((hop) => !hop.ip).length;
   const summary = `${hops.length} ${hops.length === 1 ? "hop" : "hops"} · ${noReply} no reply`;

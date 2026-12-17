@@ -16,6 +16,13 @@ export function isDisconnected(t) {
   return t.measurement_state === "disconnected";
 }
 
+/** What a route view says about a target without hops: that its remote probe
+ * is not connected, or else the view's own text for waiting. */
+export function routePlaceholder(t, waiting) {
+  if (isDisconnected(t)) return "Disconnected";
+  return t.measurement_state === "connecting" ? "Connecting…" : waiting;
+}
+
 /**
  * Overall status of a target row: the server's current health judgment, or
  * "stopped" when a lost remote probe leaves only an outdated one.

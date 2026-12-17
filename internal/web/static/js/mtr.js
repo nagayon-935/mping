@@ -3,7 +3,7 @@
 import { el, statusChip } from "./dom.js";
 import { columnWidthPx, countCell, numCell, rttCell, setColumns, textCell } from "./columns.js";
 import { sameValues, syncChildren, updateCells } from "./live_rows.js";
-import { formatASN, formatPct, selectColumns, targetAddress } from "./model.js";
+import { formatASN, formatPct, isDisconnected, routePlaceholder, selectColumns, targetAddress } from "./model.js";
 
 /** Hop, address, loss and latest/average RTT always show; the rest appear as
  * the pane widens, in priority order, like the target table. */
@@ -96,36 +96,20 @@ export function renderMTR(table, targets, meta, selectedId = null) {
     const hops = target.mtr_hops ?? [];
     const address = targetAddress(target);
     const label = address && target.ip ? `${target.host} · ${target.ip}` : target.host;
-    const state = target.measurement_state || "";
-    const disconnected = state === "disconnected";
-    let count;
-    if (hops.length || target.mtr_error) {
-      count = `${hops.length} ${hops.length === 1 ? "hop" : "hops"}`;
-      if (disconnected) count += " · Disconnected";
-    } else if (disconnected) {
-      count = "Disconnected";
-    } else if (state === "connecting") {
-      count = "Connecting…";
-    } else {
-      count = "Waiting for hops";
-    }
+    const error = target.mtr_error || "";
+    const count = hops.length || error
+      ? `${hops.length} ${hops.length === 1 ? "hop" : "hops"}${isDisconnected(target) ? " · Disconnected" : ""}`
+      : routePlaceholder(target, "Waiting for hops");
     const headingValues = [target.host, address, label, count, columns.length];
     const heading = sameValues(old?.headingValues, headingValues) ? old.heading : targetHeading(...headingValues);
     heading.classList.toggle("is-selected", target.id === selectedId);
 
-    const error = target.mtr_error || "";
     let messageText = "";
-    if (error) {
-      messageText = `Route discovery failed: ${error}`;
-    } else if (!hops.length) {
-      if (disconnected) messageText = "Disconnected";
-      else if (state === "connecting") messageText = "Connecting…";
-      else messageText = "Waiting for hop replies…";
-    }
-    const hasError = Boolean(error);
+    if (error) messageText = `Route discovery failed: ${error}`;
+    else if (!hops.length) messageText = routePlaceholder(target, "Waiting for hop replies…");
     const message = messageText
-      ? (old?.message && sameColumns && old.messageText === messageText && old.hasError === hasError
-        ? old.message : targetMessage(messageText, hasError, columns.length))
+      ? (old?.message && sameColumns && old.messageText === messageText
+        ? old.message : targetMessage(messageText, Boolean(error), columns.length))
       : null;
     const rows = message ? [heading, message] : [heading];
     const hopRows = new Map();
@@ -138,7 +122,7 @@ export function renderMTR(table, targets, meta, selectedId = null) {
       rows.push(row);
     }
     syncChildren(body, rows);
-    groups.set(target.id, { body, heading, headingValues, message, messageText, hasError, hopRows });
+    groups.set(target.id, { body, heading, headingValues, message, messageText, hopRows });
   }
 
   syncChildren(table, [...groups.values()].map(({ body }) => body), table.tHead.nextElementSibling);
