@@ -31,7 +31,7 @@
   * **Jitter** — Smoothed inter-packet delay variation (RFC 1889)
 * On narrow terminals, **Min**, **Max**, **Recv**, and **Jitter** columns are hidden automatically (compact mode).
 * Hops are included in statistics snapshots as `mtr_hops` per target in both modes (with `-T`, their counters stay at zero), and a route discovery failure as `mtr_error`.
-* **Route flap detection** — when re-discovery detects that the hop path has changed, a `[FLAP N times HH:MM:SS]` badge is appended to the target's header row and a yellow alert is written to the Log pane (e.g. `[12:09:03] Route flap google.com: hop 3: 10.0.0.2 → 10.0.0.9`).
+* **Route flap detection** — when re-discovery detects that the hop path has changed, a `[FLAP N times HH:MM:SS]` badge is appended to the target's header row and a yellow alert is written to the Log pane (e.g. `[12:09:03] Route flap google.com: hop 3: 10.0.0.2 → 10.0.0.9`). A hop that was silent (`*`) in one of the two discoveries is not a change by itself.
 
 ## HTTP Monitor pane
 

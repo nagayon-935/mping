@@ -341,6 +341,37 @@ func TestMTRStats_CheckFlap_LengthChanged(t *testing.T) {
 	}
 }
 
+// TestMTRStats_CheckFlap_SilentHop checks that a hop that was silent in one
+// discovery is no route change by itself, but does not hide a real one.
+func TestMTRStats_CheckFlap_SilentHop(t *testing.T) {
+	tests := []struct {
+		name      string
+		prev, cur []string
+		want      bool
+	}{
+		{"a silent hop answers", []string{"10.0.0.1", "", "8.8.8.8"}, []string{"10.0.0.1", "10.0.0.2", "8.8.8.8"}, false},
+		{"a hop falls silent", []string{"10.0.0.1", "10.0.0.2", "8.8.8.8"}, []string{"10.0.0.1", "", "8.8.8.8"}, false},
+		{"another hop changes too", []string{"10.0.0.1", "", "8.8.8.8"}, []string{"10.0.0.9", "10.0.0.2", "8.8.8.8"}, true},
+		{"the path grows past a silent hop", []string{"", "8.8.8.8"}, []string{"", "10.0.0.2", "8.8.8.8"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMTRStats()
+			m.EnsureLen(len(tt.cur))
+			for i, ip := range tt.cur {
+				m.SetIP(i+1, ip, HopAnnotation{})
+			}
+
+			changed, desc := m.CheckFlap(tt.prev, time.Now())
+
+			count, _, _ := m.FlapInfo()
+			if changed != tt.want || (count == 1) != tt.want || (desc != "") != tt.want {
+				t.Fatalf("CheckFlap = (%v, %q), count %d; want flap=%v", changed, desc, count, tt.want)
+			}
+		})
+	}
+}
+
 func TestMTRStats_CheckFlap_Cumulative(t *testing.T) {
 	m := NewMTRStats()
 	m.EnsureLen(1)

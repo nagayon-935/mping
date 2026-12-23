@@ -282,14 +282,16 @@ func (m *MTRStats) routeIPsLocked() []string {
 }
 
 // CheckFlap compares the current route against prevIPs (from a prior RouteSnapshot).
-// If they differ, a flap is recorded and (true, description) is returned.
+// If they differ, a flap is recorded and (true, description) is returned. A hop
+// known on only one side is no difference: routers often rate-limit their
+// replies, so one that starts answering was not necessarily added to the path.
 func (m *MTRStats) CheckFlap(prevIPs []string, now time.Time) (bool, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	cur := m.routeIPsLocked() // compare discovery IPs, not live probe IPs
 
-	if slices.Equal(prevIPs, cur) {
+	if slices.EqualFunc(prevIPs, cur, func(a, b string) bool { return a == b || a == "" || b == "" }) {
 		return false, ""
 	}
 
