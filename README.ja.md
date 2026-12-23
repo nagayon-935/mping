@@ -72,6 +72,8 @@ cd mping
 make install      # ビルド + sudo ./install.sh
 ```
 
+どの方法でも、zsh / bash の設定ファイルに TAB 補完の設定を自動で追記します。端末を開き直すと使えます。追記したくない場合は `MPING_NO_COMPLETION=1` を指定してください（例: `curl … | sudo MPING_NO_COMPLETION=1 sh`）。fish や手動での設定は [シェル補完](./guide/ja/usage.md#シェル補完) を参照してください。
+
 インストール後は `sudo` **なし**で実行できます。プラットフォーム別のコマンド、`INSTALL_DIR`、`MPING_VERSION`、`go build` は [インストール](./guide/ja/installation.md) を参照してください。
 
 ## Web UI

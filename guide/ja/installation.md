@@ -17,8 +17,8 @@ OS とアーキテクチャ (`linux` `amd64`/`arm64`, `darwin` `arm64`) を自�
 オプション指定の例:
 
 ```bash
-# 特定バージョンをインストール
-curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo MPING_VERSION=v0.7.7 sh
+# 特定バージョンをインストール (vX.Y.Z は Releases ページのタグに置き換え)
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo MPING_VERSION=vX.Y.Z sh
 
 # インストール先ディレクトリを変更
 curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo INSTALL_DIR=/opt/mping/bin sh
@@ -31,14 +31,15 @@ curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh |
 
 [Releases](https://github.com/nagayon-935/mping/releases) ページから対応プラットフォームのアーカイブをダウンロードして展開し、同梱の `install.sh` を実行します。Windows で動作させたい場合は、WSL 上で Linux 版を実行してください。
 
-このガイドは現在のソースツリーの機能を説明しています。リリース済みバイナリはバージョンによって機能が異なるため、記載内容と同じ実装を使う場合は、このソースツリーからビルドしてください。以下の `v0.7.2` はアーカイブ名の例なので、インストールするリリースのバージョンに置き換えてください。
+このガイドは現在のソースツリーの機能を説明しています。リリース済みバイナリはバージョンによって機能が異なるため、記載内容と同じ実装を使う場合は、このソースツリーからビルドしてください。以下のコマンドは最新リリースのタグを取得してダウンロードします。別のバージョンを使う場合は、`VERSION=` の行をそのタグの指定に置き換えてください。
 
 #### Linux (amd64)
 
 ```bash
-# ダウンロードと展開 (v0.7.2 は例です。最新バージョンは Releases ページで確認してください)
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-linux-amd64.tar.gz
-tar -xzf mping-v0.7.2-linux-amd64.tar.gz
+# 最新バージョンのダウンロードと展開
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/nagayon-935/mping/releases/latest | sed 's#.*/##')
+curl -fLO "https://github.com/nagayon-935/mping/releases/download/${VERSION}/mping-${VERSION}-linux-amd64.tar.gz"
+tar -xzf "mping-${VERSION}-linux-amd64.tar.gz"
 
 # インストール (setcap で CAP_NET_RAW を付与)
 sudo ./install.sh
@@ -47,16 +48,18 @@ sudo ./install.sh
 #### Linux (arm64 — Raspberry Pi, AWS Graviton など)
 
 ```bash
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-linux-arm64.tar.gz
-tar -xzf mping-v0.7.2-linux-arm64.tar.gz
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/nagayon-935/mping/releases/latest | sed 's#.*/##')
+curl -fLO "https://github.com/nagayon-935/mping/releases/download/${VERSION}/mping-${VERSION}-linux-arm64.tar.gz"
+tar -xzf "mping-${VERSION}-linux-arm64.tar.gz"
 sudo ./install.sh
 ```
 
 #### macOS (Apple Silicon)
 
 ```bash
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-darwin-arm64.tar.gz
-tar -xzf mping-v0.7.2-darwin-arm64.tar.gz
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/nagayon-935/mping/releases/latest | sed 's#.*/##')
+curl -fLO "https://github.com/nagayon-935/mping/releases/download/${VERSION}/mping-${VERSION}-darwin-arm64.tar.gz"
+tar -xzf "mping-${VERSION}-darwin-arm64.tar.gz"
 sudo ./install.sh
 ```
 
@@ -64,6 +67,8 @@ sudo ./install.sh
 
 * **Linux**: `setcap cap_net_raw+ep` を付与。`setcap` が無い場合は `libcap2-bin` (Debian/Ubuntu) または `libcap` (Fedora/Arch) をインストールし、`sudo ./install.sh` を再実行してください。setuid を明示的に許可するには `sudo ./install.sh --allow-setuid` または `sudo MPING_ALLOW_SETUID=1 ./install.sh` を実行します。
 * **macOS**: `chown root` + `chmod u+s` で setuid を付与
+
+あわせて、zsh / bash の設定ファイルに [TAB 補完](./usage.md#シェル補完)の設定を追記します（`MPING_NO_COMPLETION=1` で無効化）。
 
 インストール先を変更する場合:
 

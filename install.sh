@@ -6,6 +6,99 @@ INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 BINARY="mping"
 VERSION="${MPING_VERSION:-}"
 allow_setuid=${MPING_ALLOW_SETUID:-0}
+
+# completion_hint SHELL REASON tells the user how to enable completion by hand.
+completion_hint() {
+  echo "Tab completion was not set up automatically: $2."
+  case "$1" in
+    bash|zsh)
+      echo "To enable it, add this line to your $1 startup file:"
+      echo "  eval \"\$(${BINARY} completion $1)\""
+      ;;
+    *) echo "To enable it, see: https://github.com/${REPO}/blob/main/guide/en/usage.md#shell-completion" ;;
+  esac
+}
+
+# as_user COMMAND... runs COMMAND as the user who invoked sudo, so that their
+# files are never read or written as root. stdin is closed because under
+# `curl ... | sudo sh` it is the rest of this script.
+as_user() {
+  sudo -H -u "$SUDO_USER" -- "$@" </dev/null
+}
+
+# login_shell USER prints the login shell of USER ($SHELL may be root's here).
+login_shell() {
+  if [ "$OS" = Darwin ]; then
+    dscl . -read "/Users/$1" UserShell 2>/dev/null | sed -n 's/^UserShell: //p'
+  else
+    getent passwd "$1" 2>/dev/null | cut -d: -f7
+  fi
+}
+
+# enable_completion adds the completion setup, once, to the shell startup file
+# of the user who ran sudo. It never makes the installation fail.
+enable_completion() {
+  [ -z "${MPING_NO_COMPLETION:-}" ] || return 0
+  if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
+    shell="${SHELL:-}"
+    completion_hint "${shell##*/}" "not run through sudo by a regular user"
+    return 0
+  fi
+  shell="$(login_shell "$SUDO_USER")" || shell=""
+  shell="${shell##*/}"
+  case "$shell" in
+    zsh)
+      # zsh reads ~/.zshenv here, which is where ZDOTDIR is normally set.
+      rc="$(as_user zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}/.zshrc"' 2>/dev/null | tail -n 1)" || rc=""
+      ;;
+    bash)
+      rc="$(as_user sh -c 'printf "%s\n" "$HOME"' 2>/dev/null)" || rc=""
+      if [ -n "$rc" ] && [ "$OS" = Darwin ]; then
+        # Terminals start login shells here. Creating .bash_profile would
+        # stop bash from reading an existing .profile, so only append.
+        rc="$rc/.bash_profile"
+        if ! as_user test -e "$rc"; then
+          completion_hint "$shell" "$rc does not exist"
+          return 0
+        fi
+      elif [ -n "$rc" ]; then
+        rc="$rc/.bashrc"
+      fi
+      ;;
+    *)
+      completion_hint "$shell" "unsupported shell '${shell}'"
+      return 0
+      ;;
+  esac
+  if [ -z "$rc" ]; then
+    completion_hint "$shell" "cannot find the startup file of $SUDO_USER"
+    return 0
+  fi
+  if as_user grep -q "^[^#]*${BINARY} completion" "$rc" 2>/dev/null; then
+    echo "Tab completion is already set up in $rc"
+    return 0
+  fi
+  if as_user test -L "$rc"; then
+    completion_hint "$shell" "$rc is a symbolic link"
+    return 0
+  fi
+  init=""
+  if [ "$shell" = zsh ]; then
+    init='  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i; }
+'
+  fi
+  block="
+# ${BINARY} tab completion
+if command -v ${BINARY} >/dev/null 2>&1; then
+${init}  eval \"\$(${BINARY} completion ${shell})\"
+fi"
+  if ! as_user sh -c 'printf "%s\n" "$1" >>"$2"' sh "$block" "$rc" 2>/dev/null; then
+    completion_hint "$shell" "cannot write to $rc"
+    return 0
+  fi
+  echo "Enabled tab completion for ${shell} in $rc (open a new terminal to use it)"
+}
+
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 1 ] || [ "$1" != --allow-setuid ]; then
     echo "Usage: ./install.sh [--allow-setuid]" >&2
@@ -133,3 +226,4 @@ case "$OS" in
 esac
 
 echo "Done! You can now run: $BINARY"
+enable_completion

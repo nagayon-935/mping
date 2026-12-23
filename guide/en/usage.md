@@ -157,37 +157,25 @@ mping generates bash/zsh/fish completion scripts from the same flag definitions 
 
 Use `mping completion --help` to show the supported shells. If running from a source checkout, build first with `make build` and use `./mping` in place of `mping` below.
 
+Installing mping adds the completion setup to the zsh or bash startup file of the user who ran `sudo` (for bash, `~/.bashrc` on Linux and `~/.bash_profile` on macOS). This applies to `curl`, `sudo ./install.sh` and `make install` alike. Open a new terminal to use it.
+
+To leave the file alone, set `MPING_NO_COMPLETION=1` (`curl … | sudo MPING_NO_COMPLETION=1 sh`, `sudo MPING_NO_COMPLETION=1 ./install.sh`, or `MPING_NO_COMPLETION=1 make install`). To set it up by hand, use the following.
+
 ### Bash
 
 ```bash
-# Enable in the current shell; add this line to ~/.bashrc for future shells
-source <(mping completion bash)
+# Enable in the current shell; add this line to ~/.bashrc (~/.bash_profile on macOS) for future shells
+eval "$(mping completion bash)"
 ```
 
 ### Zsh
 
-Enable in the current shell (run `compinit` first if your shell has not already initialized completion):
-
 ```zsh
-autoload -Uz compinit
-compinit
-source <(mping completion zsh)
+# Enable in the current shell; add this line to ~/.zshrc, after compinit, for future shells
+eval "$(mping completion zsh)"
 ```
 
-For persistent completion, save the script in a directory you own:
-
-```zsh
-mkdir -p ~/.zsh/completions
-mping completion zsh > ~/.zsh/completions/_mping
-```
-
-Add the following to `~/.zshrc`, placing the `fpath` line before any existing `compinit` call (including one run by a shell framework), then start a new shell:
-
-```zsh
-fpath=(~/.zsh/completions $fpath)
-autoload -Uz compinit
-compinit
-```
+If you see `compdef: command not found`, put `autoload -Uz compinit && compinit` before this line.
 
 ### Fish
 
@@ -196,4 +184,4 @@ mkdir -p ~/.config/fish/completions
 mping completion fish > ~/.config/fish/completions/mping.fish
 ```
 
-Regenerate saved scripts after upgrading mping to include new flags. To monitor a host literally named `completion`, use `mping -- completion`.
+With `eval`, completion follows mping upgrades automatically. Regenerate scripts saved to a file (such as for fish) after upgrading. To monitor a host literally named `completion`, use `mping -- completion`.

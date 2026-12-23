@@ -303,7 +303,7 @@ func TestZshCompletionLoad(t *testing.T) {
 	if err := os.WriteFile(path, []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"source", "autoload"} {
+	for _, mode := range []string{"source", "eval", "autoload"} {
 		t.Run(mode, func(t *testing.T) {
 			// Capture the specs passed to _arguments to check loading and
 			// quoting at runtime without needing an interactive terminal.
@@ -313,9 +313,12 @@ compdef() { :; }
 words=(mping --interval '')
 CURRENT=3
 `
-			if mode == "source" {
+			switch mode {
+			case "source":
 				harness += "source " + shellQuote(path) + "\n_mping\n"
-			} else {
+			case "eval":
+				harness += "eval \"$(cat " + shellQuote(path) + ")\"\n_mping\n"
+			default:
 				harness += "fpath=(" + shellQuote(dir) + " $fpath)\nautoload -Uz _mping\n_mping\n"
 			}
 			cmd := exec.Command(zsh, "-f", "-c", harness)

@@ -12,8 +12,9 @@ GOVULNCHECK_VERSION ?= latest
 build:
 	$(BUILD_CMD)
 
+# sudo drops the environment, so the completion opt-out is passed explicitly.
 install: build
-	sudo ./install.sh
+	sudo $(if $(MPING_NO_COMPLETION),env MPING_NO_COMPLETION=1 )./install.sh
 
 test:
 	go test ./...

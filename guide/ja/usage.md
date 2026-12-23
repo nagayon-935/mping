@@ -157,37 +157,25 @@ mping は `mping --help` と同じフラグ定義から bash/zsh/fish 用の補�
 
 対応シェルは `mping completion --help` でも確認できます。ソースコードから試す場合は、先に `make build` を実行し、以下の `mping` を `./mping` に置き換えてください。
 
+インストールすると、`sudo` を実行したユーザーの zsh / bash の設定ファイルに補完の設定が自動で追記されます（bash は Linux では `~/.bashrc`、macOS では `~/.bash_profile`）。`curl`・`sudo ./install.sh`・`make install` のどれでも同じです。端末を開き直すと使えます。
+
+追記したくない場合は `MPING_NO_COMPLETION=1` を指定します（`curl … | sudo MPING_NO_COMPLETION=1 sh`、`sudo MPING_NO_COMPLETION=1 ./install.sh`、`MPING_NO_COMPLETION=1 make install`）。手動で設定する場合は以下を使います。
+
 ### Bash
 
 ```bash
-# 現在のシェルで有効化。次回以降も使う場合は ~/.bashrc に追記
-source <(mping completion bash)
+# 現在のシェルで有効化。次回以降も使う場合は ~/.bashrc（macOS は ~/.bash_profile）に追記
+eval "$(mping completion bash)"
 ```
 
 ### Zsh
 
-現在のシェルで有効化します（補完が初期化されていない場合は先に `compinit` を実行）:
-
 ```zsh
-autoload -Uz compinit
-compinit
-source <(mping completion zsh)
+# 現在のシェルで有効化。次回以降も使う場合は ~/.zshrc の compinit より後に追記
+eval "$(mping completion zsh)"
 ```
 
-次回以降も使う場合は、自分が書き込めるディレクトリにスクリプトを保存します:
-
-```zsh
-mkdir -p ~/.zsh/completions
-mping completion zsh > ~/.zsh/completions/_mping
-```
-
-以下を `~/.zshrc` に追記し、新しいシェルを起動してください。既に `compinit` を実行している場合（シェルフレームワークによる実行を含む）、`fpath` の設定をその前に置きます:
-
-```zsh
-fpath=(~/.zsh/completions $fpath)
-autoload -Uz compinit
-compinit
-```
+`compdef: command not found` と表示される場合は、この行より前に `autoload -Uz compinit && compinit` を書いてください。
 
 ### Fish
 
@@ -196,4 +184,4 @@ mkdir -p ~/.config/fish/completions
 mping completion fish > ~/.config/fish/completions/mping.fish
 ```
 
-保存したスクリプトは mping の更新後に再生成すると、新しいフラグも補完できます。`completion` というホスト名を監視する場合は `mping -- completion` と指定してください。
+`eval` で設定した場合は、mping を更新すると補完にも自動で反映されます。ファイルに保存したスクリプト（fish など）は、更新後に再生成してください。`completion` というホスト名を監視する場合は `mping -- completion` と指定してください。
