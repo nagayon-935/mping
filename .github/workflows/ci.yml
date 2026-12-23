@@ -64,6 +64,15 @@ jobs:
       - name: Run as root
         run: sudo ./pinger-integration.test -test.run Integration -test.v
 
+      # install.sh grants CAP_NET_RAW with setcap on Linux. The web UI and
+      # watch processes refuse to run with any capability left, which only a
+      # test binary holding one can show.
+      - name: Test helper processes with file capabilities
+        run: |
+          go test -c -o main-setcap.test ./cmd/main
+          sudo setcap cap_net_raw+ep main-setcap.test
+          cd cmd/main && ../../main-setcap.test -test.run 'WebUI|WebProcess|WatchProcess|StartUnprivileged' -test.v
+
   test-web:
     name: Web logic tests
     runs-on: ubuntu-latest

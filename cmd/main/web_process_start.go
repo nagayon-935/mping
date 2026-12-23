@@ -46,8 +46,17 @@ func childSysProcAttr(id identity) *syscall.SysProcAttr {
 // whose attributes were chosen then but which was forked after root came
 // back would run as root. Callers must not be inside AsRealUser.
 func startChildAs(cmd *exec.Cmd, id identity) error {
+	return startChildPrepared(cmd, id, func() error { return nil })
+}
+
+// startChildPrepared is startChildAs calling prepare right before the fork,
+// on the same goroutine and with cmd.SysProcAttr already set.
+func startChildPrepared(cmd *exec.Cmd, id identity, prepare func() error) error {
 	return privilege.Privileged(func() error {
 		cmd.SysProcAttr = childSysProcAttr(id)
+		if err := prepare(); err != nil {
+			return err
+		}
 		return startCmd(cmd)
 	})
 }
