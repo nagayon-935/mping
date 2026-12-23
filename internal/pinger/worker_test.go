@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -257,6 +259,50 @@ func TestRunWorker_ReResolvesOnDNSTicker(t *testing.T) {
 	}
 	if got := calls.Load(); got < 2 {
 		t.Fatalf("resolver called %d times, want the initial lookup plus at least one ticker re-resolve", got)
+	}
+}
+
+// TestRunWorker_FailedReResolveIsNotLoss checks that a target answering at its
+// known address loses nothing when re-resolution fails, and that a run of
+// failed lookups and its end are each reported once.
+func TestRunWorker_FailedReResolveIsNotLoss(t *testing.T) {
+	failures := map[string]func() (*net.IPAddr, error){
+		"resolver error": func() (*net.IPAddr, error) { return nil, errors.New("dns failure") },
+		"no address":     func() (*net.IPAddr, error) { return nil, nil },
+	}
+	for name, fail := range failures {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			r := newWorkerRig(t, 2)
+			r.p.resolveWithContext = nil
+			r.p.resolveIPAddr = func(string, string) (*net.IPAddr, error) {
+				if n := calls.Add(1); n >= 2 && n <= 4 {
+					return fail()
+				}
+				return &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)}, nil
+			}
+			r.p.ResolveInterval = 5 * time.Millisecond // far shorter than the send interval
+			r.replyOnWrite(1, reply{TTL: 64, Seq: 1})
+			r.replyOnWrite(2, reply{TTL: 64, Seq: 2})
+
+			r.run(200*time.Millisecond, 200*time.Millisecond)
+
+			v := r.target.GetView()
+			if v.Sent != 2 || v.Recv != 2 || v.Loss != 0 || v.LastError != "" {
+				t.Fatalf("Sent=%d Recv=%d Loss=%d LastError=%q, want 2 2 0 and none", v.Sent, v.Recv, v.Loss, v.LastError)
+			}
+			var got []string
+			events, _ := r.target.Events()
+			for _, e := range events {
+				if e.Kind == "dns" && strings.HasPrefix(e.Message, "Lookup") {
+					got = append(got, e.Message)
+				}
+			}
+			want := []string{"Lookup failed; still probing 1.1.1.1", "Lookup succeeded again"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("dns events = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
