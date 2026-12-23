@@ -110,7 +110,8 @@ func bashFlagPattern(f flagInfo) string {
 func bashCompletion(flags []flagInfo) string {
 	var b strings.Builder
 	b.WriteString("# bash completion for mping\n")
-	b.WriteString("# Install: source <(mping completion bash)\n")
+	b.WriteString("# Install (source <(...) does not work in the bash 3.2 that macOS ships):\n")
+	b.WriteString("#   eval \"$(mping completion bash)\"\n")
 	b.WriteString("_mping() {\n")
 	b.WriteString("    local cur prev opts flag prefix candidate i value_expected=0\n")
 	b.WriteString("    COMPREPLY=()\n")
@@ -215,7 +216,7 @@ func zshCompletion(flags []flagInfo) string {
 	var b strings.Builder
 	b.WriteString("#compdef mping\n")
 	b.WriteString("# zsh completion for mping\n")
-	b.WriteString("# Install after compinit: source <(mping completion zsh)\n\n")
+	b.WriteString("# Install after compinit: eval \"$(mping completion zsh)\"\n\n")
 	b.WriteString(`_mping_interfaces() {
     local -a interfaces
     interfaces=("${(@f)$("${words[1]}" ` + completeInterfacesCommand + ` 2>/dev/null)}")

@@ -98,7 +98,7 @@ make build
 make install
 ```
 
-`make install` はバイナリを再ビルドし、`sudo ./install.sh` を実行します。デフォルトの配置先は `/usr/local/bin/mping` で、上記のOS別の権限を設定します。PATH内で別の `mping` が先に見つかる場合は、そのバイナリが起動するため、`type -a mping` で確認してください。古いバイナリを移動・削除した後は、`hash -r` でシェルのコマンドキャッシュを消します。
+`make install` はバイナリを再ビルドし、`sudo ./install.sh` を実行したあと、zsh / bash の設定ファイルに [TAB 補完](./usage.md#シェル補完)の設定を追記します（`MPING_NO_COMPLETION=1` で無効化）。デフォルトの配置先は `/usr/local/bin/mping` で、上記のOS別の権限を設定します。PATH内で別の `mping` が先に見つかる場合は、そのバイナリが起動するため、`type -a mping` で確認してください。古いバイナリを移動・削除した後は、`hash -r` でシェルのコマンドキャッシュを消します。
 
 #### go build を使ったビルド
 

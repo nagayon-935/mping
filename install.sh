@@ -6,9 +6,86 @@ INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 BINARY="mping"
 VERSION="${MPING_VERSION:-}"
 allow_setuid=${MPING_ALLOW_SETUID:-0}
+
+# completion_hint SHELL REASON tells the user how to enable completion by hand.
+completion_hint() {
+  echo "Tab completion was not set up automatically: $2."
+  case "$1" in
+    bash|zsh)
+      echo "To enable it, add this line to your $1 startup file:"
+      echo "  eval \"\$(${BINARY} completion $1)\""
+      ;;
+    *) echo "To enable it, see: https://github.com/${REPO}/blob/main/guide/en/usage.md#shell-completion" ;;
+  esac
+}
+
+# enable_completion adds the completion setup to the startup file of the
+# user's login shell, once. It never makes the installation fail.
+enable_completion() {
+  [ -z "${MPING_NO_COMPLETION:-}" ] || return 0
+  shell="${SHELL:-}"
+  shell="${shell##*/}"
+  if [ "$(id -u)" -eq 0 ]; then
+    # Under sudo, HOME and SHELL may be root's or the user's.
+    completion_hint "$shell" "running as root"
+    return 0
+  fi
+  case "$shell" in
+    zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      if [ "$(uname -s)" = Darwin ]; then
+        # Terminals start login shells here. Creating .bash_profile would
+        # stop bash from reading an existing .profile, so only append.
+        rc="$HOME/.bash_profile"
+        if [ ! -e "$rc" ]; then
+          completion_hint "$shell" "$rc does not exist"
+          return 0
+        fi
+      else
+        rc="$HOME/.bashrc"
+      fi
+      ;;
+    *)
+      completion_hint "$shell" "unsupported shell '${shell}'"
+      return 0
+      ;;
+  esac
+  if grep -q "^[^#]*${BINARY} completion" "$rc" 2>/dev/null; then
+    echo "Tab completion is already set up in $rc"
+    return 0
+  fi
+  if [ -L "$rc" ]; then
+    completion_hint "$shell" "$rc is a symbolic link"
+    return 0
+  fi
+  init=""
+  if [ "$shell" = zsh ]; then
+    init='  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i; }
+'
+  fi
+  block="
+# ${BINARY} tab completion
+if command -v ${BINARY} >/dev/null 2>&1; then
+${init}  eval \"\$(${BINARY} completion ${shell})\"
+fi"
+  # A single printf, not a { ...; } group: bash 3.2 (sh on macOS) reports
+  # success for a negated group whose redirection fails.
+  if ! printf '%s\n' "$block" 2>/dev/null >>"$rc"; then
+    completion_hint "$shell" "cannot write to $rc"
+    return 0
+  fi
+  echo "Enabled tab completion for ${shell} in $rc (open a new terminal to use it)"
+}
+
 if [ "$#" -gt 0 ]; then
+  if [ "$#" -eq 1 ] && [ "$1" = --enable-completion ]; then
+    # Separate from the installation, which runs as root: this edits the
+    # invoking user's startup file. `make install` runs both.
+    enable_completion
+    exit 0
+  fi
   if [ "$#" -ne 1 ] || [ "$1" != --allow-setuid ]; then
-    echo "Usage: ./install.sh [--allow-setuid]" >&2
+    echo "Usage: ./install.sh [--allow-setuid | --enable-completion]" >&2
     exit 1
   fi
   allow_setuid=1
@@ -133,3 +210,4 @@ case "$OS" in
 esac
 
 echo "Done! You can now run: $BINARY"
+enable_completion

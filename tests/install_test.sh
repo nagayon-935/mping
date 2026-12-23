@@ -151,3 +151,96 @@ grep -F 'darwin/amd64' output >/dev/null
 PATH="$scratch/bin" INSTALL_DIR=dest MPING_VERSION=v0.7.10 /bin/sh "$installer" >output 2>&1
 grep -F 'https://github.com/nagayon-935/mping/releases/download/v0.7.10/mping-v0.7.10-darwin-amd64.tar.gz' calls >/dev/null
 grep -Fx 'codesign --sign - --force dest/mping' calls >/dev/null
+grep -F 'Tab completion was not set up automatically: running as root' output >/dev/null
+
+# Tab completion: --enable-completion edits the invoking user's startup file.
+# mping is stubbed to print a marker instead of a completion script.
+mkdir stubs
+printf '#!/bin/sh\necho "MPING_LOADED=$2"\n' >stubs/mping
+printf '#!/bin/sh\necho "$FAKE_UID"\n' >stubs/id
+printf '#!/bin/sh\necho "$FAKE_OS"\n' >stubs/uname
+chmod +x stubs/*
+FAKE_UID=501
+FAKE_OS=Linux
+unset ZDOTDIR MPING_NO_COMPLETION
+
+fail() {
+  echo "$1" >&2
+  cat output >&2
+  exit 1
+}
+# with_home COMMAND... runs COMMAND with the scratch home and stubs.
+with_home() {
+  env HOME="$scratch/home" PATH="$scratch/stubs:$PATH" FAKE_UID="$FAKE_UID" FAKE_OS="$FAKE_OS" "$@"
+}
+enable_completion() {
+  with_home SHELL="/bin/$1" /bin/sh "$installer" --enable-completion >output 2>&1 ||
+    fail "--enable-completion failed"
+}
+# new_home RC starts a fresh home; RC gets content without a final newline.
+new_home() {
+  rm -rf home
+  mkdir home
+  printf 'alias a=b' >"home/$1"
+}
+expect_untouched() {
+  [ "$(cat "home/$1")" = 'alias a=b' ] || fail "$1 was changed"
+  grep -F "$2" output >/dev/null || fail "output lacks: $2"
+}
+
+while read -r FAKE_OS shell rc; do
+  new_home "$rc"
+  enable_completion "$shell"
+  grep -F "Enabled tab completion for $shell in $scratch/home/$rc" output >/dev/null || fail "$FAKE_OS $shell: not enabled"
+  [ "$(head -n 1 "home/$rc")" = 'alias a=b' ] || fail "$FAKE_OS $shell: existing content changed"
+  cp "home/$rc" first
+  enable_completion "$shell"
+  grep -F 'already set up' output >/dev/null || fail "$FAKE_OS $shell: second run not detected"
+  cmp -s first "home/$rc" || fail "$FAKE_OS $shell: second run changed $rc"
+  if command -v "$shell" >/dev/null 2>&1; then
+    loaded=$(with_home TERM=dumb "$shell" -c '. "$1"; echo "$MPING_LOADED"' "$shell" "$scratch/home/$rc")
+    [ "$loaded" = "$shell" ] || fail "$FAKE_OS $shell: $rc does not load completion"
+  fi
+done <<'CASES'
+Darwin zsh .zshrc
+Linux zsh .zshrc
+Linux bash .bashrc
+Darwin bash .bash_profile
+CASES
+
+FAKE_OS=Linux
+new_home .bashrc
+echo ' # eval "$(mping completion bash)"' >>home/.bashrc
+enable_completion bash
+grep -F 'Enabled tab completion' output >/dev/null || fail "a commented-out setup was taken as enabled"
+
+new_home .bashrc
+enable_completion fish
+expect_untouched .bashrc 'unsupported shell'
+FAKE_UID=0
+enable_completion bash
+expect_untouched .bashrc 'running as root'
+FAKE_UID=501
+MPING_NO_COMPLETION=1
+export MPING_NO_COMPLETION
+enable_completion bash
+[ "$(cat home/.bashrc)" = 'alias a=b' ] || fail "opt-out changed .bashrc"
+[ ! -s output ] || fail "opt-out printed something"
+unset MPING_NO_COMPLETION
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 400 home/.bashrc
+  enable_completion bash
+  expect_untouched .bashrc 'cannot write'
+fi
+
+new_home dotfile
+ln -s dotfile home/.zshrc
+enable_completion zsh
+expect_untouched dotfile 'symbolic link'
+
+rm -rf home
+mkdir home
+FAKE_OS=Darwin
+enable_completion bash
+[ ! -e home/.bash_profile ] || fail ".bash_profile was created"
+grep -F 'does not exist' output >/dev/null || fail "missing .bash_profile not reported"
