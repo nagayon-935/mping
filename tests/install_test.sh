@@ -1,6 +1,7 @@
 #!/bin/sh
 # Exercise the Linux installer with simulated privilege and file operations.
 set -eu
+unset SUDO_USER MPING_NO_COMPLETION ZDOTDIR
 installer=$(cd "$(dirname "$0")/.." && pwd)/install.sh
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -151,31 +152,42 @@ grep -F 'darwin/amd64' output >/dev/null
 PATH="$scratch/bin" INSTALL_DIR=dest MPING_VERSION=v0.7.10 /bin/sh "$installer" >output 2>&1
 grep -F 'https://github.com/nagayon-935/mping/releases/download/v0.7.10/mping-v0.7.10-darwin-amd64.tar.gz' calls >/dev/null
 grep -Fx 'codesign --sign - --force dest/mping' calls >/dev/null
-grep -F 'Tab completion was not set up automatically: running as root' output >/dev/null
+grep -F 'Tab completion was not set up automatically: not run through sudo' output >/dev/null
 
-# Tab completion: --enable-completion edits the invoking user's startup file.
-# mping is stubbed to print a marker instead of a completion script.
+# Tab completion: the installer edits the startup file of the user behind sudo.
+# mping is stubbed to print a marker instead of a completion script, and sudo
+# to switch HOME as the real one does with -H.
 mkdir stubs
-printf '#!/bin/sh\necho "MPING_LOADED=$2"\n' >stubs/mping
-printf '#!/bin/sh\necho "$FAKE_UID"\n' >stubs/id
+cp bin/chown bin/setcap bin/codesign stubs/
+printf '#!/bin/sh\necho "MPING_LOADED=$2"\n' >mping
+printf '#!/bin/sh\necho 0\n' >stubs/id
 printf '#!/bin/sh\necho "$FAKE_OS"\n' >stubs/uname
-chmod +x stubs/*
-FAKE_UID=501
-FAKE_OS=Linux
-unset ZDOTDIR MPING_NO_COMPLETION
+printf '#!/bin/sh\necho "UserShell: /bin/$FAKE_SHELL"\n' >stubs/dscl
+printf '#!/bin/sh\necho "$2:x:501:20::/home/$2:/bin/$FAKE_SHELL"\n' >stubs/getent
+cat >stubs/sudo <<'EOF'
+#!/bin/sh
+[ "$1 $2 $3 $4" = '-H -u alice --' ] || exit 1
+shift 4
+cat >/dev/null # the real sudo may consume stdin too
+HOME="$FAKE_HOME" exec "$@"
+EOF
+chmod +x stubs/* mping
 
 fail() {
   echo "$1" >&2
   cat output >&2
   exit 1
 }
-# with_home COMMAND... runs COMMAND with the scratch home and stubs.
-with_home() {
-  env HOME="$scratch/home" PATH="$scratch/stubs:$PATH" FAKE_UID="$FAKE_UID" FAKE_OS="$FAKE_OS" "$@"
-}
-enable_completion() {
-  with_home SHELL="/bin/$1" /bin/sh "$installer" --enable-completion >output 2>&1 ||
-    fail "--enable-completion failed"
+# install_as OS SHELL runs the installer as `sudo ./install.sh` by alice, or as
+# `curl ... | sudo sh` if piped is "--". HOME and SHELL are root's, and must
+# not be used.
+piped=
+install_as() {
+  env HOME="$scratch/roothome" SHELL=/bin/rootsh SUDO_USER=alice FAKE_HOME="$scratch/home" \
+    FAKE_OS="$1" FAKE_SHELL="$2" PATH="$scratch/stubs:$PATH" INSTALL_DIR="$scratch/dest" \
+    /bin/sh ${piped:+-s} "${piped:-$installer}" <"$installer" >output 2>&1 || fail "$1 $2: install failed"
+  grep -F 'Done!' output >/dev/null || fail "$1 $2: install did not finish"
+  [ ! -e roothome ] || fail "$1 $2: root's home was used"
 }
 # new_home RC starts a fresh home; RC gets content without a final newline.
 new_home() {
@@ -188,59 +200,62 @@ expect_untouched() {
   grep -F "$2" output >/dev/null || fail "output lacks: $2"
 }
 
-while read -r FAKE_OS shell rc; do
+while read -r os shell rc piped; do
+  command -v "$shell" >/dev/null 2>&1 || continue
   new_home "$rc"
-  enable_completion "$shell"
-  grep -F "Enabled tab completion for $shell in $scratch/home/$rc" output >/dev/null || fail "$FAKE_OS $shell: not enabled"
-  [ "$(head -n 1 "home/$rc")" = 'alias a=b' ] || fail "$FAKE_OS $shell: existing content changed"
+  install_as "$os" "$shell"
+  grep -F "Enabled tab completion for $shell in $scratch/home/$rc" output >/dev/null || fail "$os $shell: not enabled"
+  [ "$(head -n 1 "home/$rc")" = 'alias a=b' ] || fail "$os $shell: existing content changed"
+  loaded=$(env HOME="$scratch/home" PATH="$scratch/dest:$PATH" TERM=dumb \
+    "$shell" -c '. "$1"; echo "$MPING_LOADED"' "$shell" "$scratch/home/$rc" </dev/null)
+  [ "$loaded" = "$shell" ] || fail "$os $shell: $rc does not load completion"
   cp "home/$rc" first
-  enable_completion "$shell"
-  grep -F 'already set up' output >/dev/null || fail "$FAKE_OS $shell: second run not detected"
-  cmp -s first "home/$rc" || fail "$FAKE_OS $shell: second run changed $rc"
-  if command -v "$shell" >/dev/null 2>&1; then
-    loaded=$(with_home TERM=dumb "$shell" -c '. "$1"; echo "$MPING_LOADED"' "$shell" "$scratch/home/$rc")
-    [ "$loaded" = "$shell" ] || fail "$FAKE_OS $shell: $rc does not load completion"
-  fi
+  install_as "$os" "$shell"
+  grep -F 'already set up' output >/dev/null || fail "$os $shell: second run not detected"
+  cmp -s first "home/$rc" || fail "$os $shell: second run changed $rc"
 done <<'CASES'
 Darwin zsh .zshrc
 Linux zsh .zshrc
 Linux bash .bashrc
 Darwin bash .bash_profile
+Linux bash .bashrc --
 CASES
+piped=
 
-FAKE_OS=Linux
+if command -v zsh >/dev/null 2>&1; then
+  new_home .zshenv
+  mkdir home/zdot
+  echo 'ZDOTDIR=$HOME/zdot' >home/.zshenv
+  install_as Linux zsh
+  grep -F 'mping completion zsh' home/zdot/.zshrc >/dev/null || fail "ZDOTDIR from .zshenv ignored"
+
+  new_home dotfile
+  ln -s dotfile home/.zshrc
+  install_as Linux zsh
+  expect_untouched dotfile 'symbolic link'
+fi
+
 new_home .bashrc
 echo ' # eval "$(mping completion bash)"' >>home/.bashrc
-enable_completion bash
+install_as Linux bash
 grep -F 'Enabled tab completion' output >/dev/null || fail "a commented-out setup was taken as enabled"
 
 new_home .bashrc
-enable_completion fish
+install_as Linux fish
 expect_untouched .bashrc 'unsupported shell'
-FAKE_UID=0
-enable_completion bash
-expect_untouched .bashrc 'running as root'
-FAKE_UID=501
-MPING_NO_COMPLETION=1
-export MPING_NO_COMPLETION
-enable_completion bash
-[ "$(cat home/.bashrc)" = 'alias a=b' ] || fail "opt-out changed .bashrc"
-[ ! -s output ] || fail "opt-out printed something"
+export MPING_NO_COMPLETION=1
+install_as Linux bash
+expect_untouched .bashrc 'Done!'
+if grep -i completion output >/dev/null; then fail "opt-out mentioned completion"; fi
 unset MPING_NO_COMPLETION
 if [ "$(id -u)" -ne 0 ]; then
   chmod 400 home/.bashrc
-  enable_completion bash
+  install_as Linux bash
   expect_untouched .bashrc 'cannot write'
 fi
 
-new_home dotfile
-ln -s dotfile home/.zshrc
-enable_completion zsh
-expect_untouched dotfile 'symbolic link'
-
 rm -rf home
 mkdir home
-FAKE_OS=Darwin
-enable_completion bash
+install_as Darwin bash
 [ ! -e home/.bash_profile ] || fail ".bash_profile was created"
 grep -F 'does not exist' output >/dev/null || fail "missing .bash_profile not reported"

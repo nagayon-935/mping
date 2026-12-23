@@ -65,6 +65,8 @@ sudo ./install.sh
 * **Linux**: `setcap cap_net_raw+ep` を付与。`setcap` が無い場合は `libcap2-bin` (Debian/Ubuntu) または `libcap` (Fedora/Arch) をインストールし、`sudo ./install.sh` を再実行してください。setuid を明示的に許可するには `sudo ./install.sh --allow-setuid` または `sudo MPING_ALLOW_SETUID=1 ./install.sh` を実行します。
 * **macOS**: `chown root` + `chmod u+s` で setuid を付与
 
+あわせて、zsh / bash の設定ファイルに [TAB 補完](./usage.md#シェル補完)の設定を追記します（`MPING_NO_COMPLETION=1` で無効化）。
+
 インストール先を変更する場合:
 
 ```bash
@@ -98,7 +100,7 @@ make build
 make install
 ```
 
-`make install` はバイナリを再ビルドし、`sudo ./install.sh` を実行したあと、zsh / bash の設定ファイルに [TAB 補完](./usage.md#シェル補完)の設定を追記します（`MPING_NO_COMPLETION=1` で無効化）。デフォルトの配置先は `/usr/local/bin/mping` で、上記のOS別の権限を設定します。PATH内で別の `mping` が先に見つかる場合は、そのバイナリが起動するため、`type -a mping` で確認してください。古いバイナリを移動・削除した後は、`hash -r` でシェルのコマンドキャッシュを消します。
+`make install` はバイナリを再ビルドし、`sudo ./install.sh` を実行します。デフォルトの配置先は `/usr/local/bin/mping` で、上記のOS別の権限を設定します。PATH内で別の `mping` が先に見つかる場合は、そのバイナリが起動するため、`type -a mping` で確認してください。古いバイナリを移動・削除した後は、`hash -r` でシェルのコマンドキャッシュを消します。
 
 #### go build を使ったビルド
 

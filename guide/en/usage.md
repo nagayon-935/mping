@@ -157,9 +157,9 @@ mping generates bash/zsh/fish completion scripts from the same flag definitions 
 
 Use `mping completion --help` to show the supported shells. If running from a source checkout, build first with `make build` and use `./mping` in place of `mping` below.
 
-`make install` adds the completion setup to your zsh or bash startup file (for bash, `~/.bashrc` on Linux and `~/.bash_profile` on macOS). Open a new terminal to use it. To leave the file alone, run `MPING_NO_COMPLETION=1 make install`.
+Installing mping adds the completion setup to the zsh or bash startup file of the user who ran `sudo` (for bash, `~/.bashrc` on Linux and `~/.bash_profile` on macOS). This applies to `curl`, `sudo ./install.sh` and `make install` alike. Open a new terminal to use it.
 
-If you extracted an archive and ran `sudo ./install.sh`, run `./install.sh --enable-completion` afterwards, without `sudo`, to add the same setup. If you installed with `curl` or prefer to set it up by hand, use the following.
+To leave the file alone, set `MPING_NO_COMPLETION=1` (`curl … | sudo MPING_NO_COMPLETION=1 sh`, `sudo MPING_NO_COMPLETION=1 ./install.sh`, or `MPING_NO_COMPLETION=1 make install`). To set it up by hand, use the following.
 
 ### Bash
 

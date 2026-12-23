@@ -12,12 +12,9 @@ GOVULNCHECK_VERSION ?= latest
 build:
 	$(BUILD_CMD)
 
-# The binary is installed as root, but completion is set up in the invoking
-# user's shell startup file, so that step runs without sudo (and the root step
-# is told not to print its manual instructions).
+# sudo drops the environment, so the completion opt-out is passed explicitly.
 install: build
-	sudo env MPING_NO_COMPLETION=1 ./install.sh
-	./install.sh --enable-completion
+	sudo $(if $(MPING_NO_COMPLETION),env MPING_NO_COMPLETION=1 )./install.sh
 
 test:
 	go test ./...

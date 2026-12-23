@@ -19,30 +19,50 @@ completion_hint() {
   esac
 }
 
-# enable_completion adds the completion setup to the startup file of the
-# user's login shell, once. It never makes the installation fail.
+# as_user COMMAND... runs COMMAND as the user who invoked sudo, so that their
+# files are never read or written as root. stdin is closed because under
+# `curl ... | sudo sh` it is the rest of this script.
+as_user() {
+  sudo -H -u "$SUDO_USER" -- "$@" </dev/null
+}
+
+# login_shell USER prints the login shell of USER ($SHELL may be root's here).
+login_shell() {
+  if [ "$OS" = Darwin ]; then
+    dscl . -read "/Users/$1" UserShell 2>/dev/null | sed -n 's/^UserShell: //p'
+  else
+    getent passwd "$1" 2>/dev/null | cut -d: -f7
+  fi
+}
+
+# enable_completion adds the completion setup, once, to the shell startup file
+# of the user who ran sudo. It never makes the installation fail.
 enable_completion() {
   [ -z "${MPING_NO_COMPLETION:-}" ] || return 0
-  shell="${SHELL:-}"
-  shell="${shell##*/}"
-  if [ "$(id -u)" -eq 0 ]; then
-    # Under sudo, HOME and SHELL may be root's or the user's.
-    completion_hint "$shell" "running as root"
+  if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
+    shell="${SHELL:-}"
+    completion_hint "${shell##*/}" "not run through sudo by a regular user"
     return 0
   fi
+  shell="$(login_shell "$SUDO_USER")" || shell=""
+  shell="${shell##*/}"
   case "$shell" in
-    zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    zsh)
+      # zsh reads ~/.zshenv here, which is where ZDOTDIR is normally set.
+      rc="$(as_user zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}/.zshrc"' 2>/dev/null | tail -n 1)" || rc=""
+      ;;
     bash)
-      if [ "$(uname -s)" = Darwin ]; then
+      rc="$(as_user sh -c 'printf "%s\n" "$HOME"' 2>/dev/null)" || rc=""
+      if [ -n "$rc" ] && [ "$OS" = Darwin ]; then
         # Terminals start login shells here. Creating .bash_profile would
         # stop bash from reading an existing .profile, so only append.
-        rc="$HOME/.bash_profile"
-        if [ ! -e "$rc" ]; then
+        rc="$rc/.bash_profile"
+        if ! as_user test -e "$rc"; then
           completion_hint "$shell" "$rc does not exist"
           return 0
         fi
-      else
-        rc="$HOME/.bashrc"
+      elif [ -n "$rc" ]; then
+        rc="$rc/.bashrc"
       fi
       ;;
     *)
@@ -50,11 +70,15 @@ enable_completion() {
       return 0
       ;;
   esac
-  if grep -q "^[^#]*${BINARY} completion" "$rc" 2>/dev/null; then
+  if [ -z "$rc" ]; then
+    completion_hint "$shell" "cannot find the startup file of $SUDO_USER"
+    return 0
+  fi
+  if as_user grep -q "^[^#]*${BINARY} completion" "$rc" 2>/dev/null; then
     echo "Tab completion is already set up in $rc"
     return 0
   fi
-  if [ -L "$rc" ]; then
+  if as_user test -L "$rc"; then
     completion_hint "$shell" "$rc is a symbolic link"
     return 0
   fi
@@ -68,9 +92,7 @@ enable_completion() {
 if command -v ${BINARY} >/dev/null 2>&1; then
 ${init}  eval \"\$(${BINARY} completion ${shell})\"
 fi"
-  # A single printf, not a { ...; } group: bash 3.2 (sh on macOS) reports
-  # success for a negated group whose redirection fails.
-  if ! printf '%s\n' "$block" 2>/dev/null >>"$rc"; then
+  if ! as_user sh -c 'printf "%s\n" "$1" >>"$2"' sh "$block" "$rc" 2>/dev/null; then
     completion_hint "$shell" "cannot write to $rc"
     return 0
   fi
@@ -78,14 +100,8 @@ fi"
 }
 
 if [ "$#" -gt 0 ]; then
-  if [ "$#" -eq 1 ] && [ "$1" = --enable-completion ]; then
-    # Separate from the installation, which runs as root: this edits the
-    # invoking user's startup file. `make install` runs both.
-    enable_completion
-    exit 0
-  fi
   if [ "$#" -ne 1 ] || [ "$1" != --allow-setuid ]; then
-    echo "Usage: ./install.sh [--allow-setuid | --enable-completion]" >&2
+    echo "Usage: ./install.sh [--allow-setuid]" >&2
     exit 1
   fi
   allow_setuid=1

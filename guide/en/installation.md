@@ -65,6 +65,8 @@ sudo ./install.sh
 * **Linux** — `setcap cap_net_raw+ep`. If `setcap` is missing, install `libcap2-bin` (Debian/Ubuntu) or `libcap` (Fedora/Arch) and rerun `sudo ./install.sh`. To explicitly allow setuid, run `sudo ./install.sh --allow-setuid` or `sudo MPING_ALLOW_SETUID=1 ./install.sh`.
 * **macOS** — `chown root` + `chmod u+s` (setuid)
 
+It also adds [tab completion](./usage.md#shell-completion) to your zsh or bash startup file (set `MPING_NO_COMPLETION=1` to skip this).
+
 To install to a different directory:
 
 ```bash
@@ -98,7 +100,7 @@ make build
 make install
 ```
 
-`make install` rebuilds the binary and runs `sudo ./install.sh`, which installs it to `/usr/local/bin/mping` by default and grants the platform-specific privileges described above. It then adds [tab completion](./usage.md#shell-completion) to your zsh or bash startup file (set `MPING_NO_COMPLETION=1` to skip this). If another `mping` appears earlier in your PATH, that copy will still run: check with `type -a mping`. After moving or removing an old copy, clear the shell's command cache with `hash -r`.
+`make install` rebuilds the binary and runs `sudo ./install.sh`, which installs it to `/usr/local/bin/mping` by default and grants the platform-specific privileges described above. If another `mping` appears earlier in your PATH, that copy will still run: check with `type -a mping`. After moving or removing an old copy, clear the shell's command cache with `hash -r`.
 
 #### Using go build directly
 

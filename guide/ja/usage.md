@@ -157,9 +157,9 @@ mping は `mping --help` と同じフラグ定義から bash/zsh/fish 用の補�
 
 対応シェルは `mping completion --help` でも確認できます。ソースコードから試す場合は、先に `make build` を実行し、以下の `mping` を `./mping` に置き換えてください。
 
-`make install` は、zsh / bash の設定ファイルに補完の設定を自動で追記します（bash は Linux では `~/.bashrc`、macOS では `~/.bash_profile`）。端末を開き直すと使えます。追記したくない場合は `MPING_NO_COMPLETION=1 make install` を実行してください。
+インストールすると、`sudo` を実行したユーザーの zsh / bash の設定ファイルに補完の設定が自動で追記されます（bash は Linux では `~/.bashrc`、macOS では `~/.bash_profile`）。`curl`・`sudo ./install.sh`・`make install` のどれでも同じです。端末を開き直すと使えます。
 
-アーカイブを展開して `sudo ./install.sh` でインストールした場合は、続けて `./install.sh --enable-completion` を `sudo` なしで実行すると同じ設定を追記できます。`curl` でインストールした場合や手動で設定する場合は、以下を使います。
+追記したくない場合は `MPING_NO_COMPLETION=1` を指定します（`curl … | sudo MPING_NO_COMPLETION=1 sh`、`sudo MPING_NO_COMPLETION=1 ./install.sh`、`MPING_NO_COMPLETION=1 make install`）。手動で設定する場合は以下を使います。
 
 ### Bash
 
