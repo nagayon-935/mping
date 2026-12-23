@@ -17,8 +17,8 @@ The script detects your OS and architecture (`linux` `amd64`/`arm64`, `darwin` `
 Optional settings with the one-liner:
 
 ```bash
-# Install a specific version
-curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo MPING_VERSION=v0.7.7 sh
+# Install a specific version (replace vX.Y.Z with a tag from the Releases page)
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo MPING_VERSION=vX.Y.Z sh
 
 # Install to a custom directory
 curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh | sudo INSTALL_DIR=/opt/mping/bin sh
@@ -31,14 +31,15 @@ curl -fsSL https://raw.githubusercontent.com/nagayon-935/mping/main/install.sh |
 
 You can also download the archive for your platform from the [Releases](https://github.com/nagayon-935/mping/releases) page and run the bundled `install.sh`. To use mping on Windows, run the Linux build inside WSL.
 
-These guides describe the current source tree. Release binaries can differ by version; build from this source tree to use the functionality described here. The `v0.7.2` download commands below illustrate archive naming, so replace that version with the release you intend to install.
+These guides describe the current source tree. Release binaries can differ by version; build from this source tree to use the functionality described here. The commands below look up the tag of the latest release and download it. To use another version, set `VERSION` to its tag instead.
 
 #### Linux (amd64)
 
 ```bash
-# Download and extract (v0.7.2 shown; check the Releases page for the latest version)
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-linux-amd64.tar.gz
-tar -xzf mping-v0.7.2-linux-amd64.tar.gz
+# Download and extract the latest version
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/nagayon-935/mping/releases/latest | sed 's#.*/##')
+curl -fLO "https://github.com/nagayon-935/mping/releases/download/${VERSION}/mping-${VERSION}-linux-amd64.tar.gz"
+tar -xzf "mping-${VERSION}-linux-amd64.tar.gz"
 
 # Install (grants CAP_NET_RAW via setcap)
 sudo ./install.sh
@@ -47,16 +48,18 @@ sudo ./install.sh
 #### Linux (arm64 — e.g. Raspberry Pi, AWS Graviton)
 
 ```bash
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-linux-arm64.tar.gz
-tar -xzf mping-v0.7.2-linux-arm64.tar.gz
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/nagayon-935/mping/releases/latest | sed 's#.*/##')
+curl -fLO "https://github.com/nagayon-935/mping/releases/download/${VERSION}/mping-${VERSION}-linux-arm64.tar.gz"
+tar -xzf "mping-${VERSION}-linux-arm64.tar.gz"
 sudo ./install.sh
 ```
 
 #### macOS (Apple Silicon)
 
 ```bash
-curl -LO https://github.com/nagayon-935/mping/releases/download/v0.7.2/mping-v0.7.2-darwin-arm64.tar.gz
-tar -xzf mping-v0.7.2-darwin-arm64.tar.gz
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/nagayon-935/mping/releases/latest | sed 's#.*/##')
+curl -fLO "https://github.com/nagayon-935/mping/releases/download/${VERSION}/mping-${VERSION}-darwin-arm64.tar.gz"
+tar -xzf "mping-${VERSION}-darwin-arm64.tar.gz"
 sudo ./install.sh
 ```
 

@@ -72,6 +72,8 @@ cd mping
 make install      # build + sudo ./install.sh
 ```
 
+Each method also adds tab completion to your zsh or bash startup file; open a new terminal to use it. To skip this, set `MPING_NO_COMPLETION=1` (e.g. `curl … | sudo MPING_NO_COMPLETION=1 sh`). For fish or manual setup, see [Shell completion](./guide/en/usage.md#shell-completion).
+
 After installation, run mping **without** `sudo`. Per-platform commands, `INSTALL_DIR`, `MPING_VERSION`, and `go build` are in [Installation](./guide/en/installation.md).
 
 ## Web UI
