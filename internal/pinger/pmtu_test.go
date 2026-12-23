@@ -115,6 +115,51 @@ func TestDiscoverIPv4MaxPayload_BinarySearch(t *testing.T) {
 	}
 }
 
+// TestDiscoverIPv4MaxPayload_LostProbes checks that a lost probe does not pass
+// for a size the path drops, and that a path dropping large packets silently
+// costs only the rechecks of its limit.
+func TestDiscoverIPv4MaxPayload_LostProbes(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit int         // largest payload the path carries
+		lost  map[int]int // payload size -> probes of it lost before one gets through
+		hop   string      // router reporting sizes above limit, "" when dropped silently
+		want  int
+	}{
+		{"the first midpoint is lost once", 1472, map[int]int{764: 1}, "", 1472},
+		{"the first midpoint is lost twice", 1472, map[int]int{764: 2}, "", 1472},
+		{"losses at two sizes", 1472, map[int]int{764: 1, 410: 1}, "", 1472},
+		{"a loss below a silent limit", 1372, map[int]int{764: 1}, "", 1372},
+		{"a loss below a reported limit", 1372, map[int]int{764: 1}, "192.0.2.254", 1372},
+		{"the limit itself is lost once", 1372, map[int]int{1372: 1}, "", 1372},
+		{"no loss below a silent limit", 1372, nil, "", 1372},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sent := map[int]int{}
+			stubCanSendPayload(t, func(n int) (bool, string, error) {
+				sent[n]++
+				if n > tt.limit {
+					return false, tt.hop, nil
+				}
+				return sent[n] > tt.lost[n], "", nil
+			})
+			p := NewPingerWithOptions(nil, Options{ResolveIPAddr: resolveTo("192.0.2.1")})
+
+			got, hop, err := p.discoverIPv4MaxPayload(context.Background(), &net.IPAddr{IP: net.ParseIP("192.0.2.1")}, 1472, 56, nil)
+
+			if err != nil || got != tt.want || hop != tt.hop {
+				t.Fatalf("got (%d, %q, %v), want (%d, %q, nil)", got, hop, err, tt.want, tt.hop)
+			}
+			for size, n := range sent {
+				if limit := 1 + pmtuRechecks; size == tt.limit+1 && n > limit || size > tt.limit+1 && n > 1 {
+					t.Errorf("payload %d was probed %d times", size, n)
+				}
+			}
+		})
+	}
+}
+
 func TestDiscoverIPv4MaxPayload_ProbeErrorAborts(t *testing.T) {
 	stubCanSendPayload(t, func(int) (bool, string, error) { return false, "", errors.New("send failed") })
 	p := NewPingerWithOptions(nil, Options{ResolveIPAddr: resolveTo("1.1.1.1")})

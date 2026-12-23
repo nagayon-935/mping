@@ -21,6 +21,9 @@ const (
 	pmtuDiscoveryTimeout = 3 * time.Second
 	pmtuSourceProbe      = "probe"
 	pmtuStatusProbed     = "probed"
+	// pmtuRechecks is how many more times an unexplained failure that limits
+	// the IPv4 result is probed.
+	pmtuRechecks = 2
 )
 
 // PathMTUResult separates an IP packet's MTU from its ICMP payload budget.
@@ -110,38 +113,75 @@ func (p *Pinger) discoverIPv4MaxPayload(ctx context.Context, dstAddr *net.IPAddr
 	}
 	high := start
 	var bottleneckIP string
-	for low < high {
-		select {
-		case <-ctx.Done():
-			return 0, "", ctx.Err()
-		default:
+	try := func(size int) (ok bool, hopIP string, err error) {
+		if err := ctx.Err(); err != nil {
+			return false, "", err
 		}
-		mid := (low + high + 1) / 2
-		ok, hopIP, err := canSendPayloadFn(ctx, p, dstAddr, mid, id)
+		ok, hopIP, err = canSendPayloadFn(ctx, p, dstAddr, size, id)
 		if cerr := ctx.Err(); cerr != nil {
-			return 0, "", cerr
+			return false, "", cerr
 		}
 		if err != nil {
-			return 0, "", err
+			return false, "", err
 		}
-		if ok {
-			if logf != nil {
-				logf(fmt.Sprintf("[PMTU] payload=%d OK", mid))
+		if hopIP != "" {
+			bottleneckIP = hopIP
+		}
+		if logf != nil {
+			switch {
+			case ok:
+				logf(fmt.Sprintf("[PMTU] payload=%d OK", size))
+			case bottleneckIP != "":
+				logf(fmt.Sprintf("[PMTU] payload=%d FAIL (mtu mismatch: %s)", size, bottleneckIP))
+			default:
+				logf(fmt.Sprintf("[PMTU] payload=%d FAIL", size))
 			}
-			low = mid
-		} else {
-			if hopIP != "" {
-				bottleneckIP = hopIP
+		}
+		return ok, hopIP, nil
+	}
+	// A size that failed without a router reporting it may just have lost a
+	// packet. Repeating every such probe would triple the search time on a
+	// path that drops large packets silently, so only the failure the result
+	// rests on, the smallest one, is repeated before it is believed.
+	type doubt struct{ size, high int } // high: the upper bound before size failed
+	var doubts []doubt
+	for {
+		for low < high {
+			mid := (low + high + 1) / 2
+			ok, hopIP, err := try(mid)
+			if err != nil {
+				return 0, "", err
 			}
-			if logf != nil {
-				if bottleneckIP != "" {
-					logf(fmt.Sprintf("[PMTU] payload=%d FAIL (mtu mismatch: %s)", mid, bottleneckIP))
-				} else {
-					logf(fmt.Sprintf("[PMTU] payload=%d FAIL", mid))
-				}
+			switch {
+			case ok:
+				low = mid
+				continue
+			case hopIP != "":
+				doubts = nil // every larger size is ruled out too
+			default:
+				doubts = append(doubts, doubt{size: mid, high: high})
 			}
 			high = mid - 1
 		}
+		if len(doubts) == 0 {
+			break
+		}
+		last := doubts[len(doubts)-1]
+		doubts = doubts[:len(doubts)-1]
+		fits := false
+		for range pmtuRechecks {
+			ok, hopIP, err := try(last.size)
+			if err != nil {
+				return 0, "", err
+			}
+			if fits = ok; ok || hopIP != "" {
+				break
+			}
+		}
+		if !fits {
+			break
+		}
+		low, high = last.size, last.high
 	}
 	if bottleneckIP != "" && logf != nil {
 		logf(fmt.Sprintf("[PMTU] mtu mismatch at: %s", bottleneckIP))

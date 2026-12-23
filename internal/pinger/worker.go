@@ -179,8 +179,12 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 			return
 		}
 		resolving = true
-		p.wg.Go(func() { resolved <- p.resolveTargetContext(resolveCtx, t) })
+		refresh := dstAddr != nil
+		p.wg.Go(func() { resolved <- p.resolveTargetContext(resolveCtx, t, refresh) })
 	}
+	// refreshFailing is set while re-resolution fails for a target that has an
+	// address, so an outage is reported once rather than every ResolveInterval.
+	refreshFailing := false
 	startResolve()
 
 	// sweepTimer is created stopped: it's only armed once the first probe
@@ -235,6 +239,14 @@ func (p *Pinger) runTargetWorker(ctx context.Context, t *stats.TargetStats, id i
 		case newAddr := <-resolved:
 			resolving = false
 			wasUnresolved := dstAddr == nil
+			if failed := newAddr == nil; !wasUnresolved && failed != refreshFailing && !p.stopped() && ctx.Err() == nil {
+				refreshFailing = failed
+				if failed {
+					t.RecordEvent("dns", "Lookup failed; still probing "+dstAddr.String())
+				} else {
+					t.RecordEvent("dns", "Lookup succeeded again")
+				}
+			}
 			if newAddr != nil {
 				dstAddr = newAddr
 			}
