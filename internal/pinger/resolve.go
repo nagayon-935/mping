@@ -138,10 +138,17 @@ func (p *Pinger) resolveIPAddrContext(ctx context.Context, network, address stri
 	}
 }
 
-func (p *Pinger) resolveTargetContext(ctx context.Context, t *stats.TargetStats) *net.IPAddr {
+// resolveTargetContext looks up t's address and records it, or returns nil. A
+// failed lookup counts as a lost probe, because nothing can be sent without an
+// address. refresh says the worker already has one: probes go on to it and
+// record their own results, so a failed lookup is no loss.
+func (p *Pinger) resolveTargetContext(ctx context.Context, t *stats.TargetStats, refresh bool) *net.IPAddr {
 	probe := t.NewProbe()
 	addr, err := p.resolveIPAddrContext(ctx, "ip", t.ResolveAddress())
 	if ctx.Err() != nil {
+		return nil
+	}
+	if refresh && (err != nil || addr == nil) {
 		return nil
 	}
 	if err != nil {

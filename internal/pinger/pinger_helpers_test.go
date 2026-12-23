@@ -22,7 +22,7 @@ func (p *Pinger) resolveIPAddrBounded(network, address string) (*net.IPAddr, err
 // Returns the resolved address, or nil if resolution failed or the pinger
 // was stopped mid-resolution.
 func (p *Pinger) resolveTarget(t *stats.TargetStats) *net.IPAddr {
-	return p.resolveTargetContext(context.Background(), t)
+	return p.resolveTargetContext(context.Background(), t, false)
 }
 
 func (p *Pinger) getASN(ipStr string) string {
