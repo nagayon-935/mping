@@ -123,6 +123,9 @@ func newWebProvider(sup *supervisor, cfg config, portCount int, logCh chan<- str
 	}
 }
 
+// A signature drift would silently make the web UI read-only.
+var _ web.Controller = webController{}
+
 // webController applies browser edits through the same supervisor calls the
 // TUI uses (serialised on the supervisor's command loop) and notes each one
 // in the TUI Log pane so the terminal user sees changes made elsewhere.
@@ -153,9 +156,12 @@ func (c webController) DeleteTarget(id uint64) error {
 	return nil
 }
 
-func (c webController) ResetStats() {
-	c.sup.resetStats()
+func (c webController) ResetStats() error {
+	if err := c.sup.resetStats(); err != nil {
+		return err
+	}
 	c.logf("reset statistics")
+	return nil
 }
 
 func (c webController) StopMeasurements() error {
@@ -249,7 +255,14 @@ func webGroups(set ui.TargetSet) []web.Group {
 				ids = append(ids, set.Targets[i].ID())
 			}
 		}
-		groups = append(groups, web.Group{Name: g.Name, TargetIDs: ids})
+		group := web.Group{Name: g.Name, TargetIDs: ids}
+		if p := g.Probe; p != nil {
+			group.Probe = &web.ProbeStatus{State: p.State, Reason: p.Reason}
+			if !p.LastSeen.IsZero() {
+				group.Probe.LastSeen = &p.LastSeen
+			}
+		}
+		groups = append(groups, group)
 	}
 	return groups
 }

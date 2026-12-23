@@ -267,7 +267,7 @@ func (p *Pinger) handleICMPError(msg *icmp.Message, errorStringFn func(icmp.Type
 	p.mapMu.RUnlock()
 	if exists {
 		select {
-		case ch <- reply{Seq: seq, Err: errMsg}:
+		case ch <- reply{Seq: seq, Err: errMsg, Src: quotedDst(msg)}:
 		default:
 		}
 	}

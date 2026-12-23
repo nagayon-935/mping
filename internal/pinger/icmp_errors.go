@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"net/netip"
 
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
@@ -158,6 +159,31 @@ func extractEchoIDSeq(msg *icmp.Message) (int, int, bool) {
 		return int(binary.BigEndian.Uint16(data[i+4:])), int(binary.BigEndian.Uint16(data[i+6:])), true
 	}
 	return 0, 0, false
+}
+
+// quotedDst returns the destination of the packet an ICMP error quotes, or the
+// zero Addr when the quote does not tell.
+func quotedDst(msg *icmp.Message) netip.Addr {
+	data, ok := icmpErrorBodyData(msg)
+	if !ok || len(data) == 0 {
+		return netip.Addr{}
+	}
+	var raw []byte
+	switch data[0] >> 4 {
+	case 4:
+		if len(data) >= ipv4.HeaderLen {
+			raw = data[16:20]
+		}
+	case 6:
+		if len(data) >= ipv6.HeaderLen {
+			raw = data[24:40]
+		}
+	}
+	dst, ok := netip.AddrFromSlice(raw)
+	if !ok || dst.IsUnspecified() {
+		return netip.Addr{}
+	}
+	return dst.Unmap()
 }
 
 // parseInnerEchoIDSeq parses the embedded original packet data from an ICMP

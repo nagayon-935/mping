@@ -316,7 +316,7 @@ func waitIPv4PMTUReply(rc pmtuRawConn, dst netip.Addr, id, payloadLen int) (bool
 		case ipv4.ICMPTypeDestinationUnreachable:
 			if parsed.Code == 4 { // Fragmentation Needed
 				replyID, seq, ok := extractEchoIDSeq(parsed)
-				if ok && replyID == id && seq == pmtuProbeSeq(payloadLen) {
+				if ok && replyID == id && seq == pmtuProbeSeq(payloadLen) && replyFromProbedHost(quotedDst(parsed), dst) {
 					var srcIP string
 					if hdr != nil && hdr.Src != nil {
 						srcIP = hdr.Src.String()

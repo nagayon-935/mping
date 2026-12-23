@@ -200,9 +200,9 @@ func TestCheckPortReloadDrift(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := checkPortReloadDrift(tc.active, tc.reloaded)
+			got := portReloadDriftText(tc.active, tc.reloaded)
 			if (got != "") != tc.wantWarned {
-				t.Errorf("checkPortReloadDrift(%v, %v) = %q, want warned=%v", tc.active, tc.reloaded, got, tc.wantWarned)
+				t.Errorf("portReloadDriftText(%v, %v) = %q, want warned=%v", tc.active, tc.reloaded, got, tc.wantWarned)
 			}
 			if tc.wantWarned && !strings.Contains(got, "restart") {
 				t.Errorf("expected warning to mention restart, got %q", got)
@@ -214,7 +214,7 @@ func TestCheckPortReloadDrift(t *testing.T) {
 // TestRunReload_PortChangeWarnsRestartRequired verifies that reloading a
 // hosts file whose port: list differs from what the running port checker
 // was built with explains the rebuilt checks in the next iteration's
-// InitialLogs (see checkPortReloadDrift in reload_coordinator.go).
+// InitialLogs (see portReloadDriftText in reload_coordinator.go).
 func TestRunReload_PortChangeWarnsRestartRequired(t *testing.T) {
 	stubRunSeams(t, nil)
 	yamlPath := writeHostsYAML(t, "hosts:\n  - example.com\nport:\n  - \"80\"\n")

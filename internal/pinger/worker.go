@@ -38,7 +38,7 @@ func (p *Pinger) writeProbe(isV4 bool, b []byte, dst net.Addr) (int, error) {
 func (p *Pinger) sendProbeWithStats(probe stats.Probe, id, seq int, payload []byte, dstAddr *net.IPAddr) (time.Time, bool) {
 	msgType, isV4, errStr := p.probeMsgType(dstAddr)
 	if msgType == nil {
-		probe.OnFailure(errStr)
+		probe.OnUnsent(errStr)
 		return time.Time{}, false
 	}
 
@@ -61,14 +61,14 @@ func (p *Pinger) sendProbeWithStats(probe stats.Probe, id, seq int, payload []by
 	}
 	b, err := marshalSendProbe(&msg)
 	if err != nil {
-		probe.OnFailure(fmt.Sprintf("marshal probe: %v", err))
+		probe.OnUnsent(fmt.Sprintf("marshal probe: %v", err))
 		return time.Time{}, false
 	}
 
 	_, err = p.writeProbe(isV4, b, dstAddr)
 	if err != nil {
 		errMsg := p.applyLastErrSource(err.Error())
-		probe.OnFailure(errMsg)
+		probe.OnUnsent(errMsg)
 		return time.Time{}, false
 	}
 
@@ -424,10 +424,10 @@ func unmappedAddr(a *net.IPAddr) netip.Addr {
 	return ip.Unmap()
 }
 
-// replyFromProbedHost reports whether an echo reply from src can answer a
-// probe sent to dst. Raw ICMP sockets see every echo reply on the host, so an
-// echo from an address the probe was not sent to belongs to another process
-// that shares the ID and Seq. Comparing with the address at send time keeps a
+// replyFromProbedHost reports whether an echo reply from src, or an ICMP error
+// quoting a packet to src, can answer a probe sent to dst. Raw ICMP sockets
+// see every reply on the host, so one about an address the probe was not sent
+// to belongs to another process that shares the ID and Seq. Comparing with the address at send time keeps a
 // genuine reply valid after DNS moves the target. Both the live and the
 // duplicate/late-reply paths use it. An unknown src or dst is accepted;
 // a reply of another address family never matches; multicast, unspecified

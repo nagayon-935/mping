@@ -156,7 +156,7 @@ export function renderTargets(table, view, onOpen, onSort) {
   const groups = new Map();
   for (const section of buildSections(visible, sortedFlat ? [] : meta.groups)) {
     if (section.name != null) {
-      const summary = groupSummary(section.targets);
+      const summary = groupSummary(section.targets, section.probe);
       const values = [section.targets.length, columns.length, ...summary.flatMap(({ level, label }) => [level, label])];
       // A section's first member identifies it even if group names coincide.
       const id = section.targets[0].id;

@@ -233,3 +233,90 @@ func TestGroupStatusSummary(t *testing.T) {
 		})
 	}
 }
+
+// The last judgments of targets whose probe is not connected must not be
+// counted, or a lost site would still read "all OK".
+func TestGroupBannerShowsTheProbeState(t *testing.T) {
+	seen := time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)
+	for _, tt := range []struct {
+		name  string
+		probe ProbeStatus
+		want  string
+	}{
+		{"connected", ProbeStatus{State: ProbeConnected}, " · ○ all OK"},
+		{"connecting", ProbeStatus{State: stats.StateConnecting}, " · – connecting"},
+		{"disconnected", ProbeStatus{State: stats.StateDisconnected, LastSeen: seen}, " · ◼ disconnected · last 03:04:05"},
+		{"never connected", ProbeStatus{State: stats.StateDisconnected}, " · ◼ disconnected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := make([]columnRowContext, 1)
+			rows[0].view.Health.Status = string(stats.LevelOK)
+			total, summary := groupStatusSummary(TargetGroup{Name: "tokyo", Indices: []int{0}, Probe: &tt.probe}, rows)
+			var text strings.Builder
+			for _, part := range summary {
+				text.WriteString(part.text)
+			}
+			if total != 1 || text.String() != tt.want {
+				t.Errorf("banner = %d %q, want 1 %q", total, text.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestRemoteRowsShowTheProbesOwnView(t *testing.T) {
+	target := stats.NewTargetStats("a.example" + ProbeSuffix("tokyo"))
+	target.SetProbe("tokyo")
+	target.SetMeasurementState(stats.StateDisconnected)
+	sources := sourceIPs{v4: "192.0.2.1", lookup: func(string) string { return "192.0.2.2" }}
+
+	v := target.GetView()
+	if got := hostInGroup(v); got != "a.example" {
+		t.Errorf("label below the banner = %q, want it without the probe", got)
+	}
+	if got := sources.forView(v); got != "–" {
+		t.Errorf("source before it is known = %q, want this host's hint left out", got)
+	}
+	target.SetMetadataAt(stats.TargetMetadata{SourceIP: "198.51.100.7"}, time.Now())
+	if got := sources.forView(target.GetView()); got != "198.51.100.7" {
+		t.Errorf("source = %q, want the probe's", got)
+	}
+	if got := targetStatusLevel(v); got != levelStopped {
+		t.Errorf("status level = %q, want stopped", got)
+	}
+	if got := graphLabel(v); got != "a.example @tokyo (disconnected, not updating)" {
+		t.Errorf("graph label = %q", got)
+	}
+}
+
+// The columns are as wide as their data, and none needs to have room for the
+// state next to the group's name.
+func TestProbeStateIsShownWhateverTheColumnWidths(t *testing.T) {
+	probe := &ProbeStatus{State: stats.StateDisconnected, LastSeen: time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)}
+	for _, tt := range []struct {
+		name   string
+		widths []int
+		want   []string
+	}{
+		{"label in the second last column", []int{14, 12, 8, 18, 18, 22, 17}, []string{"nag-nuc", "◼ disconnected", "last 03:04:05"}},
+		{"label first", []int{26, 12, 20, 18}, []string{"nag-nuc", "◼ disconnected", "last 03:04:05"}},
+		{"no room for the word", []int{10, 10, 24}, []string{"◼ nag-nuc"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table := tview.NewTable()
+			setGroupHeaderRow(table, 0, tt.widths, TargetGroup{Name: "nag-nuc", Indices: []int{0, 1}, Probe: probe}, make([]columnRowContext, 2))
+			var banner strings.Builder
+			for c, w := range tt.widths {
+				text := table.GetCell(0, c).Text
+				if got := tview.TaggedStringWidth(text); got != w {
+					t.Errorf("cell %d is %d wide, want %d", c, got, w)
+				}
+				banner.WriteString(text)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(banner.String(), want) {
+					t.Errorf("banner %q lacks %q", banner.String(), want)
+				}
+			}
+		})
+	}
+}

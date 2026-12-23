@@ -8,6 +8,13 @@ type IPChange struct {
 	IP string    `json:"ip"`
 }
 
+// Measurement states of a target measured by a remote probe, besides
+// "running", "stopped" and "finished".
+const (
+	StateConnecting   = "connecting"
+	StateDisconnected = "disconnected" // its statistics no longer advance
+)
+
 // SetMeasurementState records the measurement lifecycle state for this target.
 func (t *TargetStats) SetMeasurementState(state string) {
 	t.mu.Lock()

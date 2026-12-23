@@ -331,6 +331,9 @@ func TestCanSendPayload_ClassifiesTheProbe(t *testing.T) {
 		{"fragmentation needed names the bottleneck", &fakeRawConn{reads: []rawRead{fragNeeded(4, id)}}, false, "192.0.2.1", false},
 		{"fragmentation needed without a header", &fakeRawConn{reads: []rawRead{{payload: fragNeeded(4, id).payload}}}, false, "", false},
 		{"another probe's fragmentation needed is ignored", &fakeRawConn{reads: []rawRead{fragNeeded(4, id+1)}}, false, "", false},
+		{"fragmentation needed for another destination is ignored", &fakeRawConn{reads: []rawRead{
+			reply(ipv4.ICMPTypeDestinationUnreachable, 4, &icmp.DstUnreach{Data: ipPacketTo("203.0.113.5", id, 100)}),
+		}}, false, "", false},
 		{"other unreachable codes are ignored", &fakeRawConn{reads: []rawRead{fragNeeded(1, id)}}, false, "", false},
 		{"no reply before the deadline", &fakeRawConn{}, false, "", false},
 		{"an earlier probe's late fragmentation needed is not this probe's", &fakeRawConn{reads: []rawRead{fragNeededSeq(4, id, 1400)}}, false, "", false},

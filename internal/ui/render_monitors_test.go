@@ -143,6 +143,33 @@ func TestRenderTracerouteTable(t *testing.T) {
 			t.Fatalf("expected both hosts in output, got: %s", got)
 		}
 	})
+
+	t.Run("remote probe connecting and disconnected states", func(t *testing.T) {
+		connecting := stats.NewTargetStats("a.com @tokyo")
+		connecting.SetProbe("tokyo")
+		connecting.SetMeasurementState(stats.StateConnecting)
+		got := tview.NewTextView().SetDynamicColors(true).SetText(renderTracerouteTable([]*stats.TargetStats{connecting}, 120)).GetText(true)
+		if !strings.Contains(got, "Connecting...") || strings.Contains(got, "Discovering...") {
+			t.Errorf("connecting row:\n%s", got)
+		}
+
+		discEmpty := stats.NewTargetStats("b.com @tokyo")
+		discEmpty.SetProbe("tokyo")
+		discEmpty.SetMeasurementState(stats.StateDisconnected)
+		got = tview.NewTextView().SetDynamicColors(true).SetText(renderTracerouteTable([]*stats.TargetStats{discEmpty}, 120)).GetText(true)
+		if !strings.Contains(got, "[disconnected]") || strings.Contains(got, "Discovering...") {
+			t.Errorf("disconnected empty row:\n%s", got)
+		}
+
+		discWithHops := stats.NewTargetStats("c.com @tokyo")
+		discWithHops.SetProbe("tokyo")
+		setRouteHops(discWithHops, "198.51.100.1")
+		discWithHops.SetMeasurementState(stats.StateDisconnected)
+		got = tview.NewTextView().SetDynamicColors(true).SetText(renderTracerouteTable([]*stats.TargetStats{discWithHops}, 120)).GetText(true)
+		if !strings.Contains(got, "198.51.100.1") || !strings.Contains(got, "[disconnected]") {
+			t.Errorf("disconnected row with hops:\n%s", got)
+		}
+	})
 }
 
 func TestRenderPortMonitorTable(t *testing.T) {

@@ -360,3 +360,57 @@ func TestRenderMTRTable_NumericWidthsStayPutAsHopNameChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderMTRTable_RemoteProbeSourceAndStates(t *testing.T) {
+	// Remote row uses its own source address (never the local host's).
+	localSources := sourceIPs{v4: "10.0.0.5"}
+
+	t.Run("connecting", func(t *testing.T) {
+		target := stats.NewTargetStats("example.com @tokyo")
+		target.SetProbe("tokyo")
+		target.SetMeasurementState(stats.StateConnecting)
+		out := renderMTRTable([]*stats.TargetStats{target}, 120, localSources)
+		plain := tview.NewTextView().SetDynamicColors(true).SetText(out).GetText(true)
+		if strings.Contains(plain, "10.0.0.5") {
+			t.Errorf("used local source IP for remote row:\n%s", plain)
+		}
+		if !strings.Contains(plain, "– -> example.com @tokyo") {
+			t.Errorf("expected unknown remote source placeholder:\n%s", plain)
+		}
+		if !strings.Contains(plain, "Connecting...") || strings.Contains(plain, "Discovering...") {
+			t.Errorf("expected Connecting... placeholder without Discovering...:\n%s", plain)
+		}
+	})
+
+	t.Run("disconnected without route", func(t *testing.T) {
+		target := stats.NewTargetStats("example.com @tokyo")
+		target.SetProbe("tokyo")
+		target.SetMetadataAt(stats.TargetMetadata{IP: "192.0.2.10", SourceIP: "198.51.100.7"}, time.Now())
+		target.SetMeasurementState(stats.StateDisconnected)
+		out := renderMTRTable([]*stats.TargetStats{target}, 120, localSources)
+		plain := tview.NewTextView().SetDynamicColors(true).SetText(out).GetText(true)
+		if !strings.Contains(plain, "198.51.100.7 -> 192.0.2.10") || strings.Contains(plain, "10.0.0.5") {
+			t.Errorf("expected probe source IP in label:\n%s", plain)
+		}
+		if !strings.Contains(plain, "[disconnected]") {
+			t.Errorf("expected [disconnected] in target label:\n%s", plain)
+		}
+		if strings.Contains(plain, "Discovering...") {
+			t.Errorf("disconnected row must not show Discovering...:\n%s", plain)
+		}
+	})
+
+	t.Run("disconnected with hops", func(t *testing.T) {
+		target := buildMTRTarget("example.com @tokyo", "192.0.2.10", []stats.HopView{
+			{TTL: 1, IP: "198.51.100.1", Sent: 2, Recv: 2, AvgRTT: time.Millisecond},
+		})
+		target.SetProbe("tokyo")
+		target.SetMetadataAt(stats.TargetMetadata{IP: "192.0.2.10", SourceIP: "198.51.100.7"}, time.Now())
+		target.SetMeasurementState(stats.StateDisconnected)
+		out := renderMTRTable([]*stats.TargetStats{target}, 120, localSources)
+		plain := tview.NewTextView().SetDynamicColors(true).SetText(out).GetText(true)
+		if !strings.Contains(plain, "[disconnected]") || !strings.Contains(plain, "198.51.100.1") {
+			t.Errorf("expected [disconnected] and kept hops:\n%s", plain)
+		}
+	})
+}

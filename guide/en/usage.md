@@ -88,6 +88,7 @@ mping -a google.com 1.1.1.1
 | `--size` | `-s` | Payload size in bytes | `56` |
 | `--count` | `-c` | Number of packets per target (0 = unlimited) | `0` |
 | `--duration` | | Exit after the specified duration, e.g. `30s`, `5m`, `1h30m` (0 = no limit) | `0s` |
+| `--from` | | Also measure from these hosts over ssh, comma-separated (see [Measuring from several sites](#measuring-from-several-sites)) | `""` |
 | `--ipv4` | `-4` | Use IPv4 only | `false` |
 | `--ipv6` | `-6` | Use IPv6 only | `false` |
 | `--port` | `-p` | Ports to check (e.g. `443/tcp`, `53/udp`, `443`). Comma-separated for multiple. | `""` |
@@ -105,6 +106,25 @@ mping -a google.com 1.1.1.1
 | `--loss-crit` | | Loss crit threshold in percent (red) | `80` |
 
 > **Thresholds** — `warn` is the orange boundary and `crit` the red boundary for colour-coding the LOSS%, RTT, and JIT columns (and for triggering alert log entries). For each metric `warn` must be less than `crit`. These can also be set in the `thresholds:` block of the YAML file.
+
+## Measuring from several sites
+
+```bash
+# Ping from this host, tokyo and osaka at the same time
+mping --from tokyo,osaka api.example.com 1.1.1.1
+```
+
+mping connects to each `--from` host with `ssh`, runs mping there and shows the results in one group per site. This host (`local`) is always included. The remote mping ends with the session: nothing listens on the network or stays running. Sites you use often can be listed in the hosts file instead (see [Remote probes](hosts-file.md#remote-probes)).
+
+- **Names** are host names or aliases from `~/.ssh/config`, which is also where user names, ports, keys and jump hosts go. ssh never prompts for passwords or host keys, so `ssh <name> true` must work without input first.
+- **On the remote host**, install an mping that supports `--from` with `install.sh`. If `ssh <name> mping --help` does not work, check the PATH there.
+- **On this host**, run mping as a regular user. `--from` does not work with `sudo` or as root.
+- **Names are resolved at each site**, so one name can have a different address at each.
+- **Routes (`-M` and `-T`) are measured from each site**, showing the hops seen from there.
+- **When a connection is lost**, only that site becomes `disconnected`. Other sites keep measuring. A probe that sends no reports for the measurement interval plus 30 seconds is also disconnected, even if SSH is still connected. The disconnection is not counted as packet loss. mping does not reconnect.
+- **Not available yet**: `-m`, `-p`, `-H`, `-c`, `-d`, `-I`, `-S`, `--resolve-all`, adding or deleting hosts, stop, restart, reset, and reloading the hosts file.
+
+The exit summary lists how each site fared. The exit code is `3` if any site never started measuring or was disconnected at the end.
 
 ## Current health and configuration checks
 

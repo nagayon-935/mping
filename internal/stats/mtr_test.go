@@ -529,3 +529,114 @@ func TestMTRStats_AnnotateIPAppliesOnlyToMatchingHops(t *testing.T) {
 		t.Errorf("hop 2 = %+v, want untouched", hops[1])
 	}
 }
+
+func TestMTRStats_SnapshotAndReplace(t *testing.T) {
+	// Snapshot returns hops, flap info and error consistently for local data.
+	local := NewMTRStats()
+	local.EnsureLen(2)
+	local.SetIP(1, "10.0.0.1", HopAnnotation{ASN: "AS64500", Country: "JP", Org: "Example", PTR: "gw.example."})
+	local.RecordReply(1, "10.0.0.1", HopAnnotation{}, 10*time.Millisecond)
+	local.RecordLoss(1)
+	local.SetIP(2, "10.0.0.2", HopAnnotation{})
+	flapAt := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	local.CheckFlap([]string{"10.0.0.9", "10.0.0.2"}, flapAt)
+	local.SetError("partial failure")
+
+	snap := local.Snapshot()
+	if len(snap.Hops) != 2 || snap.Hops[0].IP != "10.0.0.1" || snap.Hops[0].Sent != 2 || snap.Hops[0].Recv != 1 ||
+		snap.Hops[0].LossPct != 50 || snap.Hops[0].PTR != "gw.example." ||
+		snap.FlapCount != 1 || !snap.LastFlapAt.Equal(flapAt) || snap.LastFlapDesc == "" ||
+		snap.Error != "partial failure" {
+		t.Fatalf("local Snapshot = %+v", snap)
+	}
+
+	// Replace stores a remote snapshot without replaying replies, and copies Hops in and out.
+	remote := NewMTRStats()
+	in := RouteView{
+		Hops: []HopView{
+			{TTL: 1, IP: "192.0.2.1", ASN: "AS64500", Country: "JP", Org: "Example", PTR: "r1.example.",
+				Sent: 4, Recv: 3, LossPct: 25, LastRTT: 8 * time.Millisecond, AvgRTT: 5 * time.Millisecond,
+				MinRTT: 4 * time.Millisecond, MaxRTT: 9 * time.Millisecond, Jitter: time.Millisecond},
+			{TTL: 2, Sent: 4, Recv: 0, LossPct: 100},
+		},
+		FlapCount:    2,
+		LastFlapAt:   flapAt,
+		LastFlapDesc: "hop 1: 192.0.2.9 → 192.0.2.1",
+		Error:        "hop 3 unreachable",
+	}
+
+	genBefore := Generation()
+	remote.Replace(in)
+	genAfter := Generation()
+	if genAfter == genBefore {
+		t.Fatal("Replace with new state did not bump generation")
+	}
+
+	// Mutating the caller's input slice must not affect stored data.
+	in.Hops[0].IP = "198.51.100.99"
+	in.Hops[0].Sent = 999
+
+	// Identical Replace must not bump generation (even with a different time.Location for the same instant).
+	same := remote.Snapshot()
+	same.LastFlapAt = flapAt.In(time.FixedZone("JST", 9*3600))
+	remote.Replace(same)
+	if Generation() != genAfter {
+		t.Fatal("Replace with identical snapshot bumped generation")
+	}
+
+	// View, FlapInfo, Error and Snapshot all agree.
+	gotSnap := remote.Snapshot()
+	gotView := remote.View()
+	gotFlaps, gotFlapAt, gotFlapDesc := remote.FlapInfo()
+	gotErr := remote.Error()
+	if len(gotSnap.Hops) != 2 || gotSnap.Hops[0].IP != "192.0.2.1" || gotSnap.Hops[0].Sent != 4 ||
+		gotSnap.Hops[0].AvgRTT != 5*time.Millisecond || gotSnap.Hops[0].LossPct != 25 {
+		t.Fatalf("Snapshot after Replace = %+v", gotSnap)
+	}
+	if len(gotView) != 2 || gotView[0] != gotSnap.Hops[0] || gotView[1] != gotSnap.Hops[1] {
+		t.Fatalf("View = %+v, want %+v", gotView, gotSnap.Hops)
+	}
+	if gotFlaps != 2 || !gotFlapAt.Equal(flapAt) || gotFlapDesc != "hop 1: 192.0.2.9 → 192.0.2.1" || gotErr != "hop 3 unreachable" {
+		t.Fatalf("FlapInfo/Error = (%d, %v, %q, %q)", gotFlaps, gotFlapAt, gotFlapDesc, gotErr)
+	}
+
+	// Mutating returned slices must not affect stored data.
+	gotSnap.Hops[0].IP = "mutated"
+	gotView[0].ASN = "mutated"
+	if check := remote.Snapshot(); check.Hops[0].IP != "192.0.2.1" || check.Hops[0].ASN != "AS64500" {
+		t.Fatalf("returned slice aliased internal state: %+v", check.Hops[0])
+	}
+
+	// TargetStats.GetView reflects the replaced snapshot.
+	ts := NewTargetStats("example.com")
+	ts.MTR().Replace(remote.Snapshot())
+	tv := ts.GetView()
+	if len(tv.MTRHops) != 2 || tv.MTRFlapCount != 2 || !tv.MTRLastFlapAt.Equal(flapAt) ||
+		tv.MTRLastFlapDesc != "hop 1: 192.0.2.9 → 192.0.2.1" || tv.MTRError != "hop 3 unreachable" {
+		t.Fatalf("TargetStats.GetView = %+v", tv)
+	}
+
+	// ResetCounters keeps the route identity and clears counters, flaps and error.
+	remote.ResetCounters()
+	afterCounters := remote.Snapshot()
+	if len(afterCounters.Hops) != 2 {
+		t.Fatalf("ResetCounters dropped hops: %+v", afterCounters)
+	}
+	h0 := afterCounters.Hops[0]
+	if h0.TTL != 1 || h0.IP != "192.0.2.1" || h0.ASN != "AS64500" || h0.Country != "JP" || h0.Org != "Example" || h0.PTR != "r1.example." {
+		t.Errorf("ResetCounters lost hop identity: %+v", h0)
+	}
+	if h0.Sent != 0 || h0.Recv != 0 || h0.LossPct != 0 || h0.LastRTT != 0 || h0.AvgRTT != 0 || h0.MinRTT != 0 || h0.MaxRTT != 0 || h0.Jitter != 0 {
+		t.Errorf("ResetCounters left counters: %+v", h0)
+	}
+	if afterCounters.FlapCount != 0 || !afterCounters.LastFlapAt.IsZero() || afterCounters.LastFlapDesc != "" || afterCounters.Error != "" {
+		t.Errorf("ResetCounters left flap/error: %+v", afterCounters)
+	}
+
+	// Reset clears everything.
+	remote.Reset()
+	afterReset := remote.Snapshot()
+	if len(afterReset.Hops) != 0 || afterReset.FlapCount != 0 || !afterReset.LastFlapAt.IsZero() || afterReset.LastFlapDesc != "" || afterReset.Error != "" {
+		t.Fatalf("after Reset = %+v, want empty", afterReset)
+	}
+}

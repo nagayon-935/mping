@@ -49,7 +49,7 @@ func httpStatusColorTag(status string) string {
 
 func targetStatusLevel(v stats.TargetView) stats.Level {
 	switch v.MeasurementState {
-	case "stopped", "finished":
+	case "stopped", "finished", stats.StateDisconnected:
 		return levelStopped
 	}
 	return stats.Level(v.Health.Status)

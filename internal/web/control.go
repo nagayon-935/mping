@@ -21,7 +21,7 @@ import (
 type Controller interface {
 	AddHost(host string) error
 	DeleteTarget(id uint64) error
-	ResetStats()
+	ResetStats() error
 }
 
 // MeasurementController optionally lets a controller stop and restart measurements.
@@ -263,6 +263,9 @@ func handleDeleteTarget(w http.ResponseWriter, r *http.Request, c Controller) {
 }
 
 func handleReset(w http.ResponseWriter, r *http.Request, c Controller) {
-	c.ResetStats()
+	if err := c.ResetStats(); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

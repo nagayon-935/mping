@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/mattn/go-runewidth"
@@ -24,6 +25,31 @@ var (
 type TargetGroup struct {
 	Name    string
 	Indices []int
+	// Probe is set when the group is what one remote probe measures.
+	Probe *ProbeStatus
+}
+
+// ProbeConnected is the state of a probe that is measuring. The others are
+// stats.StateConnecting and stats.StateDisconnected.
+const ProbeConnected = "connected"
+
+// ProbeStatus is the state of the connection to a remote probe.
+type ProbeStatus struct {
+	State    string
+	Reason   string    // why it is disconnected
+	LastSeen time.Time // its latest observation, set once disconnected
+}
+
+// ProbeSuffix is what a target's label ends with when probe measures it.
+func ProbeSuffix(probe string) string { return " @" + probe }
+
+// hostInGroup is the target's label without the probe, which the banner of
+// its group names.
+func hostInGroup(v stats.TargetView) string {
+	if v.Probe == "" {
+		return v.Host
+	}
+	return strings.TrimSuffix(v.Host, ProbeSuffix(v.Probe))
 }
 
 // groupTableRowKind classifies each rendered row in the grouped table.
@@ -96,6 +122,18 @@ func buildGroupRows(
 }
 
 func groupStatusSummary(group TargetGroup, rows []columnRowContext) (int, []boxCell) {
+	// Without a connection the targets' last judgments say nothing.
+	if p := group.Probe; p != nil && p.State != ProbeConnected {
+		level := stats.LevelPending
+		if p.State == stats.StateDisconnected {
+			level = levelStopped
+		}
+		summary := []boxCell{{text: fmt.Sprintf(" · %s %s", statusSymbol(level), p.State), tag: levelTag(level)}}
+		if !p.LastSeen.IsZero() {
+			summary = append(summary, boxCell{text: " · last " + p.LastSeen.Format(logTimeLayout), tag: levelTag(level)})
+		}
+		return len(group.Indices), summary
+	}
 	counts := make(map[stats.Level]int)
 	total := 0
 	for _, i := range group.Indices {
@@ -135,6 +173,10 @@ func setGroupHeaderRow(table *tview.Table, tableRow int, widths []int,
 ) {
 	total, summary := groupStatusSummary(group, rows)
 	label := fmt.Sprintf("▸ %s  (%d hosts)", group.Name, total)
+	if p := group.Probe; p != nil && p.State == stats.StateDisconnected {
+		// Shown even when no column has room for the word.
+		label = fmt.Sprintf("▸ %s %s  (%d hosts)", statusSymbol(levelStopped), group.Name, total)
+	}
 	// The banner must not widen a column (that pushes the last columns off
 	// the table), so the label goes in the first column when it fits there,
 	// else in the widest one, cut to that column's width.
@@ -146,25 +188,29 @@ func setGroupHeaderRow(table *tview.Table, tableRow int, widths []int,
 			}
 		}
 	}
-	for c, w := range widths {
-		innerWidth := w - boxCellPadding
-		var text string
-		if c >= labelCol {
-			if c == labelCol {
-				text = tview.Escape(truncateToDisplayWidth(label, innerWidth))
+	texts := make([]string, len(widths))
+	texts[labelCol] = tview.Escape(truncateToDisplayWidth(label, widths[labelCol]-boxCellPadding))
+	// The summary follows the label; what has no room there goes into the
+	// columns before it.
+	for i := range widths {
+		c := (labelCol + i) % len(widths)
+		remaining := widths[c] - boxCellPadding - tview.TaggedStringWidth(texts[c])
+		for len(summary) > 0 {
+			part := summary[0].text
+			if texts[c] == "" {
+				part = strings.TrimPrefix(part, " · ")
 			}
-			remaining := innerWidth - tview.TaggedStringWidth(text)
-			for len(summary) > 0 {
-				part := summary[0]
-				width := runewidth.StringWidth(part.text)
-				if width > remaining {
-					break
-				}
-				text += part.tag + part.text + "[-]"
-				remaining -= width
-				summary = summary[1:]
+			width := runewidth.StringWidth(part)
+			if width > remaining {
+				break
 			}
+			texts[c] += summary[0].tag + part + "[-]"
+			remaining -= width
+			summary = summary[1:]
 		}
+	}
+	for c, w := range widths {
+		innerWidth, text := w-boxCellPadding, texts[c]
 		text = " " + text + strings.Repeat(" ", max(innerWidth-tview.TaggedStringWidth(text), 0)+1)
 		cell := tview.NewTableCell(text).
 			SetTextColor(groupBannerFg).

@@ -41,7 +41,9 @@ type supervisorConfig struct {
 	// invocation cannot split its probes across different egress paths.
 	bind         pinger.BindConfig
 	countLimited bool
-	logCh        chan string
+	// remote is nil without --from. Its rows are the last of targets.
+	remote *remoteProbes
+	logCh  chan string
 }
 
 // supervisorState tracks whether this supervisor's components are running.
@@ -93,6 +95,7 @@ const (
 	cmdProbesFinished
 	cmdResetStats
 	cmdEditTargets
+	cmdProbeChanged // a remote probe changed state; only republishes
 )
 
 func (k cmdKind) String() string {
@@ -111,6 +114,8 @@ func (k cmdKind) String() string {
 		return "resetStats"
 	case cmdEditTargets:
 		return "editTargets"
+	case cmdProbeChanged:
+		return "probeChanged"
 	}
 	return "unknown"
 }
@@ -186,7 +191,17 @@ func newSupervisor(cfg supervisorConfig) *supervisor {
 // Splitting it out from the loop keeps the whole state machine testable
 // without starting a goroutine.
 func (s *supervisor) handle(c command) error {
+	if s.cfg.remote != nil {
+		switch c.kind {
+		case cmdStop, cmdRestart, cmdResetStats:
+			// Applied to this host alone, they would set its
+			// measurements apart from the remote ones.
+			return errRemoteReadOnly
+		}
+	}
 	switch c.kind {
+	case cmdProbeChanged:
+		return nil
 	case cmdEditTargets:
 		if s.state == stateTerminated {
 			return errSupervisorTerminated
@@ -286,12 +301,14 @@ func (s *supervisor) resetAll() {
 
 // terminate ends the supervisor for good: nothing restarts it afterwards.
 func (s *supervisor) terminate() {
+	s.cfg.remote.cancel() // they end while the local components do
 	if s.state == stateRunning {
 		s.tearDownAll()
 	}
+	s.cfg.remote.wait()
 	s.state = stateTerminated
 	for _, t := range s.cfg.targets {
-		if t.MeasurementState() != "finished" {
+		if state := t.MeasurementState(); state != "finished" && state != stats.StateDisconnected {
 			t.SetMeasurementState("stopped")
 		}
 	}
@@ -306,9 +323,14 @@ func (s *supervisor) clearFinished() {
 	}
 }
 
+// localTargets are the targets this host measures itself.
+func (s *supervisor) localTargets() []*stats.TargetStats {
+	return s.cfg.targets[:len(s.cfg.targets)-s.cfg.remote.rowCount()]
+}
+
 func (s *supervisor) startPinger() error { return s.sendCmd(command{kind: cmdStart}) }
 func (s *supervisor) stopAll()           { _ = s.sendCmd(command{kind: cmdStop}) }
-func (s *supervisor) resetStats()        { _ = s.sendCmd(command{kind: cmdResetStats}) }
+func (s *supervisor) resetStats() error  { return s.sendCmd(command{kind: cmdResetStats}) }
 
 // httpResults returns the current HTTP checker's results, or nil when no
 // HTTP checker is active. Reads a snapshot rather than the live field: the

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nagayon-935/mping/internal/hostsfile"
+	"github.com/nagayon-935/mping/internal/remote"
 )
 
 func TestStartupAndReloadValidateEffectiveConfig(t *testing.T) {
@@ -176,5 +177,22 @@ func TestValidateHostsDoc(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A remote probe checks its settings itself; a value mping accepts must not
+// be refused there, nor the other way round.
+func TestRemoteProbeAcceptsTheSameSettings(t *testing.T) {
+	for _, v := range []struct{ interval, timeout, size int }{
+		{minIntervalMs, 1000, 56}, {minIntervalMs - 1, 1000, 56}, {maxIntervalMs, 1000, 56}, {maxIntervalMs + 1, 1000, 56},
+		{1000, 10, 56}, {1000, 9, 56}, {1000, 30000, 56}, {1000, 30001, 56},
+		{1000, 1000, 1}, {1000, 1000, 0}, {1000, 1000, pmtuMaxPayload}, {1000, 1000, pmtuMaxPayload + 1},
+	} {
+		local := validateHostsDoc(hostsfile.Document{Hosts: []hostsfile.Entry{{Host: "a"}},
+			IntervalMs: &v.interval, TimeoutMs: &v.timeout, PacketSize: &v.size})
+		_, probe := remote.Encode(&remote.Start{IntervalMS: v.interval, TimeoutMS: v.timeout, Size: v.size, Network: "ip"})
+		if (local == nil) != (probe == nil) {
+			t.Errorf("%+v: mping says %v, the probe protocol says %v", v, local, probe)
+		}
 	}
 }

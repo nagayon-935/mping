@@ -47,10 +47,14 @@ func (c *controlProvider) DeleteTarget(id uint64) error {
 	return nil
 }
 
-func (c *controlProvider) ResetStats() {
+func (c *controlProvider) ResetStats() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
 	c.resets++
+	return nil
 }
 
 // newTokenServer serves p with the control token configured.
@@ -465,6 +469,7 @@ func TestControllerErrorsAreReportedAsConflict(t *testing.T) {
 	}{
 		{"add host", req{method: http.MethodPost, path: "/api/v1/targets", body: `{"host":"a.example"}`, headers: authed(nil)}},
 		{"delete target", req{method: http.MethodDelete, path: "/api/v1/targets/7", headers: authed(nil)}},
+		{"reset", req{method: http.MethodPost, path: "/api/v1/reset", headers: authed(nil)}},
 		{"stop", req{method: http.MethodPost, path: "/api/v1/stop", headers: authed(nil)}},
 		{"restart", req{method: http.MethodPost, path: "/api/v1/restart", headers: authed(nil)}},
 		{"report", req{method: http.MethodGet, path: "/api/v1/report", headers: authed(nil)}},

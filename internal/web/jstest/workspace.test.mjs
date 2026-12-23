@@ -12,6 +12,13 @@ test("status sorting compares all groups and keeps equal targets in configured o
  assert.deepEqual(ids(configured),[5,1,2,3,4]);
  assert.deepEqual(ids(sortTargets(configured,{key:"status",direction:"desc"})),[2,4,3,5,1]);
 });
+test("a target of a lost remote probe is not OK: it sorts after real problems and no health filter shows it",()=>{
+ const lost=target(1,{measurement_state:"disconnected"});
+ const ts=[target(2),lost,target(3,{health:{configured:true,status:"warn"}})];
+ assert.deepEqual(ids(sortTargets(ts,{key:"status",direction:"desc"})),[3,1,2]);
+ assert.deepEqual(ids(filterTargets(ts,"","ok",meta)),[2]);
+ assert.deepEqual(ids(filterTargets(ts,"","all",meta)),[2,1,3]);
+});
 test("measurement updates do not change a frozen order until explicitly refreshed",()=>{
  const ts=[target(1,{last_rtt_ms:10}),target(2,{last_rtt_ms:100})];
  const saved=ids(sortTargets(ts,{key:"last",direction:"desc"}));
